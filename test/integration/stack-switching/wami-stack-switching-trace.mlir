@@ -7,7 +7,7 @@
 
 module {
   // Alias Wizard's wizeng.puti host import as print_i32 for readability.
-  wasmssa.import_func "puti" from "wizeng" as @print_i32 {type = (i32) -> ()}
+  wasmssa.import_func "puti" from "wizeng" as @print_i32 : (i32) -> ()
 
   wami.type.func @worker_ft = (i32) -> i32
   wami.type.cont @worker_ct = cont @worker_ft

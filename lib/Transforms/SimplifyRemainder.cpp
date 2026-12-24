@@ -13,8 +13,8 @@
 
 #include "Transforms/TransformsPasses.h"
 
-#include "mlir/Analysis/DataFlow/DeadCodeAnalysis.h"
 #include "mlir/Analysis/DataFlow/IntegerRangeAnalysis.h"
+#include "mlir/Analysis/DataFlow/Utils.h"
 #include "mlir/Dialect/Arith/IR/Arith.h"
 #include "mlir/IR/BuiltinOps.h"
 #include "mlir/IR/PatternMatch.h"
@@ -33,7 +33,9 @@ public:
     auto module = getOperation();
 
     DataFlowSolver solver;
-    solver.load<dataflow::DeadCodeAnalysis>();
+    // Dead-code analysis plus sparse constant propagation: the range analysis
+    // relies on both to resolve constant loop bounds.
+    dataflow::loadBaselineAnalyses(solver);
     solver.load<dataflow::IntegerRangeAnalysis>();
     if (failed(solver.initializeAndRun(module)))
       return signalPassFailure();

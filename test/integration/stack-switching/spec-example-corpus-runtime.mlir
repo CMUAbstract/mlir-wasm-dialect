@@ -10,7 +10,7 @@
 //   22xx: generator-extended-style flow
 //
 module {
-  wasmssa.import_func "puti" from "wizeng" as @print_i32 {type = (i32) -> ()}
+  wasmssa.import_func "puti" from "wizeng" as @print_i32 : (i32) -> ()
 
   wami.type.func @gen_ft = () -> i32
   wami.type.cont @gen_ct = cont @gen_ft

@@ -14,7 +14,9 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  LLVM_COMMIT: 67772838e389c548f68c5513a0d417c0534ac9c7
+  # Tip of byeongjee/llvm-project@wami (WasmSSA
+  # compatibility patches on upstream llvm/llvm-project@4587c4f81f6c).
+  LLVM_COMMIT: 458bdffae4feb4c097575a285639e66da005c982
   LLVM_INSTALL_DIR: /home/runner/llvm-install
 
 jobs:
@@ -49,7 +51,6 @@ jobs:
             -DLLVM_ENABLE_ASSERTIONS=ON \
             -DLLVM_ENABLE_ZLIB=OFF \
             -DLLVM_ENABLE_ZSTD=OFF \
-            -DLLVM_ENABLE_TERMINFO=OFF \
             -DLLVM_INSTALL_UTILS=ON \
             -DLLVM_BUILD_EXAMPLES=OFF \
             -DLLVM_BUILD_TESTS=OFF \

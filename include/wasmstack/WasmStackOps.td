@@ -27,6 +27,20 @@ class WasmStack_Op<string mnemonic, list<Trait> traits = []>
     : Op<WasmStack_Dialect, mnemonic,
          !listconcat([DeclareOpInterfaceMethods<StackEffectOpInterface>], traits)>;
 
+// Module-level symbol ops in this dialect carry no `sym_visibility` attribute:
+// they are always public. Upstream's Symbol interface no longer provides
+// default name/visibility accessors, so ops supply these alongside the
+// SymbolName trait.
+defvar PublicSymbolDecls = [{
+    ::mlir::SymbolTable::Visibility getVisibility() {
+      return ::mlir::SymbolTable::Visibility::Public;
+    }
+    void setVisibility(::mlir::SymbolTable::Visibility visibility) {
+      if (visibility != ::mlir::SymbolTable::Visibility::Public)
+        emitOpError("only supports public symbol visibility");
+    }
+}];
+
 // Base class for binary arithmetic operations (2 inputs, 1 output)
 class WasmStack_BinaryOp<string mnemonic, list<Trait> traits = []>
     : WasmStack_Op<mnemonic, traits> {
@@ -123,7 +137,7 @@ def WasmStack_ModuleOp : WasmStack_Op<"module", [
 
 def WasmStack_FuncOp : WasmStack_Op<"func", [
     IsolatedFromAbove,
-    Symbol,
+    SymbolName, Symbol,
     SingleBlock,
     NoTerminator
 ]> {
@@ -142,7 +156,7 @@ def WasmStack_FuncOp : WasmStack_Op<"func", [
 
   let hasCustomAssemblyFormat = 1;
 
-  let extraClassDeclaration = [{
+  let extraClassDeclaration = PublicSymbolDecls # [{
     unsigned getStackInputs() { return 0; }
     unsigned getStackOutputs() { return 0; }
 
@@ -164,7 +178,7 @@ def WasmStack_FuncOp : WasmStack_Op<"func", [
   let hasVerifier = 1;
 }
 
-def WasmStack_FuncImportOp : WasmStack_Op<"import_func", [Symbol]> {
+def WasmStack_FuncImportOp : WasmStack_Op<"import_func", [SymbolName, Symbol]> {
   let summary = "WebAssembly function import declaration";
   let description = [{
     Declares an imported function provided by another module. Imported
@@ -181,7 +195,7 @@ def WasmStack_FuncImportOp : WasmStack_Op<"import_func", [Symbol]> {
 
   let assemblyFormat = "$import_name `from` $module_name `as` $sym_name `:` $func_type attr-dict";
 
-  let extraClassDeclaration = [{
+  let extraClassDeclaration = PublicSymbolDecls # [{
     unsigned getStackInputs() { return 0; }
     unsigned getStackOutputs() { return 0; }
 
@@ -201,7 +215,7 @@ def WasmStack_FuncImportOp : WasmStack_Op<"import_func", [Symbol]> {
   }];
 }
 
-def WasmStack_MemoryOp : WasmStack_Op<"memory", [Symbol]> {
+def WasmStack_MemoryOp : WasmStack_Op<"memory", [SymbolName, Symbol]> {
   let summary = "WebAssembly linear memory declaration";
   let description = [{
     Declares a WebAssembly linear memory with minimum and optional maximum size
@@ -217,14 +231,14 @@ def WasmStack_MemoryOp : WasmStack_Op<"memory", [Symbol]> {
 
   let assemblyFormat = "$sym_name `min` `=` $min_pages (`max` `=` $max_pages^)? (`export` $export_name^)? attr-dict";
 
-  let extraClassDeclaration = [{
+  let extraClassDeclaration = PublicSymbolDecls # [{
     unsigned getStackInputs() { return 0; }
     unsigned getStackOutputs() { return 0; }
   }];
 }
 
 def WasmStack_GlobalOp : WasmStack_Op<"global", [
-    Symbol,
+    SymbolName, Symbol,
     SingleBlock,
     NoTerminator
 ]> {
@@ -247,7 +261,7 @@ def WasmStack_GlobalOp : WasmStack_Op<"global", [
 
   let hasVerifier = 1;
 
-  let extraClassDeclaration = [{
+  let extraClassDeclaration = PublicSymbolDecls # [{
     unsigned getStackInputs() { return 0; }
     unsigned getStackOutputs() { return 0; }
   }];
@@ -737,7 +751,7 @@ def WasmStack_IfOp : WasmStack_Op<"if", [
   );
   let regions = (region SizedRegion<1>:$then_body, AnyRegion:$else_body);
 
-  let assemblyFormat = "`:` `(` $param_types `)` `->` $result_types `then` $then_body (`else` $else_body^)? attr-dict";
+  let assemblyFormat = "($label^)? `:` `(` $param_types `)` `->` $result_types `then` $then_body (`else` $else_body^)? attr-dict";
 
   let extraClassDeclaration = [{
     // +1 for the implicit i32 condition
@@ -1278,7 +1292,7 @@ def WasmStack_F64ReinterpretI64Op : WasmStack_ConversionOp<"f64.reinterpret_i64"
 // Stack Switching Operations (Typed Continuations Proposal)
 //===----------------------------------------------------------------------===//
 
-def WasmStack_TypeFuncOp : WasmStack_Op<"type.func", [Symbol]> {
+def WasmStack_TypeFuncOp : WasmStack_Op<"type.func", [SymbolName, Symbol]> {
   let summary = "Declare a function type";
   let description = [{
     Declares a named function type for use with call_indirect and continuations.
@@ -1291,13 +1305,13 @@ def WasmStack_TypeFuncOp : WasmStack_Op<"type.func", [Symbol]> {
 
   let assemblyFormat = "$sym_name `=` $type attr-dict";
 
-  let extraClassDeclaration = [{
+  let extraClassDeclaration = PublicSymbolDecls # [{
     unsigned getStackInputs() { return 0; }
     unsigned getStackOutputs() { return 0; }
   }];
 }
 
-def WasmStack_TypeContOp : WasmStack_Op<"type.cont", [Symbol]> {
+def WasmStack_TypeContOp : WasmStack_Op<"type.cont", [SymbolName, Symbol]> {
   let summary = "Declare a continuation type";
   let description = [{
     Declares a named continuation type referencing a function type.
@@ -1312,13 +1326,13 @@ def WasmStack_TypeContOp : WasmStack_Op<"type.cont", [Symbol]> {
   let assemblyFormat = "$sym_name `=` `cont` $func_type attr-dict";
   let hasVerifier = 1;
 
-  let extraClassDeclaration = [{
+  let extraClassDeclaration = PublicSymbolDecls # [{
     unsigned getStackInputs() { return 0; }
     unsigned getStackOutputs() { return 0; }
   }];
 }
 
-def WasmStack_TagOp : WasmStack_Op<"tag", [Symbol]> {
+def WasmStack_TagOp : WasmStack_Op<"tag", [SymbolName, Symbol]> {
   let summary = "Declare a tag for exceptions/suspensions";
   let description = [{
     Declares a tag that can be used with suspend and resume handlers.
@@ -1333,7 +1347,7 @@ def WasmStack_TagOp : WasmStack_Op<"tag", [Symbol]> {
 
   let assemblyFormat = "$sym_name `:` $type (`export` $export_name^)? attr-dict";
 
-  let extraClassDeclaration = [{
+  let extraClassDeclaration = PublicSymbolDecls # [{
     unsigned getStackInputs() { return 0; }
     unsigned getStackOutputs() { return 0; }
   }];
