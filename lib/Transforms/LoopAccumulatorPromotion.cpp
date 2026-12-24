@@ -37,6 +37,7 @@
 #include "mlir/IR/Dominance.h"
 #include "mlir/IR/PatternMatch.h"
 #include "mlir/Interfaces/SideEffectInterfaces.h"
+#include "llvm/ADT/MapVector.h"
 
 namespace mlir::transforms {
 
@@ -204,7 +205,9 @@ private:
       return;
 
     // Build map: memref SSA Value → {loads, stores}
-    DenseMap<Value, SmallVector<memref::LoadOp>> loadsByMemref;
+    // MapVector: candidates are visited in program order of their loads, so
+    // the emitted IR does not depend on pointer hashing.
+    llvm::MapVector<Value, SmallVector<memref::LoadOp>> loadsByMemref;
     DenseMap<Value, SmallVector<memref::StoreOp>> storesByMemref;
 
     for (auto loadOp : loads)

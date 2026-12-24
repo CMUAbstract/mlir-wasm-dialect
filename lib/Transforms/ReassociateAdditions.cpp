@@ -99,9 +99,39 @@ private:
     nonConstLeaves.push_back(v);
   }
 
+  /// Number of regions enclosing `block`.
+  static unsigned getBlockDepth(Block *block) {
+    unsigned depth = 0;
+    for (Operation *op = block->getParentOp(); op && op->getBlock();
+         op = op->getBlock()->getParentOp())
+      ++depth;
+    return depth;
+  }
+
+  /// Deterministic strict ordering of two distinct blocks: outer blocks
+  /// first, then by position within the shared region. All terms of a
+  /// candidate are visible at the same point, so blocks at equal depth share
+  /// a region. Never compares pointers, which would make the pass output
+  /// depend on allocation order.
+  static bool isBlockOrderedBefore(Block *a, Block *b) {
+    unsigned depthA = getBlockDepth(a);
+    unsigned depthB = getBlockDepth(b);
+    if (depthA != depthB)
+      return depthA < depthB;
+    if (a->getParent() != b->getParent())
+      return false;
+    for (Block &block : *a->getParent()) {
+      if (&block == a)
+        return true;
+      if (&block == b)
+        return false;
+    }
+    return false;
+  }
+
   /// Sort terms canonically for deterministic grouping.
   /// Block arguments first (by owner block, then arg number),
-  /// then op results (by isBeforeInBlock order).
+  /// then op results (by block, then isBeforeInBlock order).
   static void sortTermsCanonically(SmallVectorImpl<Value> &terms) {
     llvm::sort(terms, [](Value a, Value b) {
       bool aIsArg = isa<BlockArgument>(a);
@@ -112,14 +142,17 @@ private:
         auto argA = cast<BlockArgument>(a);
         auto argB = cast<BlockArgument>(b);
         if (argA.getOwner() != argB.getOwner())
-          return argA.getOwner() < argB.getOwner();
+          return isBlockOrderedBefore(argA.getOwner(), argB.getOwner());
         return argA.getArgNumber() < argB.getArgNumber();
       }
       // Both are op results — sort by position.
       auto *opA = a.getDefiningOp();
       auto *opB = b.getDefiningOp();
       if (opA->getBlock() != opB->getBlock())
-        return opA->getBlock() < opB->getBlock();
+        return isBlockOrderedBefore(opA->getBlock(), opB->getBlock());
+      if (opA == opB)
+        return cast<OpResult>(a).getResultNumber() <
+               cast<OpResult>(b).getResultNumber();
       return opA->isBeforeInBlock(opB);
     });
   }
