@@ -12,7 +12,7 @@ module {
   // An if that returns a constant value from each branch
   // CHECK-LABEL: wasmstack.func @if_with_result
   // CHECK:         wasmstack.i32.const 1
-  // CHECK:         wasmstack.if : ([]) -> [i32] then
+  // CHECK:         wasmstack.if @{{.*}} : ([]) -> [i32] then
   // CHECK:           wasmstack.i32.const 100
   // CHECK:         } else {
   // CHECK:           wasmstack.i32.const 200
@@ -104,7 +104,7 @@ module {
 
   // Tests if with multiple result values
   // CHECK-LABEL: wasmstack.func @if_multi_result
-  // CHECK:         wasmstack.if : ([]) -> [i32, i32] then
+  // CHECK:         wasmstack.if @{{.*}} : ([]) -> [i32, i32] then
   func.func @if_multi_result(%cond: i1) -> (i32, i32) {
     %r1, %r2 = scf.if %cond -> (i32, i32) {
       %c1 = arith.constant 1 : i32

@@ -806,12 +806,8 @@ public:
         return;
       }
 
-      StringAttr visibility = funcOp->getAttrOfType<StringAttr>(
-          SymbolTable::getVisibilityAttrName());
-      if (!visibility || visibility.getValue() != "private") {
-        funcOp->setAttr(SymbolTable::getVisibilityAttrName(),
-                        StringAttr::get(module.getContext(), "private"));
-      }
+      if (funcOp.getVisibility() != SymbolTable::Visibility::Private)
+        funcOp.setVisibility(SymbolTable::Visibility::Private);
     }
   }
 };
@@ -1501,13 +1497,7 @@ struct CoroLLVMRuntimeDecls {
   LLVM::LLVMFuncOp mallocFn;
   LLVM::LLVMFuncOp freeFn;
   LLVM::LLVMFuncOp trapFn;
-  LLVM::LLVMFuncOp coroIdFn;
   LLVM::LLVMFuncOp coroSizeFn;
-  LLVM::LLVMFuncOp coroBeginFn;
-  LLVM::LLVMFuncOp coroSaveFn;
-  LLVM::LLVMFuncOp coroSuspendFn;
-  LLVM::LLVMFuncOp coroEndFn;
-  LLVM::LLVMFuncOp coroFreeFn;
   LLVM::LLVMFuncOp coroResumeFn;
   LLVM::LLVMFuncOp coroDestroyFn;
 };
@@ -1668,9 +1658,6 @@ ensureCoroLLVMRuntimeDecls(ModuleOp module, Operation *diagOp,
                            OpBuilder &moduleBuilder) {
   MLIRContext *ctx = module.getContext();
   auto ptrTy = LLVM::LLVMPointerType::get(ctx);
-  auto tokTy = LLVM::LLVMTokenType::get(ctx);
-  auto i1Ty = IntegerType::get(ctx, 1);
-  auto i8Ty = IntegerType::get(ctx, 8);
   auto i32Ty = IntegerType::get(ctx, 32);
   auto voidTy = LLVM::LLVMVoidType::get(ctx);
 
@@ -1679,15 +1666,7 @@ ensureCoroLLVMRuntimeDecls(ModuleOp module, Operation *diagOp,
   auto mallocTy = LLVM::LLVMFunctionType::get(ptrTy, {i32Ty}, false);
   auto freeTy = LLVM::LLVMFunctionType::get(voidTy, {ptrTy}, false);
   auto trapTy = LLVM::LLVMFunctionType::get(voidTy, {}, false);
-  auto coroIdTy =
-      LLVM::LLVMFunctionType::get(tokTy, {i32Ty, ptrTy, ptrTy, ptrTy}, false);
   auto coroSizeTy = LLVM::LLVMFunctionType::get(i32Ty, {}, false);
-  auto coroBeginTy = LLVM::LLVMFunctionType::get(ptrTy, {tokTy, ptrTy}, false);
-  auto coroSaveTy = LLVM::LLVMFunctionType::get(tokTy, {ptrTy}, false);
-  auto coroSuspendTy = LLVM::LLVMFunctionType::get(i8Ty, {tokTy, i1Ty}, false);
-  auto coroEndTy =
-      LLVM::LLVMFunctionType::get(voidTy, {ptrTy, i1Ty, tokTy}, false);
-  auto coroFreeTy = LLVM::LLVMFunctionType::get(ptrTy, {tokTy, ptrTy}, false);
   auto coroResumeTy = LLVM::LLVMFunctionType::get(voidTy, {ptrTy}, false);
   auto coroDestroyTy = LLVM::LLVMFunctionType::get(voidTy, {ptrTy}, false);
 
@@ -1700,27 +1679,9 @@ ensureCoroLLVMRuntimeDecls(ModuleOp module, Operation *diagOp,
   auto trapFn =
       ensureLLVMFunctionDecl(module, diagOp, "llvm.trap", trapTy, moduleBuilder,
                              /*isExternal=*/true);
-  auto coroIdFn =
-      ensureLLVMFunctionDecl(module, diagOp, "llvm.coro.id", coroIdTy,
-                             moduleBuilder, /*isExternal=*/true);
   auto coroSizeFn = ensureLLVMFunctionDecl(module, diagOp, "llvm.coro.size.i32",
                                            coroSizeTy, moduleBuilder,
                                            /*isExternal=*/true);
-  auto coroBeginFn = ensureLLVMFunctionDecl(module, diagOp, "llvm.coro.begin",
-                                            coroBeginTy, moduleBuilder,
-                                            /*isExternal=*/true);
-  auto coroSaveFn =
-      ensureLLVMFunctionDecl(module, diagOp, "llvm.coro.save", coroSaveTy,
-                             moduleBuilder, /*isExternal=*/true);
-  auto coroSuspendFn = ensureLLVMFunctionDecl(
-      module, diagOp, "llvm.coro.suspend", coroSuspendTy, moduleBuilder,
-      /*isExternal=*/true);
-  auto coroEndFn =
-      ensureLLVMFunctionDecl(module, diagOp, "llvm.coro.end", coroEndTy,
-                             moduleBuilder, /*isExternal=*/true);
-  auto coroFreeFn =
-      ensureLLVMFunctionDecl(module, diagOp, "llvm.coro.free", coroFreeTy,
-                             moduleBuilder, /*isExternal=*/true);
   auto coroResumeFn = ensureLLVMFunctionDecl(module, diagOp, "llvm.coro.resume",
                                              coroResumeTy, moduleBuilder,
                                              /*isExternal=*/true);
@@ -1729,9 +1690,7 @@ ensureCoroLLVMRuntimeDecls(ModuleOp module, Operation *diagOp,
       /*isExternal=*/true);
 
   if (failed(mallocFn) || failed(freeFn) || failed(trapFn) ||
-      failed(coroIdFn) || failed(coroSizeFn) || failed(coroBeginFn) ||
-      failed(coroSaveFn) || failed(coroSuspendFn) || failed(coroEndFn) ||
-      failed(coroFreeFn) || failed(coroResumeFn) || failed(coroDestroyFn))
+      failed(coroSizeFn) || failed(coroResumeFn) || failed(coroDestroyFn))
     return failure();
 
   // Internal bump allocator state used to avoid host malloc/free imports.
@@ -1785,13 +1744,7 @@ ensureCoroLLVMRuntimeDecls(ModuleOp module, Operation *diagOp,
   decls.mallocFn = *mallocFn;
   decls.freeFn = *freeFn;
   decls.trapFn = *trapFn;
-  decls.coroIdFn = *coroIdFn;
   decls.coroSizeFn = *coroSizeFn;
-  decls.coroBeginFn = *coroBeginFn;
-  decls.coroSaveFn = *coroSaveFn;
-  decls.coroSuspendFn = *coroSuspendFn;
-  decls.coroEndFn = *coroEndFn;
-  decls.coroFreeFn = *coroFreeFn;
   decls.coroResumeFn = *coroResumeFn;
   decls.coroDestroyFn = *coroDestroyFn;
   return decls;
@@ -2080,11 +2033,9 @@ public:
         Value zeroI32 = createLLVMConstI32(eb, implFn.getLoc(), 0);
         Value nullPtr = createLLVMNullPtr(eb, implFn.getLoc());
         coroId =
-            LLVM::CallOp::create(eb, implFn.getLoc(),
-                                 TypeRange{LLVM::LLVMTokenType::get(ctx)},
-                                 SymbolRefAttr::get(runtimeDecls->coroIdFn),
-                                 ValueRange{zeroI32, nullPtr, nullPtr, nullPtr})
-                .getResult();
+            LLVM::CoroIdOp::create(eb, implFn.getLoc(), TokenType::get(ctx),
+                                   zeroI32, nullPtr, nullPtr, nullPtr)
+                .getRes();
         Value frameSizeI32 =
             LLVM::CallOp::create(
                 eb, implFn.getLoc(), TypeRange{eb.getI32Type()},
@@ -2095,11 +2046,9 @@ public:
                                  SymbolRefAttr::get(runtimeDecls->mallocFn),
                                  frameSizeI32)
                 .getResult();
-        coroHdl =
-            LLVM::CallOp::create(eb, implFn.getLoc(), TypeRange{ptrTy},
-                                 SymbolRefAttr::get(runtimeDecls->coroBeginFn),
-                                 ValueRange{coroId, frameMem})
-                .getResult();
+        coroHdl = LLVM::CoroBeginOp::create(eb, implFn.getLoc(), ptrTy, coroId,
+                                            frameMem)
+                      .getRes();
         storeRuntimeField(eb, implFn.getLoc(), rtArg, info->runtimeType,
                           info->frameField, coroHdl);
 
@@ -2111,9 +2060,9 @@ public:
         OpBuilder sb = OpBuilder::atBlockBegin(commonSuspendBlock);
         Value noneToken = LLVM::NoneTokenOp::create(sb, implFn.getLoc());
         Value unwind = createLLVMConstI1(sb, implFn.getLoc(), false);
-        LLVM::CallOp::create(sb, implFn.getLoc(), TypeRange(),
-                             SymbolRefAttr::get(runtimeDecls->coroEndFn),
-                             ValueRange{coroHdl, unwind, noneToken});
+        LLVM::CoroEndOp::create(sb, implFn.getLoc(),
+                                LLVM::LLVMVoidType::get(ctx), coroHdl, unwind,
+                                noneToken);
         SmallVector<Value> rets;
         if (!isa<LLVM::LLVMVoidType>(info->implPayloadPackedType))
           rets.push_back(LLVM::UndefOp::create(sb, implFn.getLoc(),
@@ -2157,19 +2106,14 @@ public:
                           info->doneField,
                           createLLVMConstI1(pb, yieldCall.getLoc(), false));
 
-        Value saveTok =
-            LLVM::CallOp::create(pb, yieldCall.getLoc(),
-                                 TypeRange{LLVM::LLVMTokenType::get(ctx)},
-                                 SymbolRefAttr::get(runtimeDecls->coroSaveFn),
-                                 ValueRange{coroHdl})
-                .getResult();
+        Value saveTok = LLVM::CoroSaveOp::create(pb, yieldCall.getLoc(),
+                                                 TokenType::get(ctx), coroHdl)
+                            .getRes();
         Value isFinal = createLLVMConstI1(pb, yieldCall.getLoc(), false);
         Value suspendCode =
-            LLVM::CallOp::create(
-                pb, yieldCall.getLoc(), TypeRange{pb.getI8Type()},
-                SymbolRefAttr::get(runtimeDecls->coroSuspendFn),
-                ValueRange{saveTok, isFinal})
-                .getResult();
+            LLVM::CoroSuspendOp::create(pb, yieldCall.getLoc(), pb.getI8Type(),
+                                        saveTok, isFinal)
+                .getRes();
         Value suspendCodeI32 = LLVM::SExtOp::create(
             pb, yieldCall.getLoc(), pb.getI32Type(), suspendCode);
 
@@ -2203,11 +2147,9 @@ public:
 
         // Cleanup block: free frame (destroy path), set state, then go suspend.
         OpBuilder cb = OpBuilder::atBlockBegin(cleanupBlock);
-        Value frameMem =
-            LLVM::CallOp::create(cb, implFn.getLoc(), TypeRange{ptrTy},
-                                 SymbolRefAttr::get(runtimeDecls->coroFreeFn),
-                                 ValueRange{coroId, coroHdl})
-                .getResult();
+        Value frameMem = LLVM::CoroFreeOp::create(cb, implFn.getLoc(), ptrTy,
+                                                  coroId, coroHdl)
+                             .getRes();
         LLVM::CallOp::create(cb, implFn.getLoc(), TypeRange(),
                              SymbolRefAttr::get(runtimeDecls->freeFn),
                              frameMem);
@@ -2264,11 +2206,10 @@ public:
 
         Value noneToken = LLVM::NoneTokenOp::create(rb, retOp.getLoc());
         Value isFinal = createLLVMConstI1(rb, retOp.getLoc(), true);
-        Value suspendCode = LLVM::CallOp::create(
-                                rb, retOp.getLoc(), TypeRange{rb.getI8Type()},
-                                SymbolRefAttr::get(runtimeDecls->coroSuspendFn),
-                                ValueRange{noneToken, isFinal})
-                                .getResult();
+        Value suspendCode =
+            LLVM::CoroSuspendOp::create(rb, retOp.getLoc(), rb.getI8Type(),
+                                        noneToken, isFinal)
+                .getRes();
         Value suspendCodeI32 = LLVM::SExtOp::create(
             rb, retOp.getLoc(), rb.getI32Type(), suspendCode);
         SmallVector<int32_t, 2> caseVals = {0, 1};
@@ -2286,11 +2227,9 @@ public:
         appendTrapBlock(implFn, trapBlock, *runtimeDecls, implFn.getLoc());
 
         OpBuilder cb = OpBuilder::atBlockBegin(cleanupBlock);
-        Value frameMem =
-            LLVM::CallOp::create(cb, implFn.getLoc(), TypeRange{ptrTy},
-                                 SymbolRefAttr::get(runtimeDecls->coroFreeFn),
-                                 ValueRange{coroId, coroHdl})
-                .getResult();
+        Value frameMem = LLVM::CoroFreeOp::create(cb, implFn.getLoc(), ptrTy,
+                                                  coroId, coroHdl)
+                             .getRes();
         LLVM::CallOp::create(cb, implFn.getLoc(), TypeRange(),
                              SymbolRefAttr::get(runtimeDecls->freeFn),
                              frameMem);

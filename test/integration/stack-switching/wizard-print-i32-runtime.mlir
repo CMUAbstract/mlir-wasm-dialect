@@ -3,7 +3,7 @@
 // RUN: %run_wizard_bin --input %t.wasm --expect-i32 42 --quiet
 
 module {
-  wasmssa.import_func "puti" from "wizeng" as @print_i32 {type = (i32) -> ()}
+  wasmssa.import_func "puti" from "wizeng" as @print_i32 : (i32) -> ()
 
   wasmssa.func exported @main() -> i32 {
     %v = wasmssa.const 42 : i32

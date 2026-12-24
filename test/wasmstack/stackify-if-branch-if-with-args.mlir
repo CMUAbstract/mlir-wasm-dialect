@@ -5,7 +5,7 @@
 // is emitted correctly.
 
 // CHECK-LABEL: wasmstack.func @if_branch_if_with_args
-// CHECK: wasmstack.if : ([i32]) -> [i32] then {
+// CHECK: wasmstack.if @{{.*}} : ([i32]) -> [i32] then {
 // CHECK: wasmstack.br_if @[[IF_EXIT:if_[0-9]+]]
 // CHECK: wasmstack.add : i32
 // CHECK: } else {

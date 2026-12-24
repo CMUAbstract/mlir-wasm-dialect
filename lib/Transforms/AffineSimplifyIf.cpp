@@ -100,7 +100,11 @@ private:
 
     // Build a constraint system from the IntegerSet to get it in flattened
     // form.
-    affine::FlatAffineValueConstraints condCst(iSet, operands);
+    auto condCstOrFailure =
+        affine::FlatAffineValueConstraints::create(iSet, operands);
+    if (failed(condCstOrFailure))
+      return;
+    affine::FlatAffineValueConstraints condCst = std::move(*condCstOrFailure);
 
     // Check always-true: for each constraint in the IntegerSet, check if
     // domain ∧ ¬constraint is empty.

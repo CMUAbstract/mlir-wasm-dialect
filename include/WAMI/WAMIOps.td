@@ -18,6 +18,20 @@ include "mlir/Interfaces/SideEffectInterfaces.td"
 class WAMI_Op<string mnemonic, list<Trait> traits = []>
     : Op<WAMI_Dialect, mnemonic, traits>;
 
+// Module-level symbol ops in this dialect carry no `sym_visibility` attribute:
+// they are always public. Upstream's Symbol interface no longer provides
+// default name/visibility accessors, so ops supply these alongside the
+// SymbolName trait.
+defvar PublicSymbolDecls = [{
+    ::mlir::SymbolTable::Visibility getVisibility() {
+      return ::mlir::SymbolTable::Visibility::Public;
+    }
+    void setVisibility(::mlir::SymbolTable::Visibility visibility) {
+      if (visibility != ::mlir::SymbolTable::Visibility::Public)
+        emitOpError("only supports public symbol visibility");
+    }
+}];
+
 //===----------------------------------------------------------------------===//
 // Core WebAssembly Operations
 //===----------------------------------------------------------------------===//
@@ -82,7 +96,7 @@ def WAMI_StoreOp : WAMI_Op<"store", []> {
   let assemblyFormat = "$address `,` $value attr-dict `:` type($value)";
 }
 
-def WAMI_DataOp : WAMI_Op<"data", [Symbol]> {
+def WAMI_DataOp : WAMI_Op<"data", [SymbolName, Symbol]> {
   let summary = "Declare initialized data section";
   let description = [{
     Declares a data section with initial values at a specific offset
@@ -99,6 +113,7 @@ def WAMI_DataOp : WAMI_Op<"data", [Symbol]> {
     I32Attr:$offset
   );
   let assemblyFormat = "$sym_name `=` $value `at` $offset attr-dict";
+  let extraClassDeclaration = PublicSymbolDecls;
 }
 
 //===----------------------------------------------------------------------===//
@@ -151,16 +166,17 @@ def WAMI_TruncUOp : WAMI_Op<"trunc_u", [Pure]> {
 // Stack Switching Operations (WebAssembly Stack Switching Proposal)
 //===----------------------------------------------------------------------===//
 
-def WAMI_TypeFuncOp : WAMI_Op<"type.func", [Symbol]> {
+def WAMI_TypeFuncOp : WAMI_Op<"type.func", [SymbolName, Symbol]> {
   let summary = "Declare a function type";
   let arguments = (ins
     SymbolNameAttr:$sym_name,
     TypeAttrOf<FunctionType>:$type
   );
   let assemblyFormat = "$sym_name `=` $type attr-dict";
+  let extraClassDeclaration = PublicSymbolDecls;
 }
 
-def WAMI_TypeContOp : WAMI_Op<"type.cont", [Symbol]> {
+def WAMI_TypeContOp : WAMI_Op<"type.cont", [SymbolName, Symbol]> {
   let summary = "Declare a continuation type";
   let arguments = (ins
     SymbolNameAttr:$sym_name,
@@ -168,9 +184,10 @@ def WAMI_TypeContOp : WAMI_Op<"type.cont", [Symbol]> {
   );
   let assemblyFormat = "$sym_name `=` `cont` $func_type attr-dict";
   let hasVerifier = 1;
+  let extraClassDeclaration = PublicSymbolDecls;
 }
 
-def WAMI_TagOp : WAMI_Op<"tag", [Symbol]> {
+def WAMI_TagOp : WAMI_Op<"tag", [SymbolName, Symbol]> {
   let summary = "Declare a suspension tag";
   let arguments = (ins
     SymbolNameAttr:$sym_name,
@@ -178,6 +195,7 @@ def WAMI_TagOp : WAMI_Op<"tag", [Symbol]> {
     OptionalAttr<StrAttr>:$export_name
   );
   let assemblyFormat = "$sym_name `:` $type (`export` $export_name^)? attr-dict";
+  let extraClassDeclaration = PublicSymbolDecls;
 }
 
 def WAMI_RefFuncOp : WAMI_Op<"ref.func", [Pure]> {

@@ -92,6 +92,37 @@ using XOrIOpLowering = BinaryOpLowering<arith::XOrIOp, wasmssa::XOrOp>;
 using MinimumFOpLowering = BinaryOpLowering<arith::MinimumFOp, wasmssa::MinOp>;
 using MaximumFOpLowering = BinaryOpLowering<arith::MaximumFOp, wasmssa::MaxOp>;
 
+// Integer min/max. WebAssembly has no integer min/max instruction, so lower
+// to a comparison plus select. Upstream canonicalization folds
+// select(cmpi(a, b), a, b) into these ops, so they reach this pass even when
+// the frontend never emits them.
+template <typename ArithOp, typename WasmCmpOp>
+struct IntMinMaxOpLowering : public OpConversionPattern<ArithOp> {
+  using OpConversionPattern<ArithOp>::OpConversionPattern;
+  using OpAdaptor = typename OpConversionPattern<ArithOp>::OpAdaptor;
+
+  LogicalResult
+  matchAndRewrite(ArithOp op, OpAdaptor adaptor,
+                  ConversionPatternRewriter &rewriter) const override {
+    Location loc = op.getLoc();
+    Value lhs = adaptor.getLhs();
+    Value rhs = adaptor.getRhs();
+    Type resultType = this->getTypeConverter()->convertType(op.getType());
+    if (!resultType)
+      return rewriter.notifyMatchFailure(op, "unsupported result type");
+
+    // lhsWins is true when lhs is the min (resp. max) of the two operands.
+    Value lhsWins =
+        WasmCmpOp::create(rewriter, loc, rewriter.getI32Type(), lhs, rhs);
+    rewriter.replaceOpWithNewOp<SelectOp>(op, resultType, lhs, rhs, lhsWins);
+    return success();
+  }
+};
+using MaxSIOpLowering = IntMinMaxOpLowering<arith::MaxSIOp, wasmssa::GtSIOp>;
+using MaxUIOpLowering = IntMinMaxOpLowering<arith::MaxUIOp, wasmssa::GtUIOp>;
+using MinSIOpLowering = IntMinMaxOpLowering<arith::MinSIOp, wasmssa::LtSIOp>;
+using MinUIOpLowering = IntMinMaxOpLowering<arith::MinUIOp, wasmssa::LtUIOp>;
+
 // minnumf/maxnumf - IEEE 754-2008 minNum/maxNum semantics (return non-NaN)
 // WebAssembly min/max propagate NaN, so we need conditional logic.
 // Logic: if lhs is NaN, return rhs; else if rhs is NaN, return lhs; else
@@ -657,7 +688,8 @@ void populateWAMIConvertArithPatterns(TypeConverter &typeConverter,
       MulIOpLowering, MulFOpLowering, DivSIOpLowering, DivUIOpLowering,
       DivFOpLowering, RemSIOpLowering, RemUIOpLowering, AndIOpLowering,
       OrIOpLowering, XOrIOpLowering, MinimumFOpLowering, MaximumFOpLowering,
-      MinNumFOpLowering, MaxNumFOpLowering, ConstantOpLowering, CmpIOpLowering,
+      MinNumFOpLowering, MaxNumFOpLowering, MaxSIOpLowering, MaxUIOpLowering,
+      MinSIOpLowering, MinUIOpLowering, ConstantOpLowering, CmpIOpLowering,
       CmpFOpLowering, ShLIOpLowering, ShRSIOpLowering, ShRUIOpLowering,
       ExtUIOpLowering, ExtSIOpLowering, TruncIOpLowering, IndexCastOpLowering,
       IndexCastUIOpLowering, SelectOpLowering, SIToFPOpLowering,

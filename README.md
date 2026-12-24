@@ -22,9 +22,12 @@ Build LLVM/MLIR first, then this project.
 
 This repository currently requires a patched LLVM/MLIR from:
 
-- https://github.com/byeongjee/llvm-project/tree/wami-compatibility
+- https://github.com/byeongjee/llvm-project/tree/wami
 
 Using upstream LLVM/MLIR without these compatibility patches is not supported.
+The exact LLVM commit CI builds against is pinned as `LLVM_COMMIT` in
+`.github/workflows/build-and-test.yml`. Building that LLVM requires
+CMake 3.31 or newer.
 
 Then configure and build this project:
 

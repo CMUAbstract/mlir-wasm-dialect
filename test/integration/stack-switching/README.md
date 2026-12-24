@@ -85,7 +85,7 @@ For runtime trace confidence, examples may import Wizard's `puti` and alias it a
 `print_i32` in MLIR:
 
 ```mlir
-wasmssa.import_func "puti" from "wizeng" as @print_i32 {type = (i32) -> ()}
+wasmssa.import_func "puti" from "wizeng" as @print_i32 : (i32) -> ()
 ```
 
 `%run_wizard_bin` enables `--expose=wizeng`, so this host import resolves at runtime.

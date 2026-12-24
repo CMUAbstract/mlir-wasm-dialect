@@ -4,7 +4,7 @@
 // initialized at branch entry before local.get-based reuses.
 
 // CHECK-LABEL: wasmstack.func @if_inputs
-// CHECK: wasmstack.if : ([i32]) -> [i32] then {
+// CHECK: wasmstack.if @{{.*}} : ([i32]) -> [i32] then {
 // CHECK-NEXT: wasmstack.local.set [[THEN:[0-9]+]] : i32
 // CHECK-NEXT: wasmstack.local.get [[THEN]] : i32
 // CHECK-NEXT: wasmstack.local.get [[THEN]] : i32

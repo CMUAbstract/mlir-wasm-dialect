@@ -4,7 +4,7 @@
 // valid control-frame label target.
 
 // CHECK-LABEL: wasmstack.func @if_exit_level_zero
-// CHECK: wasmstack.if : ([]) -> [] then {
+// CHECK: wasmstack.if @{{.*}} : ([]) -> [] then {
 // CHECK: wasmstack.br_if @[[IF_EXIT:if_[0-9]+]]
 // CHECK: } else {
 // CHECK: wasmstack.return

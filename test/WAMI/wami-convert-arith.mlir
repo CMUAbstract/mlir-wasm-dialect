@@ -390,3 +390,38 @@ func.func @test_trunci_i64_to_i32(%arg0: i64) -> i32 {
   %0 = arith.trunci %arg0 : i64 to i32
   return %0 : i32
 }
+
+// Integer min/max lower to compare + select. Upstream canonicalization
+// produces these from select(cmpi(a, b), a, b).
+
+// CHECK-LABEL: func @test_maxsi
+func.func @test_maxsi(%arg0: i32, %arg1: i32) -> i32 {
+  // CHECK: %[[C:.*]] = wasmssa.gt_si %[[A:.*]] %[[B:.*]] : i32 -> i32
+  // CHECK: wami.select %[[C]], %[[A]], %[[B]] : i32
+  %0 = arith.maxsi %arg0, %arg1 : i32
+  return %0 : i32
+}
+
+// CHECK-LABEL: func @test_maxui
+func.func @test_maxui(%arg0: i64, %arg1: i64) -> i64 {
+  // CHECK: %[[C:.*]] = wasmssa.gt_ui %[[A:.*]] %[[B:.*]] : i64 -> i32
+  // CHECK: wami.select %[[C]], %[[A]], %[[B]] : i64
+  %0 = arith.maxui %arg0, %arg1 : i64
+  return %0 : i64
+}
+
+// CHECK-LABEL: func @test_minsi
+func.func @test_minsi(%arg0: i32, %arg1: i32) -> i32 {
+  // CHECK: %[[C:.*]] = wasmssa.lt_si %[[A:.*]] %[[B:.*]] : i32 -> i32
+  // CHECK: wami.select %[[C]], %[[A]], %[[B]] : i32
+  %0 = arith.minsi %arg0, %arg1 : i32
+  return %0 : i32
+}
+
+// CHECK-LABEL: func @test_minui
+func.func @test_minui(%arg0: index, %arg1: index) -> index {
+  // CHECK: %[[C:.*]] = wasmssa.lt_ui %[[A:.*]] %[[B:.*]] : i32 -> i32
+  // CHECK: wami.select %[[C]], %[[A]], %[[B]] : i32
+  %0 = arith.minui %arg0, %arg1 : index
+  return %0 : index
+}

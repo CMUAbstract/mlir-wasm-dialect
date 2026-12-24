@@ -15,9 +15,9 @@ module {
   // CHECK-LABEL: llvm.func @coro.rt.llvm.cancel.generator
   // CHECK-LABEL: llvm.func @coro.impl.generator
   // CHECK-SAME: (%[[X:arg[0-9]+]]: i32, %[[RT:arg[0-9]+]]: !llvm.ptr)
-  // CHECK-DAG: llvm.call @llvm.coro.suspend
-  // CHECK-DAG: llvm.call @llvm.coro.end
-  // CHECK-DAG: llvm.call @llvm.coro.free
+  // CHECK-DAG: llvm.intr.coro.suspend
+  // CHECK-DAG: llvm.intr.coro.end
+  // CHECK-DAG: llvm.intr.coro.free
   func.func @coro.impl.generator(%x: i32) -> i32 {
     %y = func.call @coro.yield.generator(%x) : (i32) -> i32
     return %y : i32
