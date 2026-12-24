@@ -81,8 +81,14 @@ private:
     for (Operation *op : enclosingOps) {
       if (isa<affine::AffineForOp>(op))
         forOps.push_back(op);
-      else if (isa<affine::AffineIfOp>(op))
-        forOps.push_back(op); // include enclosing if conditions too
+      else if (auto enclosingIf = dyn_cast<affine::AffineIfOp>(op)) {
+        // Include enclosing if conditions too. Semi-affine sets cannot be
+        // flattened (getIndexSet asserts on them); skipping one only
+        // over-approximates the domain, which stays sound.
+        if (llvm::all_of(enclosingIf.getIntegerSet().getConstraints(),
+                         [](AffineExpr e) { return e.isPureAffine(); }))
+          forOps.push_back(op);
+      }
     }
 
     if (forOps.empty())
