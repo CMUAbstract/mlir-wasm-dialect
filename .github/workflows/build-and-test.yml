@@ -23,6 +23,8 @@ jobs:
   build-llvm:
     name: Build LLVM/MLIR (cached)
     runs-on: ubuntu-24.04
+    permissions:
+      contents: write
     steps:
       - name: Cache LLVM install
         id: cache-llvm
@@ -63,6 +65,25 @@ jobs:
           name: llvm-install
           path: ${{ env.LLVM_INSTALL_DIR }}
           retention-days: 7
+
+      # Cloud development environments download this instead of rebuilding
+      # LLVM, which takes about an hour there.
+      - name: Publish LLVM install as a release asset
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: llvm-${{ env.LLVM_COMMIT }}
+          ASSET: llvm-install-ubuntu-24.04-x86_64.tar.xz
+        run: |
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            exit 0
+          fi
+          tar -C "$(dirname "$LLVM_INSTALL_DIR")" -cf - "$(basename "$LLVM_INSTALL_DIR")" \
+            | xz -T0 -2 > "$ASSET"
+          gh release create "$TAG" "$ASSET" --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --latest=false \
+            --title "Prebuilt LLVM/MLIR ($LLVM_COMMIT)" \
+            --notes "LLVM/MLIR install built by the build-llvm job for ubuntu-24.04 x86_64."
 
   build-and-test:
     name: Build WAMI and run tests
