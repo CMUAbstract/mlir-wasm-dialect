@@ -29,7 +29,8 @@ public:
 private:
   struct ScopedLabel {
     OpcodeEmitter &emitter;
-    ScopedLabel(OpcodeEmitter &emitter, StringRef label) : emitter(emitter) {
+    ScopedLabel(OpcodeEmitter &emitter, std::optional<StringRef> label)
+        : emitter(emitter) {
       emitter.labelStack.push_back(label);
     }
     ~ScopedLabel() { emitter.labelStack.pop_back(); }
@@ -68,8 +69,9 @@ private:
   const IndexSpace &indexSpace;
   RelocationTracker *tracker;
 
-  /// Labels of the enclosing blocks and loops, innermost last.
-  SmallVector<StringRef> labelStack;
+  /// Labels of the enclosing blocks, loops and ifs, innermost last. An
+  /// unlabeled if also counts toward the depth of outer labels.
+  SmallVector<std::optional<StringRef>> labelStack;
 };
 } // namespace
 
@@ -434,8 +436,10 @@ bool OpcodeEmitter::tryEmitControlFlowOp(Operation *op) {
 
   if (auto ifOp = dyn_cast<IfOp>(op)) {
     if (!emitBlockHeader(op, wc::Opcode::If, ifOp.getParamTypes(),
-                         ifOp.getResultTypes()) ||
-        failed(emitOps(ifOp.getThenBody().front())))
+                         ifOp.getResultTypes()))
+      return false;
+    ScopedLabel label(*this, ifOp.getLabel());
+    if (failed(emitOps(ifOp.getThenBody().front())))
       return false;
     if (!ifOp.getElseBody().empty()) {
       writer.writeByte(wc::Opcode::Else);
