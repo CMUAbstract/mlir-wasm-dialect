@@ -25,16 +25,25 @@ struct DepInfo {
 };
 } // namespace
 
+static bool readsUnwrittenLocal(Operation *op) {
+  auto localGet = dyn_cast<wasmssa::LocalGetOp>(op);
+  return localGet && llvm::all_of(localGet.getLocalVar().getUsers(),
+                                  llvm::IsaPred<wasmssa::LocalGetOp>);
+}
+
 static DepInfo queryDependencies(Operation *op) {
   DepInfo info;
 
-  // Cheap SSA-only operations are safe to reorder.
-  if (isa<wasmssa::ConstOp, wasmssa::LocalGetOp, wasmssa::LocalSetOp,
-          wasmssa::LocalTeeOp>(op)) {
+  if (isa<wasmssa::ConstOp>(op) || readsUnwrittenLocal(op))
+    return info;
+
+  // Accesses to written locals are ordered like memory accesses.
+  if (isa<wasmssa::LocalSetOp, wasmssa::LocalTeeOp>(op)) {
+    info.writesMemory = true;
     return info;
   }
 
-  if (isa<wami::LoadOp>(op)) {
+  if (isa<wami::LoadOp, wasmssa::LocalGetOp>(op)) {
     info.readsMemory = true;
     return info;
   }
@@ -120,7 +129,7 @@ static bool isSafeToMove(Operation *defOp, Operation *insertBefore) {
 
 /// Whether cloning `op` per use is cheaper than storing its result in a local.
 static bool shouldRematerialize(Operation *op) {
-  return isa<wasmssa::ConstOp, wasmssa::LocalGetOp>(op);
+  return isa<wasmssa::ConstOp>(op) || readsUnwrittenLocal(op);
 }
 
 /// An operand must be read on demand, from a local, when a different earlier
