@@ -251,3 +251,18 @@ func.func @remsi_large_divisor(%x: i64) -> i64 {
   %rem = arith.remsi %nonneg, %divisor : i64
   return %rem : i64
 }
+
+// The sum of two non-negative indices may wrap around to a negative one.
+// CHECK-LABEL: func.func @remsi_of_wrapping_sum
+// CHECK:         arith.remsi
+func.func @remsi_of_wrapping_sum(%a_i32: i32, %b_i32: i32) -> index {
+  %c1 = arith.constant 1 : i32
+  %c7 = arith.constant 7 : index
+  %a_i31 = arith.shrui %a_i32, %c1 : i32
+  %b_i31 = arith.shrui %b_i32, %c1 : i32
+  %a = arith.index_cast %a_i31 : i32 to index
+  %b = arith.index_cast %b_i31 : i32 to index
+  %sum = arith.addi %a, %b : index
+  %r = arith.remsi %sum, %c7 : index
+  return %r : index
+}
