@@ -15,6 +15,8 @@ namespace mlir::cirtocore {
 
 void populateCIRConvertArithmeticPatterns(ConversionContext &context,
                                           RewritePatternSet &patterns);
+void populateCIRConvertAtomicsPatterns(ConversionContext &context,
+                                       RewritePatternSet &patterns);
 void populateCIRConvertBitfieldsPatterns(ConversionContext &context,
                                          RewritePatternSet &patterns);
 void populateCIRConvertBuiltinsPatterns(ConversionContext &context,
