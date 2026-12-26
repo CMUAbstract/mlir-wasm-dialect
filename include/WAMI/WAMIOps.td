@@ -53,6 +53,8 @@ def WAMI_SelectOp : WAMI_Op<"select", [
   let assemblyFormat = "$condition `,` $true_value `,` $false_value attr-dict `:` type($result)";
 }
 
+def WAMI_NumericType : AnyTypeOf<[I32, I64, F32, F64]>;
+
 def WAMI_LoadOp : WAMI_Op<"load", [MemoryEffects<[MemRead]>]> {
   let summary = "Load value from linear memory";
   let description = [{
@@ -67,7 +69,7 @@ def WAMI_LoadOp : WAMI_Op<"load", [MemoryEffects<[MemRead]>]> {
     ```
   }];
   let arguments = (ins I32:$address);
-  let results = (outs AnyType:$result);
+  let results = (outs WAMI_NumericType:$result);
   let assemblyFormat = "$address attr-dict `:` type($result)";
 }
 
@@ -84,7 +86,7 @@ def WAMI_StoreOp : WAMI_Op<"store", []> {
     wami.store %addr, %float : f32
     ```
   }];
-  let arguments = (ins I32:$address, AnyType:$value);
+  let arguments = (ins I32:$address, WAMI_NumericType:$value);
   let assemblyFormat = "$address `,` $value attr-dict `:` type($value)";
 }
 
