@@ -6,6 +6,7 @@ module {
       -> (i64, i1, i32)
   func.func private @coro.is_done.generator(%h: i64) -> i1
   func.func private @coro.cancel.generator(%h: i64)
+  func.func private @coro.log(i32)
 
   func.func @coro.impl.generator(%x: i32) -> i32 {
     %c1 = arith.constant 1 : i32
@@ -35,6 +36,9 @@ module {
 // CHECK: wami.tag @coro_tag_generator : (i32) -> i32
 // CHECK-LABEL: wasmssa.func @coro.rt.resume.generator
 // CHECK: wami.resume %{{.*}}(%{{.*}}) @coro_ct_generator_b0 [#wami.on_label<tag = @coro_tag_generator, level = 0>]
+// CHECK-NOT: wasmssa.import_func "coro.{{.*}}generator"
+// CHECK: wasmssa.import_func "coro.log"
+// CHECK-NOT: wasmssa.import_func
 // CHECK-LABEL: wasmssa.func @main
 // CHECK: wami.ref.func @coro.impl.generator
 // CHECK: wami.cont.new
