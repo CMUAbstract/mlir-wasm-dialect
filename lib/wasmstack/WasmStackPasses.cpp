@@ -13,10 +13,10 @@
 
 #include "wasmstack/WasmStackPasses.h"
 #include "Stackification/LocalAllocator.h"
+#include "Stackification/LoweringUtils.h"
 #include "Stackification/StackificationAnalysis.h"
 #include "Stackification/StackificationPlan.h"
 #include "Stackification/TreeWalker.h"
-#include "Stackification/WasmConstUtils.h"
 #include "Stackification/WasmStackEmitter.h"
 #include "WAMI/WAMIDialect.h"
 #include "WAMI/WAMIOps.h"
@@ -137,17 +137,6 @@ static SmallVector<Value> getFilteredTeeOrder(const StackificationPlan &plan) {
   return filtered;
 }
 
-static Type toWasmStackType(Type srcType, MLIRContext *ctx) {
-  if (auto contType = dyn_cast<wami::ContType>(srcType)) {
-    if (contType.getNullable())
-      return wasmstack::ContRefType::get(ctx, contType.getTypeName());
-    return wasmstack::ContRefNonNullType::get(ctx, contType.getTypeName());
-  }
-  if (auto funcType = dyn_cast<wami::FuncRefType>(srcType))
-    return wasmstack::FuncRefType::get(ctx, funcType.getFuncName());
-  return srcType;
-}
-
 static LogicalResult emitGlobalConstExpr(wasmssa::ConstOp constOp,
                                          OpBuilder &builder) {
   if (succeeded(emitWasmStackConst(builder, constOp.getLoc(),
@@ -182,13 +171,11 @@ static LogicalResult lowerGlobalInitializer(wasmssa::GlobalOp srcGlobal,
     if (auto globalGetOp = dyn_cast<wasmssa::GlobalGetOp>(op)) {
       wasmstack::GlobalGetOp::create(
           builder, globalGetOp.getLoc(), globalGetOp.getGlobalAttr(),
-          TypeAttr::get(toWasmStackType(globalGetOp.getResult().getType(),
-                                        builder.getContext())));
+          TypeAttr::get(toWasmStackType(globalGetOp.getResult().getType())));
       continue;
     }
     if (auto refNullOp = dyn_cast<wasmssa::RefNullOp>(op)) {
-      Type dstType = toWasmStackType(refNullOp.getResult().getType(),
-                                     builder.getContext());
+      Type dstType = toWasmStackType(refNullOp.getResult().getType());
       wasmstack::RefNullOp::create(builder, refNullOp.getLoc(),
                                    TypeAttr::get(dstType));
       continue;
@@ -403,8 +390,8 @@ public:
 
       auto newGlobal = wasmstack::GlobalOp::create(
           builder, globalOp.getLoc(), globalOp.getSymName(),
-          toWasmStackType(globalOp.getType(), builder.getContext()),
-          globalOp.getIsMutable(), exportNameAttr);
+          toWasmStackType(globalOp.getType()), globalOp.getIsMutable(),
+          exportNameAttr);
 
       if (failed(lowerGlobalInitializer(globalOp, newGlobal, builder))) {
         signalPassFailure();
@@ -432,8 +419,7 @@ public:
       SmallVector<Value> teeOrder = getFilteredTeeOrder(plan);
 
       // Allocate local indices
-      LocalAllocator allocator;
-      allocator.allocate(funcOp, plan.getLocalOrder(), teeOrder);
+      LocalAllocator allocator(funcOp, plan.getLocalOrder(), teeOrder);
 
       unsigned numValuesNeedingLocals = plan.needsLocal.size();
       unsigned numValuesNeedingTee = plan.needsTee.size();
@@ -459,8 +445,7 @@ public:
 
       // Emit WasmStack function
       WasmStackEmitter emitter(builder, allocator, plan.needsTee);
-      emitter.emitFunction(funcOp);
-      if (emitter.hasFailed()) {
+      if (failed(emitter.emitFunction(funcOp))) {
         signalPassFailure();
         return;
       }

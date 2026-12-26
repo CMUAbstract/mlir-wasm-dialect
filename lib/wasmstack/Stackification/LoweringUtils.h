@@ -1,4 +1,4 @@
-//===- WasmConstUtils.h - WasmStack constant emission ----------*- C++ -*-===//
+//===- LoweringUtils.h - Shared WasmStack lowering helpers ------*- C++ -*-===//
 //
 // This file is licensed under the Apache License v2.0 with LLVM Exceptions.
 // See https://llvm.org/LICENSE.txt for license information.
@@ -6,19 +6,41 @@
 //
 //===----------------------------------------------------------------------===//
 //
-// Shared helpers for emitting WasmStack constant operations.
+// Helpers shared by the convert-to-wasmstack pass and its emitter.
 //
 //===----------------------------------------------------------------------===//
 
-#ifndef LIB_WASMSTACK_STACKIFICATION_WASMCONSTUTILS_H
-#define LIB_WASMSTACK_STACKIFICATION_WASMCONSTUTILS_H
+#ifndef LIB_WASMSTACK_STACKIFICATION_LOWERINGUTILS_H
+#define LIB_WASMSTACK_STACKIFICATION_LOWERINGUTILS_H
 
+#include "WAMI/WAMITypes.h"
 #include "wasmstack/WasmStackOps.h"
 
 #include "mlir/IR/Builders.h"
 #include "mlir/IR/BuiltinAttributes.h"
+#include "llvm/ADT/SmallVectorExtras.h"
 
 namespace mlir::wasmstack {
+
+/// Maps WAMI reference types to their WasmStack counterparts; value types are
+/// shared by both dialects.
+inline Type toWasmStackType(Type type) {
+  if (auto cont = dyn_cast<wami::ContType>(type)) {
+    if (cont.getNullable())
+      return ContRefType::get(type.getContext(), cont.getTypeName());
+    return ContRefNonNullType::get(type.getContext(), cont.getTypeName());
+  }
+  if (auto func = dyn_cast<wami::FuncRefType>(type))
+    return FuncRefType::get(type.getContext(), func.getFuncName());
+  return type;
+}
+
+inline FunctionType toWasmStackFunctionType(MLIRContext *ctx, TypeRange inputs,
+                                            TypeRange results) {
+  auto convert = [](Type type) { return toWasmStackType(type); };
+  return FunctionType::get(ctx, llvm::map_to_vector(inputs, convert),
+                           llvm::map_to_vector(results, convert));
+}
 
 /// Emit a WasmStack constant op from a typed attribute.
 /// Supports i32/i64/f32/f64 constants.
@@ -60,4 +82,4 @@ inline LogicalResult emitWasmStackConst(OpBuilder &builder, Location loc,
 
 } // namespace mlir::wasmstack
 
-#endif // LIB_WASMSTACK_STACKIFICATION_WASMCONSTUTILS_H
+#endif // LIB_WASMSTACK_STACKIFICATION_LOWERINGUTILS_H

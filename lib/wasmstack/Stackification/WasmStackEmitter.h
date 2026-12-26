@@ -24,132 +24,110 @@
 
 namespace mlir::wasmstack {
 
-/// Emits WasmStack operations from stackified WasmSSA/WAMI operations
+/// Emits WasmStack operations from stackified WasmSSA/WAMI operations.
 class WasmStackEmitter {
   OpBuilder &builder;
   const LocalAllocator &allocator;
   const DenseSet<Value> &needsTee;
 
-  /// Tracks which values have been emitted to the stack
+  /// Values currently on the value stack of the region being emitted.
   DenseSet<Value> emittedToStack;
 
-  /// Sticky failure bit for fail-fast emission.
+  /// Set by fail(): emission stops and no further error is reported.
   bool failed = false;
 
-  /// Counter for generating unique labels (member variable to avoid static)
   unsigned labelCounter = 0;
 
-  /// Stack of labels for control flow structures (block/loop/if)
-  /// Each entry is (label, isLoop) - isLoop determines branch behavior
-  SmallVector<std::pair<std::string, bool>> labelStack;
+  struct Label {
+    std::string name;
+    bool isLoop;
+  };
+  /// Labels of the enclosing block/loop/if operations, innermost last.
+  SmallVector<Label> labelStack;
 
 public:
   WasmStackEmitter(OpBuilder &builder, const LocalAllocator &allocator,
                    const DenseSet<Value> &needsTee)
       : builder(builder), allocator(allocator), needsTee(needsTee) {}
 
-  /// Emit a WasmStack function from a WasmSSA function
-  FuncOp emitFunction(wasmssa::FuncOp srcFunc);
-
-  /// Whether emission encountered a hard failure.
-  bool hasFailed() const { return failed; }
-
-  /// Emit a single operation
-  void emitOperation(Operation *op);
-
-  /// Emit operation and drop stack-resident results when all SSA results are
-  /// unused.
-  void emitOperationAndDropUnused(Operation *op);
+  LogicalResult emitFunction(wasmssa::FuncOp srcFunc);
 
 private:
-  /// Emit a constant operation
-  void emitConst(wasmssa::ConstOp constOp);
+  void emitOperation(Operation *op);
 
-  /// Emit a binary operation
-  template <typename WasmStackOp>
-  void emitBinaryOp(Operation *srcOp, Value lhs, Value rhs, Value result);
+  /// Emits `op` and drops its stack-resident results when none of them is
+  /// used.
+  void emitOperationAndDropUnused(Operation *op);
 
-  /// Emit an operand value if it's not already on stack.
-  /// If the value is on stack, mark it as CONSUMED (remove from emittedToStack)
-  /// so that subsequent uses will fetch it via local.get.
-  void emitOperandIfNeeded(Value value);
-
-  /// Materialize SSA block arguments at control-flow region entry.
-  /// Local-backed arguments are consumed from stack via local.set in reverse
-  /// order; one-shot arguments remain stack-backed.
-  void materializeEntryBlockArguments(Block &block);
-
-  /// Generate a unique label for control flow structures
-  std::string generateLabel(StringRef prefix);
-
-  /// RAII guard to save/restore emittedToStack state for control flow regions
-  class ScopedStackState;
-
-  /// RAII guard for label stack management.
-  class ScopedLabel;
-
-  /// Get the branch label for a given exit level.
-  std::string getLabelForExitLevel(unsigned exitLevel, Operation *contextOp);
-
-  /// Emit a WasmSSA block operation
-  void emitBlock(wasmssa::BlockOp blockOp);
-
-  /// Emit a WasmSSA loop operation
-  void emitLoop(wasmssa::LoopOp loopOp);
-
-  /// Emit a WasmSSA if operation
-  void emitIf(wasmssa::IfOp ifOp);
+  /// Emits `entry` and every block reached by following terminators.
+  void emitBlocksFollowingTerminators(Block &entry);
 
   /// Emits `terminator` and returns the next block of the linearized path, or
   /// nullptr when the path ends.
-  Block *emitTerminatorAndGetNext(Operation *terminator, bool isInLoop);
+  Block *emitTerminatorAndGetNext(Operation *terminator);
 
-  /// Emit a comparison operation (2 inputs, 1 i32 output)
-  template <typename WasmStackOp>
-  void emitCompareOp(Operation *srcOp, Value lhs, Value rhs, Value result);
+  /// Emits the blocks of `src` into a new entry block of `dst`.
+  void emitNestedRegion(Region &src, Region &dst);
 
-  /// Emit a test operation (1 input, 1 i32 output)
-  template <typename WasmStackOp>
-  void emitTestOp(Operation *srcOp, Value input, Value result);
+  /// Block arguments arrive on the stack: local-backed ones are popped into
+  /// their local, the others stay on the stack.
+  void spillOrKeepIncomingBlockArguments(Block &block);
 
-  /// Emit a unary operation (1 input, 1 output of same type)
-  template <typename WasmStackOp>
-  void emitUnaryOp(Operation *srcOp, Value input, Value result);
+  /// Pushes `value` unless it is already on the stack, where the operation
+  /// being emitted consumes it. Returns false on failure.
+  bool emitOperand(Value value);
+  bool emitOperands(ValueRange values);
 
-  /// Emit a signed/unsigned int-to-float conversion operation
+  /// Pushes both operands of binary `op`; a repeated operand is pushed the
+  /// second time from its local.
+  bool emitBinaryOperands(Operation *op, StringRef repeatedOperandError);
+
+  template <typename LocalAccessOp>
+  void emitLocalAccess(Location loc, unsigned localIdx) {
+    LocalAccessOp::create(builder, loc, localIdx,
+                          allocator.getLocalType(localIdx));
+  }
+
+  /// Applies the stackification plan to `result`, which is on top of the
+  /// stack: tee-backed results stay there and are mirrored to their local,
+  /// local-only results are popped into their local, all others stay.
+  void materializeResult(Location loc, Value result);
+
+  /// WebAssembly pushes multi-value results with the last result on top.
+  void materializeResultsTopOfStackFirst(Location loc, ResultRange results);
+
+  void fail(Operation *op, const Twine &message);
+
+  std::string generateLabel(StringRef prefix);
+  std::string getLabelForExitLevel(unsigned exitLevel, Operation *contextOp);
+
+  template <typename DstOp, typename SrcOp>
+  void emitBlockLike(SrcOp srcOp, StringRef labelPrefix, bool isLoop);
+  void emitIf(wasmssa::IfOp ifOp);
+
+  /// Emits DstOp annotated with `type`, producing the single result of `op`.
+  template <typename DstOp> void emitTypedOp(Operation *op, Type type);
+  template <typename DstOp> void emitBinaryOp(Operation *op);
+  template <typename DstOp> void emitCompareOp(Operation *op);
+  template <typename DstOp> void emitUnaryOp(Operation *op);
+  template <typename DstOp> void emitTestOp(Operation *op);
+  template <typename DstOp> void emitCastOp(Operation *op);
+
+  /// Lowers wasmssa.local_get/local_set/local_tee to DstOp.
+  template <typename DstOp>
+  void emitSourceLocalAccess(Operation *op, StringRef dstMnemonic);
+
+  void emitConst(wasmssa::ConstOp constOp);
+  void emitSelect(wami::SelectOp selectOp);
+  void emitUnrealizedCast(UnrealizedConversionCastOp castOp);
   void emitConvertOp(Operation *srcOp, bool isSigned);
-
-  /// Emit a promote operation (f32 to f64)
-  void emitPromoteOp(wasmssa::PromoteOp promoteOp);
-
-  /// Emit a demote operation (f64 to f32)
-  void emitDemoteOp(wasmssa::DemoteOp demoteOp);
-
-  /// Emit an i32 extension operation (i32 to i64)
-  void emitExtendI32Op(Operation *srcOp, bool isSigned);
-
-  /// Emit a wrap operation (i64 to i32)
-  void emitWrapOp(wasmssa::WrapOp wrapOp);
-
-  /// Emit a WAMI trunc operation (float to int)
   void emitTruncOp(Operation *srcOp, bool isSigned);
-
-  /// Emit a WasmSSA local_get operation (from source dialect)
-  void emitSourceLocalGet(wasmssa::LocalGetOp localGetOp);
-
-  /// Emit a WasmSSA local_set operation (from source dialect)
-  void emitSourceLocalSet(wasmssa::LocalSetOp localSetOp);
-
-  /// Emit a WasmSSA local_tee operation (from source dialect)
-  void emitSourceLocalTee(wasmssa::LocalTeeOp localTeeOp);
-
-  /// Emit a wami.load operation
   void emitLoad(wami::LoadOp loadOp);
-
-  /// Emit a wami.store operation
   void emitStore(wami::StoreOp storeOp);
+  void emitGlobalGet(wasmssa::GlobalGetOp globalGetOp);
+  void emitGlobalSet(wasmssa::GlobalSetOp globalSetOp);
+  void emitCall(wasmssa::FuncCallOp callOp);
 
-  /// Emit WAMI stack-switching operations.
   void emitRefFunc(wami::RefFuncOp refFuncOp);
   void emitRefNull(wami::RefNullOp refNullOp);
   void emitContNew(wami::ContNewOp contNewOp);
@@ -159,25 +137,14 @@ private:
   void emitResumeThrow(wami::ResumeThrowOp resumeThrowOp);
   void emitBarrier(wami::BarrierOp barrierOp);
 
-  /// Emit a wasmssa.global_get operation
-  void emitGlobalGet(wasmssa::GlobalGetOp globalGetOp);
-  /// Emit a wasmssa.global_set operation
-  void emitGlobalSet(wasmssa::GlobalSetOp globalSetOp);
+  /// Pushes the arguments and then the continuation of a resume-like `op`.
+  /// They are read from locals to enforce a deterministic stack order even
+  /// when the producers were materialized earlier in a different order.
+  bool emitResumeOperandsFromLocals(Operation *op, Value cont, ValueRange args);
 
-  /// Emit a WasmSSA call operation
-  void emitCall(wasmssa::FuncCallOp callOp);
-
-  /// Materialize an operation result according to stackification policy:
-  /// - `needsTee`: keep value on stack and mirror to local
-  /// - local without `needsTee`: spill to local and keep stack clean
-  /// - no local: keep value on stack
-  void materializeResult(Location loc, Value result);
-
-  /// Drop stack-resident results for operations whose SSA results are unused.
-  void dropUnusedResults(Operation *op);
-
-  /// Emit a hard error and mark the emitter as failed.
-  void fail(Operation *op, StringRef message);
+  /// Converts WAMI handler attributes, resolving exit levels to labels.
+  /// Returns null on failure.
+  ArrayAttr translateHandlers(Operation *op, ArrayAttr srcHandlers);
 };
 
 } // namespace mlir::wasmstack

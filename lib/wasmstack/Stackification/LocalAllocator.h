@@ -19,53 +19,33 @@
 #include "mlir/IR/Value.h"
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/DenseMap.h"
-#include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/SmallVector.h"
+#include <optional>
 
 namespace mlir::wasmstack {
 
-/// Allocates local indices to values that need locals
-/// Parameters: indices 0..N-1
-/// Introduced locals: indices N..M
+/// Assigns WebAssembly local indices: parameters take [0, numParams), then
+/// the values of `localOrder` and `teeOrder` follow in that order.
 class LocalAllocator {
-  /// Mapping from Value to local index
   DenseMap<Value, unsigned> localIndices;
-
-  /// Type of each local (indexed by local index)
   SmallVector<Type> localTypes;
-
-  /// Number of function parameters
-  unsigned numParams = 0;
+  unsigned numParams;
 
 public:
-  /// Unwrap a WasmSSA local ref type to get the underlying value type
-  static Type unwrapLocalRefType(Type type);
+  LocalAllocator(wasmssa::FuncOp funcOp, ArrayRef<Value> localOrder,
+                 ArrayRef<Value> teeOrder);
 
-  /// Convert source dialect reference types to wasmstack reference types.
-  static Type normalizeType(Type type);
-  static Type normalizeValueType(Value value);
+  std::optional<unsigned> getLocalIndex(Value value) const;
 
-  /// Allocate locals for a function
-  void allocate(wasmssa::FuncOp funcOp, ArrayRef<Value> needsLocalOrdered,
-                ArrayRef<Value> needsTeeOrdered);
-
-  /// Get the local index for a value, or -1 if not allocated
-  int getLocalIndex(Value value) const;
-
-  /// Check if a value has an allocated local
-  bool hasLocal(Value value) const { return localIndices.count(value); }
-
-  /// Get the number of parameters
   unsigned getNumParams() const { return numParams; }
 
-  /// Get the total number of locals (including parameters)
+  /// Number of locals including parameters.
   unsigned getNumLocals() const { return localTypes.size(); }
 
-  /// Get the type of a local by index
-  Type getLocalType(unsigned idx) const { return localTypes[idx]; }
-
-  /// Get all local types
-  ArrayRef<Type> getLocalTypes() const { return localTypes; }
+  Type getLocalType(unsigned idx) const {
+    assert(idx < localTypes.size() && "local index was not allocated");
+    return localTypes[idx];
+  }
 };
 
 } // namespace mlir::wasmstack
