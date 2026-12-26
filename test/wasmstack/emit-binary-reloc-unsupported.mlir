@@ -39,3 +39,11 @@ wasmstack.module {
   // expected-error @+1 {{needs a base global in relocatable output, where the linker chooses the address}}
   wasmstack.data @memory offset = 1024 "abcd"
 }
+
+// -----
+
+// Linkers ignore the element segments that fill tables.
+wasmstack.module {
+  // expected-error @+1 {{tables are not supported in relocatable output}}
+  wasmstack.table @table []
+}

@@ -139,25 +139,17 @@ static void emitFunctionSection(SectionSink &sink, const IndexSpace &indexSpace,
   sink.writeSection(wc::SectionId::Function, section);
 }
 
-/// `call_indirect` and relocatable `ref.func` refer to table 0. WasmStack has
-/// no table declarations, so the emitter has to supply that table.
-static bool needsSyntheticTable(wasmstack::ModuleOp module,
-                                const IndexSpace &indexSpace,
-                                bool relocatable) {
-  if (relocatable && !indexSpace.getRefFuncDeclarationIndices().empty())
-    return true;
+static void emitTableSection(SectionSink &sink, ArrayRef<uint32_t> tableSizes) {
+  if (tableSizes.empty())
+    return;
 
-  bool hasCallIndirect = false;
-  module->walk([&](CallIndirectOp) { hasCallIndirect = true; });
-  return hasCallIndirect;
-}
-
-static void emitSyntheticTableSection(SectionSink &sink) {
   BinaryWriter section;
-  section.writeULEB128(1); // table count
-  section.writeByte(wc::ValType::FuncRef);
-  section.writeByte(wc::LimitKind::Min);
-  section.writeULEB128(0); // min table size
+  section.writeULEB128(tableSizes.size());
+  for (uint32_t size : tableSizes) {
+    section.writeByte(wc::ValType::FuncRef);
+    section.writeByte(wc::LimitKind::Min);
+    section.writeULEB128(size);
+  }
   sink.writeSection(wc::SectionId::Table, section);
 }
 
@@ -194,21 +186,43 @@ static void emitTagSection(SectionSink &sink, const IndexSpace &indexSpace,
   sink.writeSection(wc::SectionId::Tag, section);
 }
 
-/// Declares the functions that `ref.func` refers to.
-static void emitElementSection(SectionSink &sink,
-                               const IndexSpace &indexSpace) {
+/// Fills the tables and declares the functions that `ref.func` refers to.
+static LogicalResult emitElementSection(SectionSink &sink,
+                                        const IndexSpace &indexSpace,
+                                        wasmstack::ModuleOp module) {
+  auto tables = moduleOps<TableOp>(module);
   ArrayRef<uint32_t> declaredFuncs = indexSpace.getRefFuncDeclarationIndices();
-  if (declaredFuncs.empty())
-    return;
+  size_t numSegments =
+      llvm::range_size(tables) + (declaredFuncs.empty() ? 0 : 1);
+  if (numSegments == 0)
+    return success();
 
   BinaryWriter section;
-  section.writeULEB128(1); // segment count
-  section.writeULEB128(wc::ElemSegmentDeclarativeFuncIndices);
-  section.writeByte(wc::ElemKindFuncRef);
-  section.writeULEB128(declaredFuncs.size());
-  for (uint32_t funcIdx : declaredFuncs)
-    section.writeULEB128(funcIdx);
+  section.writeULEB128(numSegments);
+  for (auto [tableIndex, table] : llvm::enumerate(tables)) {
+    section.writeULEB128(wc::ElemSegmentActiveFuncIndices);
+    section.writeULEB128(tableIndex);
+    section.writeByte(wc::Opcode::I32Const);
+    section.writeSLEB128(0);
+    section.writeByte(wc::Opcode::End);
+    section.writeByte(wc::ElemKindFuncRef);
+    section.writeULEB128(table.getFunctions().size());
+    for (auto func : table.getFunctions().getAsRange<FlatSymbolRefAttr>()) {
+      auto funcIdx = indexSpace.tryGetFuncIndex(func.getValue());
+      if (!funcIdx)
+        return table.emitOpError("unresolved function symbol ") << func;
+      section.writeULEB128(*funcIdx);
+    }
+  }
+  if (!declaredFuncs.empty()) {
+    section.writeULEB128(wc::ElemSegmentDeclarativeFuncIndices);
+    section.writeByte(wc::ElemKindFuncRef);
+    section.writeULEB128(declaredFuncs.size());
+    for (uint32_t funcIdx : declaredFuncs)
+      section.writeULEB128(funcIdx);
+  }
   sink.writeSection(wc::SectionId::Element, section);
+  return success();
 }
 
 static LogicalResult emitGlobalSection(SectionSink &sink,
@@ -455,7 +469,8 @@ static void emitTargetFeaturesSection(SectionSink &sink) {
 }
 
 /// Linkers cannot parse continuation types, patch indices in the code section
-/// only, and choose the addresses of data segments.
+/// only, build tables from relocations only, and choose the addresses of data
+/// segments.
 static LogicalResult verifyLinkable(wasmstack::ModuleOp module) {
   for (TypeContOp cont : moduleOps<TypeContOp>(module))
     return cont.emitOpError(
@@ -464,6 +479,8 @@ static LogicalResult verifyLinkable(wasmstack::ModuleOp module) {
     for (Operation &op : global.getInit().front())
       if (isa<GlobalGetOp, RefFuncOp>(op))
         return op.emitOpError("cannot be relocated in a global initializer");
+  for (TableOp table : moduleOps<TableOp>(module))
+    return table.emitOpError("tables are not supported in relocatable output");
   for (DataOp data : moduleOps<DataOp>(module))
     if (!data.getBaseGlobal())
       return data.emitOpError(
@@ -501,15 +518,22 @@ LogicalResult mlir::wasmstack::emitWasmBinary(Operation *op,
   RelocationTracker *tracker = relocatable ? &relocations : nullptr;
   if (relocatable)
     indexSpace.buildSymbolTable(module);
-  bool hasSyntheticTable = needsSyntheticTable(module, indexSpace, relocatable);
+
+  SmallVector<uint32_t> tableSizes;
+  for (TableOp table : moduleOps<TableOp>(module))
+    tableSizes.push_back(table.getFunctions().size());
+  // Objects with `ref.func` get an empty table.
+  bool hasSyntheticTable =
+      relocatable && !indexSpace.getRefFuncDeclarationIndices().empty();
+  if (hasSyntheticTable)
+    tableSizes.push_back(0);
 
   SectionSink sink;
   if (failed(emitTypeSection(sink, indexSpace, module)))
     return failure();
   emitImportSection(sink, indexSpace, module, relocatable);
   emitFunctionSection(sink, indexSpace, module);
-  if (hasSyntheticTable)
-    emitSyntheticTableSection(sink);
+  emitTableSection(sink, tableSizes);
   // A relocatable object imports its memory and expresses exports as symbol
   // flags.
   if (!relocatable)
@@ -519,7 +543,8 @@ LogicalResult mlir::wasmstack::emitWasmBinary(Operation *op,
     return failure();
   if (!relocatable)
     emitExportSection(sink, indexSpace, module);
-  emitElementSection(sink, indexSpace);
+  if (failed(emitElementSection(sink, indexSpace, module)))
+    return failure();
   emitDataCountSection(sink, module);
   FailureOr<uint32_t> codeSectionIndex =
       emitCodeSection(sink, indexSpace, module, tracker);

@@ -101,6 +101,8 @@ void IndexSpace::analyze(ModuleOp module) {
     internSignature(FuncSig::get(tag.getType()));
     assignNextIndex(tagIndexMap, tag.getSymName());
   }
+  for (TableOp table : body.getOps<TableOp>())
+    assignNextIndex(tableIndexMap, table.getSymName());
   for (GlobalOp global : body.getOps<GlobalOp>())
     assignNextIndex(globalIndexMap, global.getSymName());
   for (MemoryOp memory : body.getOps<MemoryOp>())

@@ -507,18 +507,15 @@ std::optional<LogicalResult> OpcodeEmitter::tryEmitCallOp(Operation *op) {
     return emitFunctionIndexOp(op, wc::Opcode::Call, callOp.getCallee());
 
   if (auto callIndirectOp = dyn_cast<CallIndirectOp>(op)) {
+    StringRef table = callIndirectOp.getTable();
+    auto tableIdx = indexSpace.tryGetTableIndex(table);
+    if (!tableIdx)
+      return op->emitOpError("unresolved table symbol '") << table << "'";
     writer.writeByte(wc::Opcode::CallIndirect);
     emitTypeIndex(indexSpace.getTypeIndex(
                       IndexSpace::FuncSig::get(callIndirectOp.getCalleeType())),
                   /*isSigned=*/false);
-    if (!tracker) {
-      writer.writeByte(wc::DefaultTableIndex);
-      return success();
-    }
-    tracker->addCodeRelocation(wc::RelocType::R_WASM_TABLE_NUMBER_LEB,
-                               writer.size(),
-                               indexSpace.getSyntheticTableSymbolIndex());
-    writer.writeFixedULEB128(wc::DefaultTableIndex);
+    writer.writeULEB128(*tableIdx);
     return success();
   }
   return std::nullopt;

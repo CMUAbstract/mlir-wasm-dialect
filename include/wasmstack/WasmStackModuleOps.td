@@ -91,6 +91,22 @@ def WasmStack_MemoryOp : WasmStack_Op<"memory", [SymbolName, Symbol]> {
   let extraClassDeclaration = PublicSymbolDecls;
 }
 
+def WasmStack_TableOp : WasmStack_Op<"table", [SymbolName, Symbol]> {
+  let summary = "WebAssembly function table";
+  let description = [{
+    Declares a table that holds references to the given functions, in order.
+  }];
+
+  let arguments = (ins
+    SymbolNameAttr:$sym_name,
+    FlatSymbolRefArrayAttr:$functions
+  );
+
+  let assemblyFormat = "$sym_name $functions attr-dict";
+
+  let extraClassDeclaration = PublicSymbolDecls;
+}
+
 def WasmStack_GlobalOp : WasmStack_Op<"global", [
     SymbolName, Symbol,
     SingleBlock,
