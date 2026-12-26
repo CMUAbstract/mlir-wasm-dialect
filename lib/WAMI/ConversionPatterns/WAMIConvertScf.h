@@ -11,8 +11,8 @@
 //
 //===----------------------------------------------------------------------===//
 
-#ifndef WAMI_CONVERSIONPATTERNS_WAMICONVERTSCF_H
-#define WAMI_CONVERSIONPATTERNS_WAMICONVERTSCF_H
+#ifndef LIB_WAMI_CONVERSIONPATTERNS_WAMICONVERTSCF_H
+#define LIB_WAMI_CONVERSIONPATTERNS_WAMICONVERTSCF_H
 
 #include "mlir/Transforms/DialectConversion.h"
 
@@ -24,4 +24,4 @@ void populateWAMIConvertScfPatterns(TypeConverter &typeConverter,
 
 } // namespace mlir::wami
 
-#endif // WAMI_CONVERSIONPATTERNS_WAMICONVERTSCF_H
+#endif // LIB_WAMI_CONVERSIONPATTERNS_WAMICONVERTSCF_H

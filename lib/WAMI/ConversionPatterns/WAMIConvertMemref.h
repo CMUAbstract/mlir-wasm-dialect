@@ -11,8 +11,8 @@
 //
 //===----------------------------------------------------------------------===//
 
-#ifndef WAMI_CONVERSIONPATTERNS_WAMICONVERTMEMREF_H
-#define WAMI_CONVERSIONPATTERNS_WAMICONVERTMEMREF_H
+#ifndef LIB_WAMI_CONVERSIONPATTERNS_WAMICONVERTMEMREF_H
+#define LIB_WAMI_CONVERSIONPATTERNS_WAMICONVERTMEMREF_H
 
 #include "mlir/IR/BuiltinTypes.h"
 #include "mlir/IR/PatternMatch.h"
@@ -51,4 +51,4 @@ void populateWAMIConvertMemrefPatterns(
 
 } // namespace mlir::wami
 
-#endif // WAMI_CONVERSIONPATTERNS_WAMICONVERTMEMREF_H
+#endif // LIB_WAMI_CONVERSIONPATTERNS_WAMICONVERTMEMREF_H

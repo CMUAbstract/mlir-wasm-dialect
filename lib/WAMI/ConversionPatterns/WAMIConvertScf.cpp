@@ -11,8 +11,8 @@
 //
 //===----------------------------------------------------------------------===//
 
-#include "WAMI/ConversionPatterns/WAMIConvertScf.h"
-#include "WAMI/ConversionPatterns/WAMIConversionUtils.h"
+#include "WAMIConvertScf.h"
+#include "WAMIConversionUtils.h"
 
 #include "mlir/Dialect/Arith/IR/Arith.h"
 #include "mlir/Dialect/SCF/IR/SCF.h"

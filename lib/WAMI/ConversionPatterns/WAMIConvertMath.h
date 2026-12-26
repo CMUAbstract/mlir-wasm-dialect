@@ -1,4 +1,4 @@
-//===- WAMIConvertArith.h - Arith to WasmSSA patterns ----------*- C++ -*-===//
+//===- WAMIConvertMath.h - Math to WasmSSA patterns ------------*- C++ -*-===//
 //
 // This file is licensed under the Apache License v2.0 with LLVM Exceptions.
 // See https://llvm.org/LICENSE.txt for license information.
@@ -6,23 +6,23 @@
 //
 //===----------------------------------------------------------------------===//
 //
-// This file declares conversion patterns from Arith dialect to the upstream
+// This file declares conversion patterns from Math dialect to the upstream
 // WasmSSA dialect.
 //
 //===----------------------------------------------------------------------===//
 
-#ifndef WAMI_CONVERSIONPATTERNS_WAMICONVERTARITH_H
-#define WAMI_CONVERSIONPATTERNS_WAMICONVERTARITH_H
+#ifndef LIB_WAMI_CONVERSIONPATTERNS_WAMICONVERTMATH_H
+#define LIB_WAMI_CONVERSIONPATTERNS_WAMICONVERTMATH_H
 
 #include "mlir/IR/PatternMatch.h"
 #include "mlir/Transforms/DialectConversion.h"
 
 namespace mlir::wami {
 
-/// Populates conversion patterns from Arith dialect to WasmSSA dialect.
-void populateWAMIConvertArithPatterns(TypeConverter &typeConverter,
-                                      RewritePatternSet &patterns);
+/// Populates conversion patterns from Math dialect to WasmSSA dialect.
+void populateWAMIConvertMathPatterns(TypeConverter &typeConverter,
+                                     RewritePatternSet &patterns);
 
 } // namespace mlir::wami
 
-#endif // WAMI_CONVERSIONPATTERNS_WAMICONVERTARITH_H
+#endif // LIB_WAMI_CONVERSIONPATTERNS_WAMICONVERTMATH_H

@@ -10,8 +10,8 @@
 //
 //===----------------------------------------------------------------------===//
 
-#ifndef WAMI_CONVERSIONPATTERNS_WAMICONVERSIONUTILS_H
-#define WAMI_CONVERSIONPATTERNS_WAMICONVERSIONUTILS_H
+#ifndef LIB_WAMI_CONVERSIONPATTERNS_WAMICONVERSIONUTILS_H
+#define LIB_WAMI_CONVERSIONPATTERNS_WAMICONVERSIONUTILS_H
 
 #include "mlir/Transforms/DialectConversion.h"
 
@@ -34,4 +34,4 @@ LogicalResult normalizeOperandsToTypes(ValueRange inputs, TypeRange targetTypes,
 
 } // namespace mlir::wami
 
-#endif // WAMI_CONVERSIONPATTERNS_WAMICONVERSIONUTILS_H
+#endif // LIB_WAMI_CONVERSIONPATTERNS_WAMICONVERSIONUTILS_H

@@ -11,8 +11,8 @@
 //
 //===----------------------------------------------------------------------===//
 
-#include "WAMI/ConversionPatterns/WAMIConvertArith.h"
-#include "WAMI/ConversionPatterns/WAMIConversionUtils.h"
+#include "WAMIConvertArith.h"
+#include "WAMIConversionUtils.h"
 
 #include "WAMI/WAMIOps.h"
 #include "mlir/Dialect/Arith/IR/Arith.h"

@@ -10,7 +10,7 @@
 //
 //===----------------------------------------------------------------------===//
 
-#include "WAMI/ConversionPatterns/WAMIConversionUtils.h"
+#include "WAMIConversionUtils.h"
 
 #include "mlir/Dialect/Arith/IR/Arith.h"
 

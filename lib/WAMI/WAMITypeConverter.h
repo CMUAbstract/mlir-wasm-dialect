@@ -11,8 +11,8 @@
 //
 //===----------------------------------------------------------------------===//
 
-#ifndef WAMI_WAMITYPECONVERTER_H
-#define WAMI_WAMITYPECONVERTER_H
+#ifndef LIB_WAMI_WAMITYPECONVERTER_H
+#define LIB_WAMI_WAMITYPECONVERTER_H
 
 #include "mlir/Dialect/Arith/IR/Arith.h"
 #include "mlir/Dialect/WasmSSA/IR/WasmSSA.h"
@@ -193,4 +193,4 @@ public:
 
 } // namespace mlir::wami
 
-#endif // WAMI_WAMITYPECONVERTER_H
+#endif // LIB_WAMI_WAMITYPECONVERTER_H

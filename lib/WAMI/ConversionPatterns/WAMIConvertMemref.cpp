@@ -12,7 +12,7 @@
 //
 //===----------------------------------------------------------------------===//
 
-#include "WAMI/ConversionPatterns/WAMIConvertMemref.h"
+#include "WAMIConvertMemref.h"
 
 #include "WAMI/WAMIOps.h"
 #include "mlir/Dialect/Arith/IR/Arith.h"
