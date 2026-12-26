@@ -14,6 +14,16 @@ module {
   // CHECK: llvm.call @llvm.trap
   // CHECK-LABEL: llvm.func @coro.rt.llvm.is_done.generator
   // CHECK-LABEL: llvm.func @coro.rt.llvm.cancel.generator
+  // CHECK: %[[FRAME:.*]] = llvm.load %{{.*}} : !llvm.ptr -> !llvm.ptr
+  // CHECK-NEXT: %[[NEVER_STARTED:.*]] = llvm.icmp "eq" %[[FRAME]]
+  // CHECK-NEXT: llvm.cond_br %[[NEVER_STARTED]], ^[[CANCELED:bb[0-9]+]], ^[[DESTROY:bb[0-9]+]]
+  // CHECK: ^[[CANCELED]]:
+  // CHECK: %[[TRUE:.*]] = llvm.mlir.constant(true) : i1
+  // CHECK-NEXT: %[[DONE:.*]] = llvm.getelementptr %{{.*}}[0, 1]
+  // CHECK-NEXT: llvm.store %[[TRUE]], %[[DONE]]
+  // CHECK-NEXT: llvm.call @coro.rt.llvm.free
+  // CHECK: ^[[DESTROY]]:
+  // CHECK-NEXT: llvm.call @llvm.coro.destroy
   // CHECK-LABEL: llvm.func @coro.impl.generator
   // CHECK-SAME: (%[[X:arg[0-9]+]]: i32, %[[RT:arg[0-9]+]]: !llvm.ptr)
   // CHECK-DAG: llvm.intr.coro.suspend
