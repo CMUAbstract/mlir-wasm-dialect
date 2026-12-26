@@ -20,7 +20,7 @@ namespace mlir::transforms {
 #define GEN_PASS_DEF_SIMPLIFYREMAINDER
 #include "Transforms/TransformsPasses.h.inc"
 
-static void simplifyRemainder(Operation *op, DataFlowSolver &solver,
+static void simplifyRemainder(Operation *op, const IntegerValueRange &lhsRange,
                               IRRewriter &rewriter) {
   Value lhs = op->getOperand(0);
   Value rhs = op->getOperand(1);
@@ -33,12 +33,15 @@ static void simplifyRemainder(Operation *op, DataFlowSolver &solver,
     return;
 
   bool isSigned = isa<arith::RemSIOp>(op);
+  // A non-negative lhs has the same signed and unsigned remainder.
+  if (isSigned &&
+      (lhsRange.isUninitialized() || lhsRange.getValue().smin().isNegative()))
+    return;
+
   rewriter.setInsertionPoint(op);
   Location loc = op->getLoc();
 
   if (divisor.isPowerOf2()) {
-    if (isSigned && failed(dataflow::staticallyNonNegative(solver, lhs)))
-      return;
     Value maskConst = arith::ConstantOp::create(
         rewriter, loc,
         rewriter.getIntegerAttr(op->getResult(0).getType(), divisor - 1));
@@ -47,24 +50,13 @@ static void simplifyRemainder(Operation *op, DataFlowSolver &solver,
     return;
   }
 
-  if (!isSigned)
+  if (!isSigned || !divisor.isStrictlyPositive())
     return;
 
-  auto *rangeState =
-      solver.lookupState<dataflow::IntegerValueRangeLattice>(lhs);
-  if (!rangeState || rangeState->getValue().isUninitialized())
-    return;
-  const auto &range = rangeState->getValue().getValue();
-  int64_t smin = range.smin().getSExtValue();
-  int64_t smax = range.smax().getSExtValue();
-  int64_t n = divisor.getSExtValue();
-  // A non-negative lhs has the same signed and unsigned remainder.
-  if (n <= 0 || smin < 0)
-    return;
-
-  if (smax < n) {
+  const APInt &smax = lhsRange.getValue().smax();
+  if (smax.slt(divisor)) {
     rewriter.replaceOp(op, lhs);
-  } else if (smax < 2 * n) {
+  } else if ((smax - divisor).slt(divisor)) {
     // One conditional subtraction brings lhs into [0, n).
     auto cmp = arith::CmpIOp::create(rewriter, loc, arith::CmpIPredicate::slt,
                                      lhs, rhs);
@@ -91,15 +83,21 @@ struct SimplifyRemainder final
     if (failed(solver.initializeAndRun(getOperation())))
       return signalPassFailure();
 
-    SmallVector<Operation *> remOps;
+    // The solver keys its state by the address of a value, which a rewrite may
+    // free and reuse, so every lookup precedes the first rewrite.
+    SmallVector<std::pair<Operation *, IntegerValueRange>> remOps;
     getOperation()->walk([&](Operation *op) {
-      if (isa<arith::RemUIOp, arith::RemSIOp>(op))
-        remOps.push_back(op);
+      if (!isa<arith::RemUIOp, arith::RemSIOp>(op))
+        return;
+      auto *lhsState = solver.lookupState<dataflow::IntegerValueRangeLattice>(
+          op->getOperand(0));
+      remOps.emplace_back(op, lhsState ? lhsState->getValue()
+                                       : IntegerValueRange());
     });
 
     IRRewriter rewriter(&getContext());
-    for (Operation *op : remOps)
-      simplifyRemainder(op, solver, rewriter);
+    for (auto &[op, lhsRange] : remOps)
+      simplifyRemainder(op, lhsRange, rewriter);
   }
 };
 } // namespace
