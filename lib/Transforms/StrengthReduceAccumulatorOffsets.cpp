@@ -29,14 +29,13 @@ static std::optional<int64_t> getConstantIntThroughCasts(Value v) {
 /// Walks parallel SSA def-chains through addi, subi, muli, and cast ops.
 static std::optional<int64_t> getConstantDifference(Value a, Value b,
                                                     int depth = 0) {
-  // Depth limit prevents excessive recursion; 8 suffices for practical IR
-  // nesting (cast + muli + addi chains typically nest 4-5 levels deep).
-  if (depth > 8)
+  // cast + muli + addi chains typically nest 4-5 levels deep.
+  constexpr int maxDepth = 8;
+  if (depth > maxDepth)
     return std::nullopt;
   if (a == b)
     return 0;
 
-  // Both compile-time constants.
   auto ca = getConstantIntThroughCasts(a), cb = getConstantIntThroughCasts(b);
   if (ca && cb) {
     int64_t result;
@@ -107,32 +106,25 @@ static std::optional<int64_t> getConstantDifference(Value a, Value b,
     }
 
   // muli with shared constant factor: diff = factor * diff(operands).
-  if (auto ma = a.getDefiningOp<arith::MulIOp>())
-    if (auto mb = b.getDefiningOp<arith::MulIOp>()) {
-      auto tryMul = [&](Value aOther, Value aFactor, Value bOther,
-                        Value bFactor) -> std::optional<int64_t> {
-        if (aFactor != bFactor)
-          return std::nullopt;
-        auto fv = getConstantIntThroughCasts(aFactor);
+  auto ma = a.getDefiningOp<arith::MulIOp>();
+  auto mb = b.getDefiningOp<arith::MulIOp>();
+  if (ma && mb) {
+    for (bool swapA : {false, true}) {
+      for (bool swapB : {false, true}) {
+        Value factor = ma->getOperand(!swapA);
+        if (factor != mb->getOperand(!swapB))
+          continue;
+        auto fv = getConstantIntThroughCasts(factor);
         if (!fv)
-          return std::nullopt;
-        auto d = getConstantDifference(aOther, bOther, depth + 1);
-        if (!d)
-          return std::nullopt;
+          continue;
+        auto d = getConstantDifference(ma->getOperand(swapA),
+                                       mb->getOperand(swapB), depth + 1);
         int64_t result;
-        if (llvm::MulOverflow(*fv, *d, result))
-          return std::nullopt;
-        return result;
-      };
-      if (auto r = tryMul(ma.getLhs(), ma.getRhs(), mb.getLhs(), mb.getRhs()))
-        return r;
-      if (auto r = tryMul(ma.getLhs(), ma.getRhs(), mb.getRhs(), mb.getLhs()))
-        return r;
-      if (auto r = tryMul(ma.getRhs(), ma.getLhs(), mb.getLhs(), mb.getRhs()))
-        return r;
-      if (auto r = tryMul(ma.getRhs(), ma.getLhs(), mb.getRhs(), mb.getLhs()))
-        return r;
+        if (d && !llvm::MulOverflow(*fv, *d, result))
+          return result;
+      }
     }
+  }
 
   // Cast ops (index_cast, extsi, unrealized_conversion_cast):
   // diff passes through unchanged.  ExtUIOp is excluded because
@@ -156,133 +148,99 @@ static std::optional<int64_t> getConstantDifference(Value a, Value b,
   return std::nullopt;
 }
 
+namespace {
+/// An addi(iterArg, invariant) in a loop body.
+struct InvariantAdd {
+  arith::AddIOp addOp;
+  Value invariant;
+  /// Constant distance of `invariant` from the invariant being absorbed.
+  int64_t delta;
+};
+} // namespace
+
+/// Returns the loop-invariant operand of `addOp` if its other operand is
+/// `iterArg`, and a null value otherwise.
+static Value getInvariantAddend(arith::AddIOp addOp, Value iterArg,
+                                scf::ForOp forOp) {
+  if (addOp.getLhs() == iterArg && forOp.isDefinedOutsideOfLoop(addOp.getRhs()))
+    return addOp.getRhs();
+  if (addOp.getRhs() == iterArg && forOp.isDefinedOutsideOfLoop(addOp.getLhs()))
+    return addOp.getLhs();
+  return {};
+}
+
+/// Returns the users of `iterArg` other than `yieldAdd`, with deltas relative
+/// to the first one. The result is empty unless every such user is an
+/// addi(iterArg, invariant) at a constant distance from the first.
+static SmallVector<InvariantAdd> collectInvariantAdds(BlockArgument iterArg,
+                                                      arith::AddIOp yieldAdd,
+                                                      scf::ForOp forOp) {
+  SmallVector<InvariantAdd> adds;
+  for (OpOperand &use : iterArg.getUses()) {
+    if (use.getOwner() == yieldAdd.getOperation())
+      continue;
+    auto addOp = dyn_cast<arith::AddIOp>(use.getOwner());
+    Value invariant =
+        addOp ? getInvariantAddend(addOp, iterArg, forOp) : Value();
+    if (!invariant)
+      return {};
+    // getConstantDifference handles deeply nested patterns like
+    // addi(muli(cast(K), 4), base) vs addi(muli(cast(K+1), 4), base).
+    auto delta = getConstantDifference(
+        invariant, adds.empty() ? invariant : adds.front().invariant);
+    if (!delta)
+      return {};
+    adds.push_back({addOp, invariant, *delta});
+  }
+  return adds;
+}
+
 void mlir::transforms::absorbInvariantIntoAccumulators(IRRewriter &rewriter,
                                                        scf::ForOp forOp) {
   auto yieldOp = cast<scf::YieldOp>(forOp.getBody()->getTerminator());
-  auto iterArgs = forOp.getRegionIterArgs();
 
-  for (auto [idx, bbarg] : llvm::enumerate(iterArgs)) {
+  for (auto [idx, iterArg] : llvm::enumerate(forOp.getRegionIterArgs())) {
     // Changing the init changes the final result — only safe if unused.
     if (!forOp.getResult(idx).use_empty())
       continue;
 
-    // The yield must be addi(bbarg, loop_invariant_step).
-    Value yieldVal = yieldOp.getOperand(idx);
-    auto yieldAdd = yieldVal.getDefiningOp<arith::AddIOp>();
-    if (!yieldAdd)
+    auto yieldAdd = yieldOp.getOperand(idx).getDefiningOp<arith::AddIOp>();
+    if (!yieldAdd || !getInvariantAddend(yieldAdd, iterArg, forOp))
       continue;
 
-    bool lhsIsBBarg = (yieldAdd.getLhs() == bbarg);
-    bool rhsIsBBarg = (yieldAdd.getRhs() == bbarg);
-    Value yieldStep;
-    if (lhsIsBBarg && !rhsIsBBarg)
-      yieldStep = yieldAdd.getRhs();
-    else if (rhsIsBBarg && !lhsIsBBarg)
-      yieldStep = yieldAdd.getLhs();
-    else
-      continue;
-    if (!forOp.isDefinedOutsideOfLoop(yieldStep))
+    SmallVector<InvariantAdd> adds =
+        collectInvariantAdds(iterArg, yieldAdd, forOp);
+    if (adds.empty())
       continue;
 
-    // Collect non-yield uses: each must be addi(bbarg, loop_invariant).
-    struct UseInfo {
-      arith::AddIOp addOp;
-      Value invariant;
-    };
-    SmallVector<UseInfo> uses;
-    bool allValid = true;
+    // Absorbing the smallest invariant makes every delta non-negative, which
+    // enables i32.load offset=N folding in wasm.
+    InvariantAdd smallest = *llvm::min_element(
+        adds, [](const InvariantAdd &a, const InvariantAdd &b) {
+          return a.delta < b.delta;
+        });
+    for (auto &add : adds)
+      add.delta -= smallest.delta;
 
-    for (auto &use : bbarg.getUses()) {
-      Operation *user = use.getOwner();
-      if (user == yieldAdd.getOperation())
-        continue;
-
-      auto addOp = dyn_cast<arith::AddIOp>(user);
-      if (!addOp) {
-        allValid = false;
-        break;
-      }
-
-      Value other;
-      if (addOp.getLhs() == bbarg &&
-          forOp.isDefinedOutsideOfLoop(addOp.getRhs()))
-        other = addOp.getRhs();
-      else if (addOp.getRhs() == bbarg &&
-               forOp.isDefinedOutsideOfLoop(addOp.getLhs()))
-        other = addOp.getLhs();
-      else {
-        allValid = false;
-        break;
-      }
-
-      uses.push_back({addOp, other});
-    }
-
-    if (!allValid || uses.empty())
-      continue;
-
-    // Pick first invariant as reference. Compute deltas from it using
-    // recursive getConstantDifference to handle deeply nested patterns
-    // like addi(muli(cast(K), 4), base) vs addi(muli(cast(K+1), 4), base).
-    Value refInvariant = uses[0].invariant;
-    struct AbsorbInfo {
-      arith::AddIOp addOp;
-      int64_t delta;
-    };
-    SmallVector<AbsorbInfo> absorptions;
-    bool canAbsorb = true;
-
-    for (auto &u : uses) {
-      auto diff = getConstantDifference(u.invariant, refInvariant);
-      if (!diff) {
-        canAbsorb = false;
-        break;
-      }
-      absorptions.push_back({u.addOp, *diff});
-    }
-    if (!canAbsorb)
-      continue;
-
-    // Find minimum delta. If negative, switch reference to produce all
-    // non-negative deltas — enables i32.load offset=N folding in wasm.
-    int64_t minDelta = 0;
-    size_t minIdx = 0;
-    for (auto [i, a] : llvm::enumerate(absorptions)) {
-      if (a.delta < minDelta) {
-        minDelta = a.delta;
-        minIdx = i;
-      }
-    }
-    if (minDelta < 0) {
-      refInvariant = uses[minIdx].invariant;
-      for (auto &a : absorptions)
-        a.delta -= minDelta;
-    }
-
-    // Absorb refInvariant into init value.
     Value oldInit = forOp.getInitArgs()[idx];
     Location loc = forOp.getLoc();
     rewriter.setInsertionPoint(forOp);
-    Value newInit;
-    if (isConstantZero(oldInit))
-      newInit = refInvariant;
-    else
-      newInit = arith::AddIOp::create(rewriter, loc, oldInit, refInvariant);
+    Value newInit = isConstantZero(oldInit)
+                        ? smallest.invariant
+                        : Value(arith::AddIOp::create(rewriter, loc, oldInit,
+                                                      smallest.invariant));
     forOp.getInitArgsMutable()[idx].set(newInit);
 
-    // Replace each user addi.
-    for (auto &a : absorptions) {
-      if (a.delta == 0) {
-        rewriter.replaceAllUsesWith(a.addOp.getResult(), bbarg);
-        rewriter.eraseOp(a.addOp);
-      } else {
-        rewriter.setInsertionPoint(a.addOp);
+    for (auto &add : adds) {
+      Value replacement = iterArg;
+      if (add.delta != 0) {
+        rewriter.setInsertionPoint(add.addOp);
         Value deltaConst = arith::ConstantOp::create(
-            rewriter, loc, rewriter.getIntegerAttr(bbarg.getType(), a.delta));
-        Value newAdd = arith::AddIOp::create(rewriter, loc, bbarg, deltaConst);
-        rewriter.replaceAllUsesWith(a.addOp.getResult(), newAdd);
-        rewriter.eraseOp(a.addOp);
+            rewriter, loc,
+            rewriter.getIntegerAttr(iterArg.getType(), add.delta));
+        replacement = arith::AddIOp::create(rewriter, loc, iterArg, deltaConst);
       }
+      rewriter.replaceOp(add.addOp, replacement);
     }
   }
 }
