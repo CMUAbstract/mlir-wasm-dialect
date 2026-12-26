@@ -31,10 +31,15 @@ static bool readsUnwrittenLocal(Operation *op) {
                                   llvm::IsaPred<wasmssa::LocalGetOp>);
 }
 
+/// Whether cloning `op` per use is cheaper than storing its result in a local.
+static bool shouldRematerialize(Operation *op) {
+  return isa<wasmssa::ConstOp>(op) || readsUnwrittenLocal(op);
+}
+
 static DepInfo queryDependencies(Operation *op) {
   DepInfo info;
 
-  if (isa<wasmssa::ConstOp>(op) || readsUnwrittenLocal(op))
+  if (shouldRematerialize(op))
     return info;
 
   // Accesses to written locals are ordered like memory accesses.
@@ -121,25 +126,24 @@ static bool isSafeToMove(Operation *defOp, Operation *insertBefore) {
   DepInfo defDeps = queryDependencies(defOp);
   Operation *crossed = defOp->getNextNode();
   for (; crossed && crossed != insertBefore; crossed = crossed->getNextNode())
-    if (mayInterfere(defDeps, queryDependencies(crossed)))
+    if (!shouldRematerialize(crossed) &&
+        mayInterfere(defDeps, queryDependencies(crossed)))
       return false;
   bool insertBeforeFollowsDef = crossed == insertBefore;
   return insertBeforeFollowsDef;
 }
 
-/// Whether cloning `op` per use is cheaper than storing its result in a local.
-static bool shouldRematerialize(Operation *op) {
-  return isa<wasmssa::ConstOp>(op) || readsUnwrittenLocal(op);
-}
-
 /// An operand must be read on demand, from a local, when a different earlier
 /// operand is not guaranteed to be on the stack already: pre-emitting it would
 /// put it below that earlier operand. A repeated operand (`%x, %x`) is exempt
-/// and keeps its tee/local.get path.
+/// and keeps its tee/local.get path, unless it is cloned for each use.
 static bool mustMaterializeOnDemand(Operation *op, unsigned operandIdx,
                                     const DenseSet<Operation *> &stackified) {
   auto earlierOperands = op->getOperands().take_front(operandIdx);
-  if (llvm::is_contained(earlierOperands, op->getOperand(operandIdx)))
+  Value operand = op->getOperand(operandIdx);
+  Operation *defOp = operand.getDefiningOp();
+  if (llvm::is_contained(earlierOperands, operand) &&
+      !(defOp && shouldRematerialize(defOp)))
     return false;
   return llvm::any_of(earlierOperands, [&](Value earlier) {
     Operation *earlierDef = earlier.getDefiningOp();
@@ -248,23 +252,15 @@ void TreeWalker::processOperation(Operation *op) {
       continue;
     }
 
-    // The first use consumes the stackified value; a further use either gets
-    // a clone of its own or reads the tee/local chosen at the first use.
-    if (stackifiedOps.contains(defOp)) {
-      if (shouldRematerialize(defOp))
-        rematerializeForUse(defOp, op, i);
-      continue;
-    }
-
     if (canStackify(defOp, op)) {
       stackifyBefore(defOp, op);
       continue;
     }
 
     if (shouldRematerialize(defOp)) {
-      // A definition in another block (an enclosing region) stays there for
-      // its other users.
-      if (defOp->getBlock() == op->getBlock())
+      // While other uses remain, the definition stays in place: some of them
+      // may read its local.
+      if (defOp->hasOneUse())
         stackifyBefore(defOp, op);
       else
         rematerializeForUse(defOp, op, i);
