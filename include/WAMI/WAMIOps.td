@@ -55,39 +55,58 @@ def WAMI_SelectOp : WAMI_Op<"select", [
 
 def WAMI_NumericType : AnyTypeOf<[I32, I64, F32, F64]>;
 
-def WAMI_LoadOp : WAMI_Op<"load", [MemoryEffects<[MemRead]>]> {
+def WAMI_NarrowMemoryTypeAttr : TypeAttrOf<AnyTypeOf<[I8, I16]>>;
+
+class NarrowAccessIsI32<string value>
+    : PredOpTrait<"narrow memory accesses transfer an i32",
+                  Or<[CPred<"!$_op.getAttr(\"memory_type\")">,
+                      TypeIsPred<value, I32>]>>;
+
+def WAMI_LoadOp : WAMI_Op<"load", [MemoryEffects<[MemRead]>,
+                                   NarrowAccessIsI32<"result">]> {
   let summary = "Load value from linear memory";
   let description = [{
     Load a value from WebAssembly linear memory at the given address.
     The address is a 32-bit integer (i32) representing a byte offset
-    into linear memory.
+    into linear memory. With a `memory_type`, only an integer of that type is
+    read and zero-extended.
 
     Example:
     ```mlir
     %value = wami.load %addr : i32
     %float = wami.load %addr : f32
+    %byte = wami.load %addr from i8 : i32
     ```
   }];
-  let arguments = (ins I32:$address);
+  let arguments = (ins
+    I32:$address,
+    OptionalAttr<WAMI_NarrowMemoryTypeAttr>:$memory_type
+  );
   let results = (outs WAMI_NumericType:$result);
-  let assemblyFormat = "$address attr-dict `:` type($result)";
+  let assemblyFormat = "$address (`from` $memory_type^)? attr-dict `:` type($result)";
 }
 
-def WAMI_StoreOp : WAMI_Op<"store", []> {
+def WAMI_StoreOp : WAMI_Op<"store", [NarrowAccessIsI32<"value">]> {
   let summary = "Store value to linear memory";
   let description = [{
     Store a value to WebAssembly linear memory at the given address.
     The address is a 32-bit integer (i32) representing a byte offset
-    into linear memory.
+    into linear memory. With a `memory_type`, only the low bits of the value
+    that fit that type are written.
 
     Example:
     ```mlir
     wami.store %addr, %value : i32
     wami.store %addr, %float : f32
+    wami.store %addr, %value to i8 : i32
     ```
   }];
-  let arguments = (ins I32:$address, WAMI_NumericType:$value);
-  let assemblyFormat = "$address `,` $value attr-dict `:` type($value)";
+  let arguments = (ins
+    I32:$address,
+    WAMI_NumericType:$value,
+    OptionalAttr<WAMI_NarrowMemoryTypeAttr>:$memory_type
+  );
+  let assemblyFormat = "$address `,` $value (`to` $memory_type^)? attr-dict `:` type($value)";
 }
 
 def WAMI_DataOp : WAMI_Op<"data", [SymbolName, Symbol]> {

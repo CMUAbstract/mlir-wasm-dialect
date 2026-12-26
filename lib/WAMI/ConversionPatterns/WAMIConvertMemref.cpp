@@ -22,25 +22,43 @@ namespace mlir::wami {
 /// unused.
 static constexpr uint32_t firstDataAddress = 1024;
 
-/// Returns the byte size of a memref element, or nullopt if it cannot be
-/// accessed: wami.load and wami.store only transfer whole WebAssembly values.
-static std::optional<int64_t> accessedElementSizeInBytes(Type elementType) {
-  if (elementType.isInteger(32) || elementType.isInteger(64) ||
-      elementType.isF32() || elementType.isF64())
-    return elementType.getIntOrFloatBitWidth() / 8;
+/// Returns the byte size of a memref element, or nullopt if it is neither an
+/// integer nor a float.
+static std::optional<int64_t> elementSizeInBytes(Type elementType) {
+  if (elementType.isIndex())
+    return 4;
+  if (elementType.isIntOrFloat())
+    return llvm::divideCeil(elementType.getIntOrFloatBitWidth(), 8);
   return std::nullopt;
+}
+
+/// Returns true if WebAssembly has memory instructions that transfer exactly
+/// one element of `elementType`.
+static bool isAccessibleElementType(Type elementType) {
+  return elementType.isIndex() || elementType.isInteger(1) ||
+         elementType.isInteger(8) || elementType.isInteger(16) ||
+         elementType.isInteger(32) || elementType.isInteger(64) ||
+         elementType.isF32() || elementType.isF64();
+}
+
+/// Returns the type that accesses to `elementType` have in memory if it is
+/// narrower than the WebAssembly value, and null otherwise.
+static TypeAttr narrowMemoryType(Type elementType) {
+  if (elementType.isIndex() || elementType.getIntOrFloatBitWidth() > 16)
+    return {};
+  return TypeAttr::get(IntegerType::get(elementType.getContext(),
+                                        elementType.isInteger(16) ? 16 : 8));
 }
 
 /// Returns the size of `memRefType` rounded up to `alignment`, or nullopt
 /// if it has a dynamic shape or its elements are neither integers nor floats.
 static std::optional<int64_t> staticSizeInBytes(MemRefType memRefType,
                                                 int64_t alignment) {
-  Type elementType = memRefType.getElementType();
-  if (!memRefType.hasStaticShape() || !elementType.isIntOrFloat())
+  std::optional<int64_t> elementSize =
+      elementSizeInBytes(memRefType.getElementType());
+  if (!memRefType.hasStaticShape() || !elementSize)
     return std::nullopt;
-  int64_t elementSize =
-      llvm::divideCeil(elementType.getIntOrFloatBitWidth(), 8);
-  return llvm::alignTo(memRefType.getNumElements() * elementSize, alignment);
+  return llvm::alignTo(memRefType.getNumElements() * *elementSize, alignment);
 }
 
 /// Name of the wasmssa.global holding the address of a memref.global.
@@ -101,10 +119,10 @@ static FailureOr<Value>
 computeElementAddress(Operation *op, Value base, MemRefType memRefType,
                       ValueRange indices, ConversionPatternRewriter &rewriter) {
   Location loc = op->getLoc();
-  std::optional<int64_t> elementSize =
-      accessedElementSizeInBytes(memRefType.getElementType());
-  if (!elementSize)
+  Type elementType = memRefType.getElementType();
+  if (!isAccessibleElementType(elementType))
     return rewriter.notifyMatchFailure(op, "unsupported memref element type");
+  int64_t elementSize = *elementSizeInBytes(elementType);
 
   SmallVector<int64_t, 4> strides;
   int64_t offset;
@@ -118,7 +136,7 @@ computeElementAddress(Operation *op, Value base, MemRefType memRefType,
   Value address = base;
   if (offset != 0) {
     Value byteOffset = arith::ConstantOp::create(
-        rewriter, loc, rewriter.getI32IntegerAttr(offset * *elementSize));
+        rewriter, loc, rewriter.getI32IntegerAttr(offset * elementSize));
     address = arith::AddIOp::create(rewriter, loc, address, byteOffset);
   }
 
@@ -127,7 +145,7 @@ computeElementAddress(Operation *op, Value base, MemRefType memRefType,
       return rewriter.notifyMatchFailure(
           op, "cannot handle dynamic strides in the MemRefType");
 
-    int64_t byteStride = stride * *elementSize;
+    int64_t byteStride = stride * elementSize;
     Value byteStrideConst = arith::ConstantOp::create(
         rewriter, loc, rewriter.getI32IntegerAttr(byteStride));
 
@@ -175,6 +193,11 @@ struct GlobalOpLowering : public OpConversionPattern<memref::GlobalOp> {
     if (op.isUninitialized())
       initialValue = cast<ElementsAttr>(rewriter.getZeroAttr(
           memref::getTensorTypeFromMemRefType(op.getType())));
+    auto denseIndices = dyn_cast<DenseIntElementsAttr>(initialValue);
+    if (denseIndices && op.getType().getElementType().isIndex())
+      initialValue = denseIndices.mapValues(
+          rewriter.getI32Type(),
+          [](const APInt &index) { return index.trunc(32); });
     DataOp::create(rewriter, loc, rewriter.getStringAttr(symName + "_data"),
                    initialValue, baseAddress,
                    FlatSymbolRefAttr::get(getContext(), baseGlobal));
@@ -225,7 +248,7 @@ struct LoadOpLowering : public OpConversionPattern<memref::LoadOp> {
 
     rewriter.replaceOpWithNewOp<LoadOp>(
         op, getTypeConverter()->convertType(memRefType.getElementType()),
-        *address);
+        *address, narrowMemoryType(memRefType.getElementType()));
     return success();
   }
 };
@@ -242,7 +265,9 @@ struct StoreOpLowering : public OpConversionPattern<memref::StoreOp> {
     if (failed(address))
       return failure();
 
-    rewriter.replaceOpWithNewOp<StoreOp>(op, *address, adaptor.getValue());
+    rewriter.replaceOpWithNewOp<StoreOp>(
+        op, *address, adaptor.getValue(),
+        narrowMemoryType(op.getMemRefType().getElementType()));
     return success();
   }
 };
