@@ -1,5 +1,4 @@
-//===- WasmBinaryConstants.h - WebAssembly binary format constants -*- C++
-//-*-=//
+//===- WasmBinaryConstants.h - WebAssembly binary format --------*- C++ -*-===//
 //
 // This file is licensed under the Apache License v2.0 with LLVM Exceptions.
 // See https://llvm.org/LICENSE.txt for license information.
@@ -14,11 +13,9 @@
 
 namespace mlir::wasmstack::wasm {
 
-// WebAssembly magic number and version
 constexpr uint8_t wasmMagic[] = {0x00, 0x61, 0x73, 0x6D}; // "\0asm"
 constexpr uint8_t wasmVersion[] = {0x01, 0x00, 0x00, 0x00};
 
-// Section IDs
 enum class SectionId : uint8_t {
   Custom = 0,
   Type = 1,
@@ -36,7 +33,6 @@ enum class SectionId : uint8_t {
   Tag = 13,
 };
 
-// Value types
 enum class ValType : uint8_t {
   I32 = 0x7F,
   I64 = 0x7E,
@@ -55,13 +51,33 @@ enum : uint8_t {
 };
 } // namespace RefType
 
-// Block types
 enum : uint8_t { BlockTypeVoid = 0x40 };
 
-// Function type constructor
-enum : uint8_t { FuncTypeTag = 0x60 };
+// Type constructors
+enum : uint8_t { FuncTypeTag = 0x60, ContTypeTag = 0x5D };
 
-// Export kinds
+enum : uint8_t { TagAttributeException = 0x00 };
+
+// The only element segment form emitted: declarative, with an element kind
+// and a vector of function indices.
+enum : uint8_t { ElemSegmentDeclarativeFuncIndices = 0x03 };
+enum : uint8_t { ElemKindFuncRef = 0x00 };
+
+enum : uint8_t { DataSegmentActiveMemory0 = 0x00 };
+
+enum : uint8_t { DefaultMemoryIndex = 0x00, DefaultTableIndex = 0x00 };
+
+// Prefix of an entry in the "target_features" section
+enum : uint8_t { FeatureUsed = '+' };
+
+// Handler kinds in the handler table of resume instructions
+namespace HandlerKind {
+enum : uint8_t {
+  OnLabel = 0x00,
+  OnSwitch = 0x01,
+};
+} // namespace HandlerKind
+
 enum class ExportKind : uint8_t {
   Func = 0x00,
   Table = 0x01,
@@ -70,7 +86,6 @@ enum class ExportKind : uint8_t {
   Tag = 0x04,
 };
 
-// Import kinds
 enum class ImportKind : uint8_t {
   Func = 0x00,
   Table = 0x01,
@@ -79,19 +94,16 @@ enum class ImportKind : uint8_t {
   Tag = 0x04,
 };
 
-// Mutability
 enum class Mutability : uint8_t {
   Const = 0x00,
   Var = 0x01,
 };
 
-// Limit kinds
 enum class LimitKind : uint8_t {
   Min = 0x00,
   MinMax = 0x01,
 };
 
-// Opcodes
 namespace Opcode {
 enum : uint8_t {
   // Control flow
@@ -345,7 +357,6 @@ enum class SymtabKind : uint8_t {
   Table = 5,
 };
 
-// Symbol flags
 enum : uint32_t {
   WASM_SYMBOL_UNDEFINED = 0x10,
   WASM_SYMBOL_BINDING_LOCAL = 0x02,
@@ -354,7 +365,6 @@ enum : uint32_t {
   WASM_SYMBOL_EXPLICIT_NAME = 0x40,
 };
 
-// Linking subsection types
 enum class LinkingSubsection : uint8_t {
   WASM_SEGMENT_INFO = 5,
   WASM_INIT_FUNCS = 6,
@@ -362,7 +372,6 @@ enum class LinkingSubsection : uint8_t {
   WASM_SYMBOL_TABLE = 8,
 };
 
-// Linking metadata version
 constexpr uint32_t wasmMetadataVersion = 2;
 
 } // namespace mlir::wasmstack::wasm

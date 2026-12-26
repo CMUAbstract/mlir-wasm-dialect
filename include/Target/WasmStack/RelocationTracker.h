@@ -1,5 +1,4 @@
-//===- RelocationTracker.h - Track relocations for object files --*- C++
-//-*-===//
+//===- RelocationTracker.h - Track relocations for object files -*- C++ -*-===//
 //
 // This file is licensed under the Apache License v2.0 with LLVM Exceptions.
 // See https://llvm.org/LICENSE.txt for license information.
@@ -11,47 +10,51 @@
 #define TARGET_WASMSTACK_RELOCATIONTRACKER_H
 
 #include "Target/WasmStack/WasmBinaryConstants.h"
+#include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/SmallVector.h"
 
 namespace mlir::wasmstack {
 
 /// A single relocation entry for a wasm object file.
 struct RelocationEntry {
-  uint8_t type;    // R_WASM_* constant (RelocType)
-  uint32_t offset; // Byte offset within section contents
-  uint32_t index;  // Symbol index in linking symbol table
-  int32_t addend;  // For R_WASM_MEMORY_ADDR_* types
-
-  RelocationEntry(uint8_t type, uint32_t offset, uint32_t index,
-                  int32_t addend = 0)
-      : type(type), offset(offset), index(index), addend(addend) {}
+  wasm::RelocType type;
+  uint32_t offset; // within the contents of the relocated section
+  uint32_t index;  // symbol index, or type index for R_WASM_TYPE_INDEX_LEB
+  int32_t addend;  // only encoded for R_WASM_MEMORY_ADDR_* types
 };
 
-/// Returns true if the given relocation type uses an addend field.
-inline bool relocTypeHasAddend(uint8_t type) {
-  return type ==
-             static_cast<uint8_t>(wasm::RelocType::R_WASM_MEMORY_ADDR_SLEB) ||
-         type == static_cast<uint8_t>(wasm::RelocType::R_WASM_MEMORY_ADDR_I32);
+inline bool relocTypeHasAddend(wasm::RelocType type) {
+  return type == wasm::RelocType::R_WASM_MEMORY_ADDR_SLEB ||
+         type == wasm::RelocType::R_WASM_MEMORY_ADDR_I32;
 }
 
 /// Tracks relocation entries during code and data section emission.
 class RelocationTracker {
 public:
-  void addCodeRelocation(uint8_t type, uint32_t offset, uint32_t symbolIndex,
-                         int32_t addend = 0) {
-    codeRelocs.emplace_back(type, offset, symbolIndex, addend);
+  void addCodeRelocation(wasm::RelocType type, uint32_t offset,
+                         uint32_t index) {
+    codeRelocs.push_back({type, offset, index, /*addend=*/0});
   }
 
-  void addDataRelocation(uint8_t type, uint32_t offset, uint32_t symbolIndex,
-                         int32_t addend = 0) {
-    dataRelocs.emplace_back(type, offset, symbolIndex, addend);
+  void addDataRelocation(wasm::RelocType type, uint32_t offset,
+                         uint32_t symbolIndex, int32_t addend) {
+    dataRelocs.push_back({type, offset, symbolIndex, addend});
   }
 
-  const llvm::SmallVector<RelocationEntry> &getCodeRelocations() const {
+  /// Code relocations are recorded relative to their function body. Once the
+  /// position of the body in the code section is known, this moves the
+  /// relocations recorded since `first` there.
+  void rebaseCodeRelocationsFrom(size_t first, uint32_t bodyOffset) {
+    for (RelocationEntry &reloc :
+         llvm::MutableArrayRef(codeRelocs).drop_front(first))
+      reloc.offset += bodyOffset;
+  }
+
+  llvm::ArrayRef<RelocationEntry> getCodeRelocations() const {
     return codeRelocs;
   }
 
-  const llvm::SmallVector<RelocationEntry> &getDataRelocations() const {
+  llvm::ArrayRef<RelocationEntry> getDataRelocations() const {
     return dataRelocs;
   }
 

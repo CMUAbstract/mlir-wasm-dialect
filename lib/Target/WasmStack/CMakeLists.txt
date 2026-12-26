@@ -2,6 +2,7 @@ add_mlir_library(
   MLIRWasmStackBinaryEmitter
   IndexSpace.cpp
   OpcodeEmitter.cpp
+  TypeEncoding.cpp
   WasmBinaryEmitter.cpp
   ADDITIONAL_HEADER_DIRS
   ${PROJECT_SOURCE_DIR}/include/Target/WasmStack

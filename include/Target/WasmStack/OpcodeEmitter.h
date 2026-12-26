@@ -13,12 +13,7 @@
 #include "Target/WasmStack/IndexSpace.h"
 #include "Target/WasmStack/RelocationTracker.h"
 #include "mlir/IR/BuiltinAttributes.h"
-#include "llvm/ADT/StringMap.h"
 #include <optional>
-
-namespace mlir {
-class Operation;
-} // namespace mlir
 
 namespace mlir::wasmstack {
 
@@ -27,54 +22,65 @@ namespace mlir::wasmstack {
 /// indices.
 class OpcodeEmitter {
 public:
-  OpcodeEmitter(BinaryWriter &writer, IndexSpace &indexSpace,
-                RelocationTracker *tracker = nullptr,
-                uint32_t sectionOffset = 0)
-      : writer(writer), indexSpace(indexSpace), tracker(tracker),
-        sectionOffset(sectionOffset) {}
+  /// With a `tracker`, indices that the linker must patch are emitted as
+  /// fixed-width relocation slots, recorded at their offset in `writer`.
+  OpcodeEmitter(BinaryWriter &writer, const IndexSpace &indexSpace,
+                RelocationTracker *tracker = nullptr)
+      : writer(writer), indexSpace(indexSpace), tracker(tracker) {}
 
-  /// Emit all operations in a function body (excluding the function frame).
-  /// Returns true on success.
-  bool emitFunctionBody(Operation *funcOp);
-
-  /// Emit a single operation. Returns true on success.
-  bool emitOperation(Operation *op);
+  /// Emits the operations of `block` followed by `end`, i.e. a function body
+  /// or a constant expression.
+  LogicalResult emitExpression(Block &block);
 
 private:
-  /// RAII helper to push/pop labels on the label stack.
   struct ScopedLabel {
     OpcodeEmitter &emitter;
-    ScopedLabel(OpcodeEmitter &emitter, llvm::StringRef label, bool isLoop)
+    ScopedLabel(OpcodeEmitter &emitter, llvm::StringRef label)
         : emitter(emitter) {
-      emitter.labelStack.push_back({label.str(), isLoop});
+      emitter.labelStack.push_back(label);
     }
     ~ScopedLabel() { emitter.labelStack.pop_back(); }
   };
 
-  /// Resolve a symbolic label to a branch depth index.
   std::optional<uint32_t> resolveLabelDepth(llvm::StringRef label) const;
 
-  /// Emit block type encoding for a block/loop/if.
+  LogicalResult emitOps(Block &block);
+  LogicalResult emitOperation(Operation *op);
+
+  /// Each handler encodes the ops of one category. It returns false when
+  /// `op` is not of its category, and also after diagnosing an op that it
+  /// cannot encode.
+  bool tryEmitConstOp(Operation *op);
+  bool tryEmitGlobalOp(Operation *op);
+  bool tryEmitTypedNumericOp(Operation *op);
+  bool tryEmitFixedOpcodeOp(Operation *op);
+  bool tryEmitControlFlowOp(Operation *op);
+  bool tryEmitCallOp(Operation *op);
+  bool tryEmitStackSwitchingOp(Operation *op);
+
+  /// These return false after diagnosing a failure on `op`.
+  bool emitBlockHeader(Operation *op, uint8_t opcode, ArrayAttr paramTypes,
+                       ArrayAttr resultTypes);
   bool emitBlockType(Operation *op, ArrayAttr paramTypes,
                      ArrayAttr resultTypes);
+  bool emitBranchDepth(Operation *op, llvm::StringRef target,
+                       llvm::StringRef targetKind);
+  bool emitFunctionIndexOp(Operation *op, uint8_t opcode, llvm::StringRef func);
+  bool emitContTypeIndex(Operation *op, FlatSymbolRefAttr contType,
+                         llvm::StringRef qualifier = "");
+  bool emitTagIndex(Operation *op, FlatSymbolRefAttr tag);
+  bool emitHandlerTable(Operation *op, ArrayAttr handlers);
 
-  // Emit helpers for specific op categories
-  bool emitConstOp(Operation *op);
-  bool emitGlobalOp(Operation *op);
-  bool emitTypedNumericOp(Operation *op);
-  bool emitFixedOpcodeOp(Operation *op);
-  bool emitControlFlowOp(Operation *op);
-  bool emitCallOp(Operation *op);
-  bool emitStackSwitchingOp(Operation *op);
+  void emitSymbolIndex(wasm::RelocType type, uint32_t index,
+                       llvm::StringRef symbol);
+  void emitTypeIndex(uint32_t typeIdx, bool isSigned);
 
   BinaryWriter &writer;
-  IndexSpace &indexSpace;
+  const IndexSpace &indexSpace;
   RelocationTracker *tracker;
-  uint32_t sectionOffset;
 
-  /// Label stack: (label_name, is_loop) pairs.
-  /// Labels are pushed when entering block/loop/if and popped on exit.
-  llvm::SmallVector<std::pair<std::string, bool>> labelStack;
+  /// Labels of the enclosing blocks and loops, innermost last.
+  llvm::SmallVector<llvm::StringRef> labelStack;
 };
 
 } // namespace mlir::wasmstack
