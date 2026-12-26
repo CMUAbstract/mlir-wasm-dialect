@@ -6,6 +6,11 @@
 //
 //===----------------------------------------------------------------------===//
 
+#ifdef WAMI_ENABLE_CIR
+#include "CIRToCore/CIRToCorePasses.h"
+#include "clang/CIR/Dialect/Passes.h"
+#include "clang/CIR/InitAllDialects.h"
+#endif
 #include "Coro/CoroPasses.h"
 #include "Support/DeepRecursion.h"
 #include "Transforms/TransformsPasses.h"
@@ -43,6 +48,11 @@ int main(int argc, char **argv) {
                   mlir::wasmssa::WasmSSADialect, mlir::wami::WAMIDialect,
                   mlir::wasmstack::WasmStackDialect, mlir::LLVM::LLVMDialect>();
   mlir::func::registerInlinerExtension(registry);
+#ifdef WAMI_ENABLE_CIR
+  mlir::registerCIRPasses();
+  mlir::cirtocore::registerCIRToCorePasses();
+  cir::registerAllDialects(registry);
+#endif
 
   return mlir::runWithDeepRecursion([&] {
     return mlir::asMainReturnCode(

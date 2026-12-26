@@ -1,0 +1,228 @@
+// RUN: wasm-opt %s --convert-cir-to-core | FileCheck %s
+
+!s8i = !cir.int<s, 8>
+!u16i = !cir.int<u, 16>
+!s32i = !cir.int<s, 32>
+!s64i = !cir.int<s, 64>
+!s128i = !cir.int<s, 128>
+!void = !cir.void
+
+module attributes {dlti.dl_spec = #dlti.dl_spec<!cir.ptr<!cir.void> = #cir.ptr_spec<size = 32, abi = 32, preferred = 32, index = 32>>} {
+
+// CHECK-LABEL: func.func private @narrow(
+// CHECK-SAME:    i32, i32, i32) -> i32
+cir.func private @narrow(!s8i, !u16i, !cir.bool) -> !s8i
+// CHECK-LABEL: func.func private @returns_bool(
+// CHECK-SAME:    ) -> i32
+cir.func private @returns_bool() -> !cir.bool
+// CHECK-LABEL: func.func private @wide(
+// CHECK-SAME:    i32, i128, f128)
+cir.func private @wide(!s128i, !cir.long_double<!cir.f128>) -> !s128i
+// CHECK-LABEL: func.func private @returns_long_double(
+// CHECK-SAME:    i32)
+cir.func private @returns_long_double() -> !cir.long_double<!cir.f128>
+// CHECK-LABEL: func.func private @printf(
+// CHECK-SAME:    i32, i32) -> i32
+cir.func private @printf(!cir.ptr<!s8i>, ...) -> !s32i
+// CHECK-LABEL: func.func private @abort(
+// CHECK-SAME:    )
+cir.func private @abort() attributes {noreturn}
+// CHECK-LABEL: func.func private @unprototyped(
+// CHECK-SAME:    ) -> i32
+cir.func no_proto private @unprototyped(...) -> !s32i
+
+// CHECK-LABEL: func.func @narrow_values_are_extended(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: i32, [[ARG1:%[^ ,:)]+]]: i32, [[ARG2:%[^ ,:)]+]]: i32) -> i32 {
+// CHECK-NEXT:    [[V0:%[^ ,:)]+]] = arith.trunci [[ARG0]] : i32 to i8
+// CHECK-NEXT:    [[V1:%[^ ,:)]+]] = arith.trunci [[ARG1]] : i32 to i16
+// CHECK-NEXT:    [[V2:%[^ ,:)]+]] = arith.trunci [[ARG2]] : i32 to i1
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[V0]], [[V1]], [[V2]] : i8, i16, i1)
+// CHECK-NEXT:    [[BB1]]([[V3:%[^ ,:)]+]]: i8, [[V4:%[^ ,:)]+]]: i16, [[V5:%[^ ,:)]+]]: i1):
+// CHECK-NEXT:    [[V6:%[^ ,:)]+]] = arith.extsi [[V3]] : i8 to i32
+// CHECK-NEXT:    [[V7:%[^ ,:)]+]] = arith.extui [[V4]] : i16 to i32
+// CHECK-NEXT:    [[V8:%[^ ,:)]+]] = arith.extui [[V5]] : i1 to i32
+// CHECK-NEXT:    [[V9:%[^ ,:)]+]] = call @narrow([[V6]], [[V7]], [[V8]]) : (i32, i32, i32) -> i32
+// CHECK-NEXT:    [[V10:%[^ ,:)]+]] = arith.trunci [[V9]] : i32 to i8
+// CHECK-NEXT:    [[V11:%[^ ,:)]+]] = call @returns_bool() : () -> i32
+// CHECK-NEXT:    [[V12:%[^ ,:)]+]] = arith.trunci [[V11]] : i32 to i1
+// CHECK-NEXT:    [[V13:%[^ ,:)]+]] = arith.extsi [[V10]] : i8 to i32
+// CHECK-NEXT:    return [[V13]] : i32
+// CHECK-NEXT:  }
+cir.func @narrow_values_are_extended(%a: !s8i, %b: !u16i, %c: !cir.bool) -> !s8i {
+  %0 = cir.call @narrow(%a, %b, %c) : (!s8i, !u16i, !cir.bool) -> !s8i
+  %1 = cir.call @returns_bool() : () -> !cir.bool
+  cir.return %0 : !s8i
+}
+
+// CHECK-LABEL: func.func @wide_results_come_back_through_memory(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: i32, [[ARG1:%[^ ,:)]+]]: i128, [[ARG2:%[^ ,:)]+]]: f128) {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[ARG1]], [[ARG2]] : i128, f128)
+// CHECK-NEXT:    [[BB1]]([[V0:%[^ ,:)]+]]: i128, [[V1:%[^ ,:)]+]]: f128):
+// CHECK-NEXT:    [[V2:%[^ ,:)]+]] = wami.alloca size 16 align 16 : i32
+// CHECK-NEXT:    call @wide([[V2]], [[V0]], [[V1]]) : (i32, i128, f128) -> ()
+// CHECK-NEXT:    [[V3:%[^ ,:)]+]] = wami.scalar_load [[V2]] : i128
+// CHECK-NEXT:    [[V4:%[^ ,:)]+]] = wami.alloca size 16 align 16 : i32
+// CHECK-NEXT:    call @returns_long_double([[V4]]) : (i32) -> ()
+// CHECK-NEXT:    [[V5:%[^ ,:)]+]] = wami.scalar_load [[V4]] : f128
+// CHECK-NEXT:    wami.scalar_store [[ARG0]], [[V3]] : i128
+// CHECK-NEXT:    return
+// CHECK-NEXT:  }
+cir.func @wide_results_come_back_through_memory(%a: !s128i, %b: !cir.long_double<!cir.f128>) -> !s128i {
+  %0 = cir.call @wide(%a, %b) : (!s128i, !cir.long_double<!cir.f128>) -> !s128i
+  %1 = cir.call @returns_long_double() : () -> !cir.long_double<!cir.f128>
+  cir.return %0 : !s128i
+}
+
+// CHECK-LABEL: func.func @indirect(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: i32, [[ARG1:%[^ ,:)]+]]: i32) -> i32 {
+// CHECK-NEXT:    [[V0:%[^ ,:)]+]] = arith.trunci [[ARG1]] : i32 to i8
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[ARG0]], [[V0]] : i32, i8)
+// CHECK-NEXT:    [[BB1]]([[V1:%[^ ,:)]+]]: i32, [[V2:%[^ ,:)]+]]: i8):
+// CHECK-NEXT:    [[V3:%[^ ,:)]+]] = arith.extsi [[V2]] : i8 to i32
+// CHECK-NEXT:    [[V4:%[^ ,:)]+]] = wami.call_indirect [[V1]]([[V3]]) : (i32) -> i32
+// CHECK-NEXT:    [[V5:%[^ ,:)]+]] = arith.trunci [[V4]] : i32 to i16
+// CHECK-NEXT:    [[V6:%[^ ,:)]+]] = arith.extui [[V5]] : i16 to i32
+// CHECK-NEXT:    return [[V6]] : i32
+// CHECK-NEXT:  }
+cir.func @indirect(%f: !cir.ptr<!cir.func<(!s8i) -> !u16i>>, %a: !s8i) -> !u16i {
+  %0 = cir.call %f(%a) : (!cir.ptr<!cir.func<(!s8i) -> !u16i>>, !s8i) -> !u16i
+  cir.return %0 : !u16i
+}
+
+// CHECK-LABEL: func.func @variadic_callee_without_variadic_arguments(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: i32) -> i32 {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[ARG0]] : i32)
+// CHECK-NEXT:    [[BB1]]([[V0:%[^ ,:)]+]]: i32):
+// CHECK-NEXT:    [[V1:%[^ ,:)]+]] = arith.constant 0 : i32
+// CHECK-NEXT:    [[V2:%[^ ,:)]+]] = call @printf([[V0]], [[V1]]) : (i32, i32) -> i32
+// CHECK-NEXT:    return [[V2]] : i32
+// CHECK-NEXT:  }
+cir.func @variadic_callee_without_variadic_arguments(%format: !cir.ptr<!s8i>) -> !s32i {
+  %0 = cir.call @printf(%format) : (!cir.ptr<!s8i>) -> !s32i
+  cir.return %0 : !s32i
+}
+
+// CHECK-LABEL: func.func @noreturn_call(
+// CHECK-SAME:    ) {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]
+// CHECK-NEXT:    [[BB1]]:
+// CHECK-NEXT:    call @abort() : () -> ()
+// CHECK-NEXT:    ub.unreachable
+// CHECK-NEXT:  }
+cir.func @noreturn_call() {
+  cir.call @abort() nothrow {noreturn} : () -> ()
+  cir.unreachable
+}
+
+// CHECK-LABEL: func.func @unprototyped_declaration_called_without_arguments(
+// CHECK-SAME:    ) -> i32 {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]
+// CHECK-NEXT:    [[BB1]]:
+// CHECK-NEXT:    [[V0:%[^ ,:)]+]] = call @unprototyped() : () -> i32
+// CHECK-NEXT:    return [[V0]] : i32
+// CHECK-NEXT:  }
+cir.func @unprototyped_declaration_called_without_arguments() -> !s32i {
+  %0 = cir.call @unprototyped() : () -> !s32i
+  cir.return %0 : !s32i
+}
+
+// CHECK-LABEL: func.func @two_parameters(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: i32, [[ARG1:%[^ ,:)]+]]: i64) -> i32 {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[ARG0]], [[ARG1]] : i32, i64)
+// CHECK-NEXT:    [[BB1]]([[V0:%[^ ,:)]+]]: i32, [[V1:%[^ ,:)]+]]: i64):
+// CHECK-NEXT:    return [[V0]] : i32
+// CHECK-NEXT:  }
+cir.func no_proto @two_parameters(%a: !s32i, %b: !s64i) -> !s32i {
+  cir.return %a : !s32i
+}
+
+// CHECK-LABEL: func.func @no_result(
+// CHECK-SAME:    ) {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]
+// CHECK-NEXT:    [[BB1]]:
+// CHECK-NEXT:    return
+// CHECK-NEXT:  }
+cir.func no_proto @no_result() {
+  cir.return
+}
+
+// CHECK-LABEL: func.func @surplus_arguments_are_dropped(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: i32, [[ARG1:%[^ ,:)]+]]: i64) -> i32 {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[ARG0]], [[ARG1]] : i32, i64)
+// CHECK-NEXT:    [[BB1]]([[V0:%[^ ,:)]+]]: i32, [[V1:%[^ ,:)]+]]: i64):
+// CHECK-NEXT:    [[V2:%[^ ,:)]+]] = wami.func_address @two_parameters : i32
+// CHECK-NEXT:    [[V3:%[^ ,:)]+]] = arith.constant 1.000000e+00 : f64
+// CHECK-NEXT:    [[V4:%[^ ,:)]+]] = call @two_parameters([[V0]], [[V1]]) : (i32, i64) -> i32
+// CHECK-NEXT:    return [[V4]] : i32
+// CHECK-NEXT:  }
+cir.func @surplus_arguments_are_dropped(%a: !s32i, %b: !s64i) -> !s32i {
+  %0 = cir.get_global @two_parameters : !cir.ptr<!cir.func<(!s32i, !s64i) -> !s32i>>
+  %1 = cir.cast bitcast %0 : !cir.ptr<!cir.func<(!s32i, !s64i) -> !s32i>> -> !cir.ptr<!cir.func<(!s32i, !s64i, !cir.double) -> !s32i>>
+  %2 = cir.const #cir.fp<1.000000e+00> : !cir.double
+  %3 = cir.call %1(%a, %b, %2) : (!cir.ptr<!cir.func<(!s32i, !s64i, !cir.double) -> !s32i>>, !s32i, !s64i, !cir.double) -> !s32i
+  cir.return %3 : !s32i
+}
+
+// CHECK-LABEL: func.func @missing_arguments_are_zero(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: i32) -> i32 {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[ARG0]] : i32)
+// CHECK-NEXT:    [[BB1]]([[V0:%[^ ,:)]+]]: i32):
+// CHECK-NEXT:    [[V1:%[^ ,:)]+]] = wami.func_address @two_parameters : i32
+// CHECK-NEXT:    [[V2:%[^ ,:)]+]] = arith.constant 0 : i64
+// CHECK-NEXT:    [[V3:%[^ ,:)]+]] = call @two_parameters([[V0]], [[V2]]) : (i32, i64) -> i32
+// CHECK-NEXT:    return [[V3]] : i32
+// CHECK-NEXT:  }
+cir.func @missing_arguments_are_zero(%a: !s32i) -> !s32i {
+  %0 = cir.get_global @two_parameters : !cir.ptr<!cir.func<(!s32i, !s64i) -> !s32i>>
+  %1 = cir.cast bitcast %0 : !cir.ptr<!cir.func<(!s32i, !s64i) -> !s32i>> -> !cir.ptr<!cir.func<(!s32i) -> !s32i>>
+  %2 = cir.call %1(%a) : (!cir.ptr<!cir.func<(!s32i) -> !s32i>>, !s32i) -> !s32i
+  cir.return %2 : !s32i
+}
+
+// CHECK-LABEL: func.func @missing_result_is_poison(
+// CHECK-SAME:    ) -> i32 {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]
+// CHECK-NEXT:    [[BB1]]:
+// CHECK-NEXT:    [[V0:%[^ ,:)]+]] = wami.func_address @no_result : i32
+// CHECK-NEXT:    call @no_result() : () -> ()
+// CHECK-NEXT:    [[V1:%[^ ,:)]+]] = ub.poison : i32
+// CHECK-NEXT:    return [[V1]] : i32
+// CHECK-NEXT:  }
+cir.func @missing_result_is_poison() -> !s32i {
+  %0 = cir.get_global @no_result : !cir.ptr<!cir.func<()>>
+  %1 = cir.cast bitcast %0 : !cir.ptr<!cir.func<()>> -> !cir.ptr<!cir.func<() -> !s32i>>
+  %2 = cir.call %1() : (!cir.ptr<!cir.func<() -> !s32i>>) -> !s32i
+  cir.return %2 : !s32i
+}
+
+// CHECK-LABEL: func.func @incompatible_call_traps(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: f64) -> i32 {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[ARG0]] : f64)
+// CHECK-NEXT:    [[BB1]]([[V0:%[^ ,:)]+]]: f64):
+// CHECK-NEXT:    [[V1:%[^ ,:)]+]] = wami.func_address @two_parameters : i32
+// CHECK-NEXT:    wami.trap
+// CHECK-NEXT:    [[V2:%[^ ,:)]+]] = ub.poison : i32
+// CHECK-NEXT:    return [[V2]] : i32
+// CHECK-NEXT:  }
+cir.func @incompatible_call_traps(%a: !cir.double) -> !s32i {
+  %0 = cir.get_global @two_parameters : !cir.ptr<!cir.func<(!s32i, !s64i) -> !s32i>>
+  %1 = cir.cast bitcast %0 : !cir.ptr<!cir.func<(!s32i, !s64i) -> !s32i>> -> !cir.ptr<!cir.func<(!cir.double) -> !s32i>>
+  %2 = cir.call %1(%a) : (!cir.ptr<!cir.func<(!cir.double) -> !s32i>>, !cir.double) -> !s32i
+  cir.return %2 : !s32i
+}
+
+cir.func private @setjmp(!cir.ptr<!s32i>) -> !s32i attributes {returns_twice}
+cir.func private @longjmp(!cir.ptr<!s32i>, !s32i)
+
+// lower-setjmp implements both.
+
+// CHECK-LABEL: func.func @library_nonlocal_jumps(
+// CHECK:         call @setjmp(%{{.*}}) : (i32) -> i32
+// CHECK:         call @longjmp(%{{.*}}, %{{.*}}) : (i32, i32) -> ()
+cir.func @library_nonlocal_jumps(%env: !cir.ptr<!s32i>) {
+  %0 = cir.call @setjmp(%env) {returns_twice} : (!cir.ptr<!s32i>) -> !s32i
+  cir.call @longjmp(%env, %0) : (!cir.ptr<!s32i>, !s32i) -> ()
+  cir.return
+}
+
+}

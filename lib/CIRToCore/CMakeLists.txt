@@ -1,13 +1,30 @@
 add_mlir_library(
   MLIRCIRToCore
+  CIRToCorePasses.cpp
   CIRToCoreTypeConverter.cpp
+  ConversionContext.cpp
   Diagnostics.cpp
+  GlobalInitializer.cpp
   ABI/CIRLayout.cpp
   ABI/RecordABI.cpp
   ABI/WasmABI.cpp
+  ConversionPatterns/CIRConvertArithmetic.cpp
+  ConversionPatterns/CIRConvertCalls.cpp
+  ConversionPatterns/CIRConvertCasts.cpp
+  ConversionPatterns/CIRConvertConstants.cpp
+  ConversionPatterns/CIRConvertControlFlow.cpp
+  ConversionPatterns/CIRConvertFunc.cpp
+  ConversionPatterns/CIRConvertGlobals.cpp
+  ConversionPatterns/CIRConvertMemory.cpp
+  ConversionSupport/ConversionUtils.cpp
+  ConversionSupport/LibraryCalls.cpp
+  ConversionSupport/MemoryAccess.cpp
+  ConversionSupport/PassedValues.cpp
+  ConversionSupport/VectorLanes.cpp
   ADDITIONAL_HEADER_DIRS
   ${PROJECT_SOURCE_DIR}/include/CIRToCore
   DEPENDS
+  MLIRCIRToCorePassesIncGen
   MLIRWAMIOpsIncGen
   MLIRWAMIAttrsIncGen
   LINK_LIBS

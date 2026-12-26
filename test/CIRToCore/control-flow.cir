@@ -1,0 +1,113 @@
+// RUN: wasm-opt %s --convert-cir-to-core | FileCheck %s
+
+!s32i = !cir.int<s, 32>
+!u8i = !cir.int<u, 8>
+
+module attributes {dlti.dl_spec = #dlti.dl_spec<!cir.ptr<!cir.void> = #cir.ptr_spec<size = 32, abi = 32, preferred = 32, index = 32>>} {
+
+// CHECK-LABEL: func.func @branches(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: i32, [[ARG1:%[^ ,:)]+]]: i32, [[ARG2:%[^ ,:)]+]]: i32) -> i32 {
+// CHECK-NEXT:    [[V0:%[^ ,:)]+]] = arith.trunci [[ARG0]] : i32 to i1
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[V0]], [[ARG1]], [[ARG2]] : i1, i32, i32)
+// CHECK-NEXT:    [[BB1]]([[V1:%[^ ,:)]+]]: i1, [[V2:%[^ ,:)]+]]: i32, [[V3:%[^ ,:)]+]]: i32):
+// CHECK-NEXT:    cf.cond_br [[V1]], [[BB2:\^bb[0-9]+]], [[BB3:\^bb[0-9]+]]
+// CHECK-NEXT:    [[BB2]]:
+// CHECK-NEXT:    cf.br [[BB4:\^bb[0-9]+]]([[V2]] : i32)
+// CHECK-NEXT:    [[BB3]]:
+// CHECK-NEXT:    cf.br [[BB4]]([[V3]] : i32)
+// CHECK-NEXT:    [[BB4]]([[V4:%[^ ,:)]+]]: i32):
+// CHECK-NEXT:    return [[V4]] : i32
+// CHECK-NEXT:  }
+cir.func @branches(%c: !cir.bool, %a: !s32i, %b: !s32i) -> !s32i {
+  cir.brcond %c ^bb1, ^bb2
+^bb1:
+  cir.br ^bb3(%a : !s32i)
+^bb2:
+  cir.br ^bb3(%b : !s32i)
+^bb3(%r: !s32i):
+  cir.return %r : !s32i
+}
+
+// CHECK-LABEL: func.func @switch(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: i32) -> i32 {
+// CHECK-NEXT:    [[V0:%[^ ,:)]+]] = arith.trunci [[ARG0]] : i32 to i8
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[V0]] : i8)
+// CHECK-NEXT:    [[BB1]]([[V1:%[^ ,:)]+]]: i8):
+// CHECK-NEXT:    [[V2:%[^ ,:)]+]] = arith.constant 1 : i32
+// CHECK-NEXT:    [[V3:%[^ ,:)]+]] = arith.constant 2 : i32
+// CHECK-NEXT:    cf.switch [[V1]] : i8, [
+// CHECK-NEXT:    default: [[BB4:\^bb[0-9]+]]([[V2]] : i32),
+// CHECK-NEXT:    7: [[BB2:\^bb[0-9]+]],
+// CHECK-NEXT:    -1: [[BB3:\^bb[0-9]+]]
+// CHECK-NEXT:    ]
+// CHECK-NEXT:    [[BB2]]:
+// CHECK-NEXT:    cf.br [[BB4]]([[V3]] : i32)
+// CHECK-NEXT:    [[BB3]]:
+// CHECK-NEXT:    ub.unreachable
+// CHECK-NEXT:    [[BB4]]([[V4:%[^ ,:)]+]]: i32):
+// CHECK-NEXT:    return [[V4]] : i32
+// CHECK-NEXT:  }
+cir.func @switch(%x: !u8i) -> !s32i {
+  %0 = cir.const #cir.int<1> : !s32i
+  %1 = cir.const #cir.int<2> : !s32i
+  cir.switch.flat %x : !u8i, ^bb3(%0 : !s32i) [
+    7: ^bb1,
+    255: ^bb2
+  ]
+^bb1:
+  cir.br ^bb3(%1 : !s32i)
+^bb2:
+  cir.unreachable
+^bb3(%r: !s32i):
+  cir.return %r : !s32i
+}
+
+// CHECK-LABEL: func.func @trap(
+// CHECK-SAME:    ) {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]
+// CHECK-NEXT:    [[BB1]]:
+// CHECK-NEXT:    wami.trap
+// CHECK-NEXT:    ub.unreachable
+// CHECK-NEXT:  }
+cir.func @trap() {
+  cir.trap
+}
+
+// CHECK-LABEL: func.func @unreachable_blocks_are_erased(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: i32) -> i32 {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[ARG0]] : i32)
+// CHECK-NEXT:    [[BB1]]([[V0:%[^ ,:)]+]]: i32):
+// CHECK-NEXT:    return [[V0]] : i32
+// CHECK-NEXT:  }
+cir.func @unreachable_blocks_are_erased(%a: !s32i) -> !s32i {
+  cir.return %a : !s32i
+^bb1:
+  %0 = cir.vec.create(%a, %a : !s32i, !s32i) : !cir.vector<2 x !s32i>
+  cir.br ^bb1
+}
+
+// CHECK-LABEL: func.func @switch_on_a_wide_integer(
+// CHECK:       ^bb1(%[[SCRUTINEE:.*]]: i128):
+// CHECK:         %[[FIRST:.*]] = arith.constant -1 : i128
+// CHECK:         %[[IS_FIRST:.*]] = arith.cmpi eq, %[[SCRUTINEE]], %[[FIRST]] : i128
+// CHECK:         cf.cond_br %[[IS_FIRST]], ^[[DESTINATION:bb[0-9]+]](%[[A:.*]] : i32), ^[[NEXT:bb[0-9]+]]
+// CHECK:       ^[[NEXT]]:
+// CHECK:         %[[SECOND:.*]] = arith.constant 3 : i128
+// CHECK:         %[[IS_SECOND:.*]] = arith.cmpi eq, %[[SCRUTINEE]], %[[SECOND]] : i128
+// CHECK:         cf.cond_br %[[IS_SECOND]], ^[[OTHER:bb[0-9]+]], ^[[LAST:bb[0-9]+]]
+// CHECK:       ^[[LAST]]:
+// CHECK:         cf.br ^[[DESTINATION]](%[[B:.*]] : i32)
+cir.func @switch_on_a_wide_integer(%scrutinee: !cir.int<s, 128>) -> !cir.int<s, 32> {
+  %a = cir.const #cir.int<1> : !cir.int<s, 32>
+  %b = cir.const #cir.int<2> : !cir.int<s, 32>
+  cir.switch.flat %scrutinee : !cir.int<s, 128>, ^bb1(%b : !cir.int<s, 32>) [
+    -1: ^bb1(%a : !cir.int<s, 32>),
+    3: ^bb2
+  ]
+^bb1(%result: !cir.int<s, 32>):
+  cir.return %result : !cir.int<s, 32>
+^bb2:
+  cir.return %a : !cir.int<s, 32>
+}
+
+}

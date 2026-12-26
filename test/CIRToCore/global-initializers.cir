@@ -1,0 +1,106 @@
+// RUN: wasm-opt %s --convert-cir-to-core | FileCheck %s
+
+!s8i = !cir.int<s, 8>
+!u8i = !cir.int<u, 8>
+!s16i = !cir.int<s, 16>
+!s32i = !cir.int<s, 32>
+!u32i = !cir.int<u, 32>
+!s64i = !cir.int<s, 64>
+!s128i = !cir.int<s, 128>
+!void = !cir.void
+!rec_Padded = !cir.struct<"Padded" {data !s8i, data !s32i, data !s8i}>
+!rec_Packed = !cir.struct<"Packed" packed {data !s8i, data !s32i}>
+!rec_Nested = !cir.struct<"Nested" {data !rec_Padded, data !cir.array<!s16i x 2>}>
+!rec_Union = !cir.union<"Union" {data !s32i, data !cir.double}>
+!rec_Links = !cir.struct<"Links" {data !s8i, data !cir.ptr<!s32i>, data !cir.ptr<!cir.func<()>>}>
+!rec_Flexible = !cir.struct<"Flexible" {data !s32i, data !cir.array<!s8i x 0>}>
+!rec_FlexibleInit = !cir.struct<{data !s32i, data !cir.array<!s8i x 3>}>
+
+module attributes {dlti.dl_spec = #dlti.dl_spec<!cir.ptr<!cir.void> = #cir.ptr_spec<size = 32, abi = 32, preferred = 32, index = 32>>} {
+
+// CHECK-LABEL: func.func private @callback(
+// CHECK-SAME:    )
+cir.func private @callback()
+
+// CHECK: wami.global @negative size 2 align 2 initializer "\FE\FF"
+cir.global external @negative = #cir.int<-2> : !s16i
+
+// CHECK: wami.global @wide size 16 align 16 initializer "\01\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00"
+cir.global external @wide = #cir.int<1> : !s128i
+
+// CHECK: wami.global @truth size 1 align 1 initializer "\01"
+cir.global external @truth = #cir.bool<true> : !cir.bool
+
+// CHECK: wami.global @single size 4 align 4 initializer "\00\00\80?"
+cir.global external @single = #cir.fp<1.000000e+00> : !cir.float
+
+// CHECK: wami.global @double size 8 align 8 initializer "\00\00\00\00\00\00\00\C0"
+cir.global external @double = #cir.fp<-2.000000e+00> : !cir.double
+
+// CHECK: wami.global @quad size 16 align 16 initializer "\00\00\00\00\00\00\00\00\00\00\00\00\00\00\FF?"
+cir.global external @quad = #cir.fp<1.000000e+00> : !cir.long_double<!cir.f128>
+
+// CHECK: wami.global @null size 4 align 4
+cir.global external @null = #cir.ptr<null> : !cir.ptr<!void>
+
+// CHECK: wami.global @absolute size 4 align 4 initializer "\00\10\00\00"
+cir.global external @absolute = #cir.ptr<4096 : i64> : !cir.ptr<!void>
+
+// CHECK: wami.global @words size 8 align 4 initializer "\01\00\00\00\02\00\00\00"
+cir.global external @words = #cir.const_array<[#cir.int<1> : !s32i, #cir.int<2> : !s32i]> : !cir.array<!s32i x 2>
+
+// CHECK: wami.global @zero_tail size 6 align 2 initializer "\01\00\00\00\00\00"
+cir.global external @zero_tail = #cir.const_array<[#cir.int<1> : !s16i], trailing_zeros> : !cir.array<!s16i x 3>
+
+// CHECK: wami.global @text size 2 align 1 initializer "ab"
+cir.global external @text = #cir.const_array<"ab" : !cir.array<!s8i x 2>> : !cir.array<!s8i x 2>
+
+// CHECK: wami.global @padded size 12 align 4 initializer "\01\00\00\00\02\00\00\00\03\00\00\00"
+cir.global external @padded = #cir.const_record<{#cir.int<1> : !s8i, #cir.int<2> : !s32i, #cir.int<3> : !s8i}> : !rec_Padded
+
+// CHECK: wami.global @packed size 5 align 1 initializer "\01\02\00\00\00"
+cir.global external @packed = #cir.const_record<{#cir.int<1> : !s8i, #cir.int<2> : !s32i}> : !rec_Packed
+
+// CHECK: wami.global @nested size 16 align 4 initializer "\01\00\00\00\02\00\00\00\03\00\00\00\04\00\05\00"
+cir.global external @nested = #cir.const_record<{#cir.const_record<{#cir.int<1> : !s8i, #cir.int<2> : !s32i, #cir.int<3> : !s8i}> : !rec_Padded, #cir.const_array<[#cir.int<4> : !s16i, #cir.int<5> : !s16i]> : !cir.array<!s16i x 2>}> : !rec_Nested
+
+// CHECK: wami.global @partly_zero size 16 align 4 initializer "\00\00\00\00\00\00\00\00\00\00\00\00\04\00\05\00"
+cir.global external @partly_zero = #cir.const_record<{#cir.zero : !rec_Padded, #cir.const_array<[#cir.int<4> : !s16i, #cir.int<5> : !s16i]> : !cir.array<!s16i x 2>}> : !rec_Nested
+
+// CHECK: wami.global @union_first size 8 align 8 initializer "\07\00\00\00\00\00\00\00"
+cir.global external @union_first = #cir.const_record<{#cir.int<7> : !s32i}> : !rec_Union
+
+// CHECK: wami.global @union_second size 8 align 8 initializer "\00\00\00\00\00\00\F0?"
+cir.global external @union_second = #cir.const_record<{#cir.fp<1.000000e+00> : !cir.double}> : !rec_Union
+
+// CHECK: wami.global @complex size 8 align 4 initializer "\00\00\80?\00\00\00@"
+cir.global external @complex = #cir.const_complex<#cir.fp<1.000000e+00> : !cir.float, #cir.fp<2.000000e+00> : !cir.float> : !cir.complex<!cir.float>
+
+// CHECK: wami.global @vector size 4 align 4 initializer "\01\00\02\00"
+cir.global external @vector = #cir.const_vector<[#cir.int<1> : !s16i, #cir.int<2> : !s16i]> : !cir.vector<2 x !s16i>
+
+// CHECK: wami.global @undefined size 4 align 4
+cir.global external @undefined = #cir.undef : !s32i
+
+// CHECK: wami.global @element_address size 4 align 4 initializer "\00\00\00\00" relocations [#wami.relocation<offset = 0, kind = data, symbol = @words, addend = 4>]
+cir.global external @element_address = #cir.global_view<@words, [1 : i32]> : !cir.ptr<!s32i>
+
+// CHECK: wami.global @member_address size 4 align 4 initializer "\00\00\00\00" relocations [#wami.relocation<offset = 0, kind = data, symbol = @nested, addend = 14>]
+cir.global external @member_address = #cir.global_view<@nested, [1 : i32, 1 : i32]> : !cir.ptr<!s16i>
+
+// CHECK: wami.global @function_address size 4 align 4 initializer "\00\00\00\00" relocations [#wami.relocation<offset = 0, kind = function, symbol = @callback>]
+cir.global external @function_address = #cir.global_view<@callback> : !cir.ptr<!cir.func<()>>
+
+// CHECK: wami.global @address_as_integer size 4 align 4 initializer "\00\00\00\00" relocations [#wami.relocation<offset = 0, kind = data, symbol = @words>]
+cir.global external @address_as_integer = #cir.global_view<@words> : !u32i
+
+// CHECK: wami.global @links size 12 align 4 initializer "\01\00\00\00\00\00\00\00\00\00\00\00" relocations [#wami.relocation<offset = 4, kind = data, symbol = @words>, #wami.relocation<offset = 8, kind = function, symbol = @callback>]
+cir.global external @links = #cir.const_record<{#cir.int<1> : !s8i, #cir.global_view<@words> : !cir.ptr<!s32i>, #cir.global_view<@callback> : !cir.ptr<!cir.func<()>>}> : !rec_Links
+
+// CHECK: wami.global @link_table size 12 align 4 initializer "\00\00\00\00\00\00\00\00\00\00\00\00" relocations [#wami.relocation<offset = 0, kind = data, symbol = @text>, #wami.relocation<offset = 8, kind = data, symbol = @text, addend = 1>]
+cir.global external @link_table = #cir.const_array<[#cir.global_view<@text> : !cir.ptr<!s8i>, #cir.ptr<null> : !cir.ptr<!s8i>, #cir.global_view<@text, [1 : i32]> : !cir.ptr<!s8i>]> : !cir.array<!cir.ptr<!s8i> x 3>
+
+// CHECK: wami.global @flexible size 8 align 4 initializer "\01\00\00\00xyz\00"
+cir.global external @flexible = #cir.const_record<{#cir.int<1> : !s32i, #cir.const_array<"xyz" : !cir.array<!s8i x 3>> : !cir.array<!s8i x 3>}> : !rec_FlexibleInit
+
+}

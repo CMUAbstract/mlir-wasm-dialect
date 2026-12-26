@@ -1,0 +1,93 @@
+// RUN: wasm-opt %s --convert-cir-to-core | FileCheck %s
+
+!s8i = !cir.int<s, 8>
+!s32i = !cir.int<s, 32>
+!s64i = !cir.int<s, 64>
+!rec_S = !cir.struct<"S" {data !s8i, data !s64i}>
+!rec_Aligned = !cir.struct<"Aligned" {data !s8i}>
+
+module attributes {cir.record_layouts = {Aligned = #cir.record_layout<arg_passing_kind = can_pass_in_regs, has_trivial_dtor = true, record_align = 16>}, dlti.dl_spec = #dlti.dl_spec<!cir.ptr<!cir.void> = #cir.ptr_spec<size = 32, abi = 32, preferred = 32, index = 32>>} {
+
+// CHECK: wami.global @defined size 4 align 4 initializer "*\00\00\00"
+cir.global external @defined = #cir.int<42> : !s32i align(4)
+
+// CHECK: wami.global @zero_initialized size 4 align 4
+cir.global external @zero_initialized = #cir.int<0> : !s32i align(4)
+
+// CHECK: wami.global @zero_record size 16 align 8
+cir.global external @zero_record = #cir.zero : !rec_S
+
+// CHECK: wami.global private @static_variable size 1 align 1 initializer "\01"
+cir.global "private" internal @static_variable = #cir.int<1> : !s8i
+
+// CHECK: wami.global private constant @string size 3 align 1 initializer "hi\00"
+cir.global "private" constant cir_private @string = #cir.const_array<"hi" : !cir.array<!s8i x 2>, trailing_zeros> : !cir.array<!s8i x 3> align(1)
+
+// CHECK: wami.global constant @read_only size 8 align 8 initializer "\07\00\00\00\00\00\00\00"
+cir.global constant external @read_only = #cir.int<7> : !s64i
+
+// CHECK: wami.global weak @weak_variable size 4 align 4 initializer "\03\00\00\00"
+cir.global weak @weak_variable = #cir.int<3> : !s32i
+
+// CHECK: wami.global weak @tentative size 4 align 4
+cir.global common @tentative = #cir.int<0> : !s32i
+
+// CHECK: wami.global @explicitly_aligned size 1 align 32 initializer "\05"
+cir.global external @explicitly_aligned = #cir.int<5> : !s8i align(32)
+
+// CHECK: wami.global @over_aligned_record size 1 align 16
+cir.global external @over_aligned_record = #cir.zero : !rec_Aligned
+
+// CHECK: wami.global private @declaration external
+cir.global "private" external @declaration : !s32i
+
+// CHECK: wami.global private constant @constant_declaration external
+cir.global "private" constant external @constant_declaration : !rec_S
+
+// CHECK: wami.global private weak @weak_declaration external
+cir.global "private" extern_weak @weak_declaration : !s32i
+
+// CHECK: wami.global private constant @inline_copy external
+cir.global constant available_externally @inline_copy = #cir.int<1> : !s32i
+
+// CHECK: wami.global private @thread_local_variable size 4 align 4 initializer "\05\00\00\00"
+cir.global "private" internal tls_model = tls_dyn @thread_local_variable = #cir.int<5> : !s32i align(4)
+
+// CHECK: wami.global @in_a_section size 4 align 4 section "mysection" initializer "\07\00\00\00"
+cir.global external @in_a_section = #cir.int<7> : !s32i align(4) section("mysection")
+
+// CHECK: wami.global @zero_in_a_section size 4 align 4 section "mysection"{{$}}
+cir.global external @zero_in_a_section = #cir.int<0> : !s32i align(4) section("mysection")
+
+// CHECK: wami.global @bool_vector size 2 align 2 initializer "\82\03"
+cir.global external @bool_vector = #cir.const_vector<[#cir.bool<false> : !cir.bool, #cir.bool<true> : !cir.bool, #cir.bool<false> : !cir.bool, #cir.bool<false> : !cir.bool, #cir.bool<false> : !cir.bool, #cir.bool<false> : !cir.bool, #cir.bool<false> : !cir.bool, #cir.bool<true> : !cir.bool, #cir.bool<true> : !cir.bool, #cir.bool<true> : !cir.bool]> : !cir.vector<10 x !cir.bool> align(2)
+
+// CHECK: wami.global @array_of_bool_vectors size 2 align 1 initializer "\01\0E"
+cir.global external @array_of_bool_vectors = #cir.const_array<[#cir.const_vector<[#cir.bool<true> : !cir.bool, #cir.bool<false> : !cir.bool, #cir.bool<false> : !cir.bool, #cir.bool<false> : !cir.bool]> : !cir.vector<4 x !cir.bool>, #cir.const_vector<[#cir.bool<false> : !cir.bool, #cir.bool<true> : !cir.bool, #cir.bool<true> : !cir.bool, #cir.bool<true> : !cir.bool]> : !cir.vector<4 x !cir.bool>]> : !cir.array<!cir.vector<4 x !cir.bool> x 2> align(1)
+
+// CHECK: wami.global private @declared_in_a_section external
+cir.global "private" external @declared_in_a_section : !s32i align(4) section("mysection")
+
+// `__attribute__((used))` symbols survive linking; the list itself is no object.
+// CHECK: wami.global private retain @used_variable size 4 align 4
+cir.global "private" internal @used_variable = #cir.int<0> : !s32i align(4)
+
+// CHECK: wami.global private retain @target_of_used_alias size 4 align 4
+cir.global "private" internal @target_of_used_alias = #cir.int<0> : !s32i align(4)
+
+// CHECK: wami.global @used_alias alias @target_of_used_alias
+cir.global external @used_alias alias(@target_of_used_alias) : !s32i
+
+// CHECK: wami.global private @used_by_the_compiler_only size 4 align 4
+cir.global "private" internal @used_by_the_compiler_only = #cir.int<0> : !s32i align(4)
+
+// CHECK-NOT: @llvm.
+cir.global "private" appending @llvm.used = #cir.const_array<[#cir.global_view<@used_variable> : !cir.ptr<!cir.void>, #cir.global_view<@used_function> : !cir.ptr<!cir.void>, #cir.global_view<@used_alias> : !cir.ptr<!cir.void>]> : !cir.array<!cir.ptr<!cir.void> x 3> section("llvm.metadata")
+cir.global "private" appending @llvm.compiler.used = #cir.const_array<[#cir.global_view<@used_by_the_compiler_only> : !cir.ptr<!cir.void>]> : !cir.array<!cir.ptr<!cir.void> x 1> section("llvm.metadata")
+
+// CHECK: func.func private @used_function() attributes {wasm.retain} {
+cir.func internal private @used_function() {
+  cir.return
+}
+
+}

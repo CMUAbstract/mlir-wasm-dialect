@@ -1,0 +1,135 @@
+// RUN: wasm-opt %s --convert-cir-to-core | FileCheck %s
+
+!s8i = !cir.int<s, 8>
+!u16i = !cir.int<u, 16>
+!s32i = !cir.int<s, 32>
+!s128i = !cir.int<s, 128>
+
+module attributes {dlti.dl_spec = #dlti.dl_spec<!cir.ptr<!cir.void> = #cir.ptr_spec<size = 32, abi = 32, preferred = 32, index = 32>>} {
+
+// CHECK-LABEL: func.func private @declaration(
+// CHECK-SAME:    i32) -> i32
+cir.func private @declaration(!s32i) -> !s32i
+
+// CHECK-LABEL: func.func private @unprototyped_declaration(
+// CHECK-SAME:    ) -> i32
+cir.func no_proto private @unprototyped_declaration(...) -> !s32i
+
+// CHECK-LABEL: func.func private @static_function(
+// CHECK-SAME:    ) {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]
+// CHECK-NEXT:    [[BB1]]:
+// CHECK-NEXT:    return
+// CHECK-NEXT:  }
+cir.func internal private @static_function() {
+  cir.return
+}
+
+// CHECK-LABEL: func.func @weak_function(
+// CHECK-SAME:    ) attributes {wasm.binding = "weak"} {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]
+// CHECK-NEXT:    [[BB1]]:
+// CHECK-NEXT:    return
+// CHECK-NEXT:  }
+cir.func weak @weak_function() {
+  cir.return
+}
+
+// CHECK-LABEL: func.func @inline_function(
+// CHECK-SAME:    ) attributes {wasm.binding = "weak"} {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]
+// CHECK-NEXT:    [[BB1]]:
+// CHECK-NEXT:    return
+// CHECK-NEXT:  }
+cir.func linkonce_odr @inline_function() {
+  cir.return
+}
+
+// CHECK-LABEL: func.func private @body_is_dropped(
+// CHECK-SAME:    )
+cir.func available_externally @body_is_dropped() {
+  cir.return
+}
+
+// CHECK-LABEL: func.func private @inlined_body_is_kept(
+// CHECK-SAME:    ) {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]
+// CHECK-NEXT:    [[BB1]]:
+// CHECK-NEXT:    return
+// CHECK-NEXT:  }
+cir.func always_inline available_externally @inlined_body_is_kept() {
+  cir.return
+}
+
+// CHECK-LABEL: func.func @narrow_result_is_extended(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: i32, [[ARG1:%[^ ,:)]+]]: i32) -> i32 {
+// CHECK-NEXT:    [[V0:%[^ ,:)]+]] = arith.trunci [[ARG0]] : i32 to i8
+// CHECK-NEXT:    [[V1:%[^ ,:)]+]] = arith.trunci [[ARG1]] : i32 to i16
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[V0]], [[V1]] : i8, i16)
+// CHECK-NEXT:    [[BB1]]([[V2:%[^ ,:)]+]]: i8, [[V3:%[^ ,:)]+]]: i16):
+// CHECK-NEXT:    [[V4:%[^ ,:)]+]] = arith.extsi [[V2]] : i8 to i32
+// CHECK-NEXT:    return [[V4]] : i32
+// CHECK-NEXT:  }
+cir.func @narrow_result_is_extended(%a: !s8i, %b: !u16i) -> !s8i {
+  cir.return %a : !s8i
+}
+
+// CHECK-LABEL: func.func @bool_result(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: i32) -> i32 {
+// CHECK-NEXT:    [[V0:%[^ ,:)]+]] = arith.trunci [[ARG0]] : i32 to i1
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[V0]] : i1)
+// CHECK-NEXT:    [[BB1]]([[V1:%[^ ,:)]+]]: i1):
+// CHECK-NEXT:    [[V2:%[^ ,:)]+]] = arith.extui [[V1]] : i1 to i32
+// CHECK-NEXT:    return [[V2]] : i32
+// CHECK-NEXT:  }
+cir.func @bool_result(%a: !cir.bool) -> !cir.bool {
+  cir.return %a : !cir.bool
+}
+
+// CHECK-LABEL: func.func @wide_result_is_stored(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: i32, [[ARG1:%[^ ,:)]+]]: i128) {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[ARG1]] : i128)
+// CHECK-NEXT:    [[BB1]]([[V0:%[^ ,:)]+]]: i128):
+// CHECK-NEXT:    wami.scalar_store [[ARG0]], [[V0]] : i128
+// CHECK-NEXT:    return
+// CHECK-NEXT:  }
+cir.func @wide_result_is_stored(%a: !s128i) -> !s128i {
+  cir.return %a : !s128i
+}
+
+// CHECK-LABEL: func.func @long_double_result_is_stored(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: i32, [[ARG1:%[^ ,:)]+]]: f128) {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[ARG1]] : f128)
+// CHECK-NEXT:    [[BB1]]([[V0:%[^ ,:)]+]]: f128):
+// CHECK-NEXT:    wami.scalar_store [[ARG0]], [[V0]] : f128
+// CHECK-NEXT:    return
+// CHECK-NEXT:  }
+cir.func @long_double_result_is_stored(%a: !cir.long_double<!cir.f128>) -> !cir.long_double<!cir.f128> {
+  cir.return %a : !cir.long_double<!cir.f128>
+}
+
+// CHECK-LABEL: func.func @__main_void(
+// CHECK-SAME:    ) -> i32 {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]
+// CHECK-NEXT:    [[BB1]]:
+// CHECK-NEXT:    [[V0:%[^ ,:)]+]] = wami.func_address @__main_void : i32
+// CHECK-NEXT:    [[V1:%[^ ,:)]+]] = call @__main_void() : () -> i32
+// CHECK-NEXT:    return [[V1]] : i32
+// CHECK-NEXT:  }
+cir.func no_proto @main() -> !s32i {
+  %0 = cir.get_global @main : !cir.ptr<!cir.func<() -> !s32i>>
+  %1 = cir.call @main() : () -> !s32i
+  cir.return %1 : !s32i
+}
+
+// CHECK-LABEL: func.func @__main_argc_argv(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: i32, [[ARG1:%[^ ,:)]+]]: i32) -> i32 {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[ARG0]], [[ARG1]] : i32, i32)
+// CHECK-NEXT:    [[BB1]]([[V0:%[^ ,:)]+]]: i32, [[V1:%[^ ,:)]+]]: i32):
+// CHECK-NEXT:    return [[V0]] : i32
+// CHECK-NEXT:  }
+cir.func @__main_argc_argv(%argc: !s32i, %argv: !cir.ptr<!cir.ptr<!s8i>>) -> !s32i {
+  cir.return %argc : !s32i
+}
+
+}
