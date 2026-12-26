@@ -12,6 +12,7 @@
 #include "ConversionPatterns/CIRConvertVarArgs.h"
 #include "ConversionSupport/ConversionUtils.h"
 #include "Diagnostics.h"
+#include "Preparation/LabelAddresses.h"
 #include "Preparation/LanewiseOperations.h"
 #include "WAMI/WAMIDialect.h"
 
@@ -108,6 +109,7 @@ struct ConvertCIRToCore final : impl::ConvertCIRToCoreBase<ConvertCIRToCore> {
 
   void runOnOperation() override {
     ModuleOp module = getOperation();
+    lowerLabelAddresses(module);
     eraseUnreachableBlocksOfFunctions(module);
 
     ConversionContext context(module);

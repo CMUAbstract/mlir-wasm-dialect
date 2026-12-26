@@ -1,0 +1,100 @@
+// RUN: wasm-opt %s --convert-cir-to-core | FileCheck %s
+// RUN: wasm-opt %s --cir-flatten-cfg --cir-goto-solver --cir-fold-empty-branches \
+// RUN:   --convert-cir-to-core --lift-cf-to-scf | FileCheck %s --check-prefix=LIFTED
+
+!s32i = !cir.int<s, 32>
+!s64i = !cir.int<s, 64>
+!void = !cir.void
+!rec_entry = !cir.struct<"entry" {data !s32i, data !cir.ptr<!void>}>
+
+// LIFTED-NOT: {{ cf\.}}
+
+module attributes {dlti.dl_spec = #dlti.dl_spec<!cir.ptr<!cir.void> = #cir.ptr_spec<size = 32, abi = 32, preferred = 32, index = 32>>} {
+
+// Labels are numbered in the order of their functions, so each function owns
+// consecutive non-zero numbers: @dispatch 1 and 2, @address_only 3, @loop 4.
+
+// CHECK: wami.global private @table size 16 align 4 initializer "\01\00\00\00\02\00\00\00\00\00\00\00\01\00\00\00"
+cir.global "private" internal @table = #cir.const_array<[#cir.block_addr_info<@dispatch, "a"> : !cir.ptr<!void>, #cir.block_addr_info<@dispatch, "b"> : !cir.ptr<!void>, #cir.ptr<null> : !cir.ptr<!void>, #cir.block_addr_info<@dispatch, "a"> : !cir.ptr<!void>]> : !cir.array<!cir.ptr<!void> x 4> align(4)
+
+// CHECK: wami.global private constant @differences size 8 align 4 initializer "\01\00\00\00\FF\FF\FF\FF"
+cir.global "private" constant internal @differences = #cir.const_array<[#cir.block_addr_diff<@dispatch, "b", "a"> : !s32i, #cir.block_addr_diff<@dispatch, "a", "b"> : !s32i]> : !cir.array<!s32i x 2> align(4)
+
+// CHECK: wami.global private @records size 8 align 4 initializer "\07\00\00\00\04\00\00\00"
+cir.global "private" internal @records = #cir.const_record<{#cir.int<7> : !s32i, #cir.block_addr_info<@loop, "top"> : !cir.ptr<!void>}> : !rec_entry align(4)
+
+// CHECK-LABEL: func.func @dispatch(
+// CHECK:         %[[A:.*]] = arith.constant 1 : i32
+// CHECK:         %[[DIFFERENCE:.*]] = arith.constant 1 : i32
+// CHECK:         %[[WIDE_DIFFERENCE:.*]] = arith.constant -1 : i64
+// CHECK:         %[[TARGET:.*]] = arith.addi %[[A]], %[[DIFFERENCE]] : i32
+// CHECK:         cf.br ^[[DISPATCH:.*]](%[[TARGET]] : i32)
+// CHECK:       ^[[LABEL_A:bb[0-9]+]]:
+// CHECK-NEXT:    arith.constant 10 : i32
+// CHECK:       ^[[LABEL_B:bb[0-9]+]]:
+// CHECK-NEXT:    arith.constant 20 : i32
+// CHECK:       ^[[DISPATCH]](%[[LABEL:.*]]: i32):
+// CHECK-NEXT:    cf.switch %[[LABEL]] : i32, [
+// CHECK-NEXT:      default: ^[[UNKNOWN:bb[0-9]+]],
+// CHECK-NEXT:      2: ^[[LABEL_B]],
+// CHECK-NEXT:      1: ^[[LABEL_A]]
+// CHECK-NEXT:    ]
+// CHECK:       ^[[UNKNOWN]]:
+// CHECK-NEXT:    wami.trap
+// CHECK-NEXT:    ub.unreachable
+cir.func @dispatch() -> !s32i {
+  %0 = cir.block_address <@dispatch, "a"> : !cir.ptr<!void>
+  %1 = cir.const #cir.block_addr_diff<@dispatch, "b", "a"> : !s32i
+  %2 = cir.const #cir.block_addr_diff<@dispatch, "a", "b"> : !s64i
+  %3 = cir.ptr_stride inbounds %0, %1 : (!cir.ptr<!void>, !s32i) -> !cir.ptr<!void>
+  cir.br ^bb3(%3 : !cir.ptr<!void>)
+^bb1:
+  cir.label "a"
+  %4 = cir.const #cir.int<10> : !s32i
+  cir.return %4 : !s32i
+^bb2:
+  cir.label "b"
+  %5 = cir.const #cir.int<20> : !s32i
+  cir.return %5 : !s32i
+^bb3(%6: !cir.ptr<!void>):
+  cir.indirect_br %6 : !cir.ptr<!void>, [
+  ^bb2,
+  ^bb1
+  ]
+}
+
+// The label may be unreachable when no `goto *` can branch to it.
+// CHECK-LABEL: func.func @address_only(
+// CHECK:         %[[HERE:.*]] = arith.constant 3 : i32
+// CHECK-NEXT:    return %[[HERE]] : i32
+// CHECK-NEXT:  }
+cir.func @address_only() -> !cir.ptr<!void> {
+  %0 = cir.block_address <@address_only, "here"> : !cir.ptr<!void>
+  cir.return %0 : !cir.ptr<!void>
+^bb1:
+  cir.label "here"
+  %1 = cir.const #cir.ptr<null> : !cir.ptr<!void>
+  cir.return %1 : !cir.ptr<!void>
+}
+
+// CHECK-LABEL: func.func @loop(
+// CHECK:         cf.br ^[[TOP:bb[0-9]+]]{{$}}
+// CHECK:       ^[[TOP]]:
+// CHECK:         cf.br ^[[DISPATCH:bb[0-9]+]](
+// CHECK:       ^[[DISPATCH]](
+// CHECK:         cf.switch
+// CHECK-NEXT:      default:
+// CHECK-NEXT:      4: ^[[TOP]]
+cir.func @loop(%n: !cir.ptr<!cir.ptr<!void>>) {
+  cir.br ^bb1
+^bb1:
+  cir.label "top"
+  %0 = cir.load %n : !cir.ptr<!cir.ptr<!void>>, !cir.ptr<!void>
+  cir.br ^bb2(%0 : !cir.ptr<!void>)
+^bb2(%1: !cir.ptr<!void>):
+  cir.indirect_br %1 : !cir.ptr<!void>, [
+  ^bb1
+  ]
+}
+
+}
