@@ -586,7 +586,10 @@ Block *WasmStackEmitter::emitTerminatorAndGetNext(Operation *terminator) {
   if (auto returnOp = dyn_cast<wasmssa::ReturnOp>(terminator)) {
     if (emitOperands(returnOp.getOperands()))
       ReturnOp::create(builder, loc);
+    return nullptr;
   }
+
+  fail(terminator, "unhandled terminator in stackification emitter");
   return nullptr;
 }
 
