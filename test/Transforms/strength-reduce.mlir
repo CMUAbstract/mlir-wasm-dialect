@@ -1405,3 +1405,35 @@ func.func @allocation_row() {
   }
   return
 }
+
+//===----------------------------------------------------------------------===//
+// Test 55: index_cast from index to i64 is a sign extension, which does not
+// distribute over an addition that may wrap around. The IV itself does not.
+//===----------------------------------------------------------------------===//
+
+// CHECK-LABEL: func.func @index_cast_to_i64
+// CHECK:         scf.for %{{.*}} = %{{.*}} to %{{.*}} step %{{.*}} {
+// CHECK:           %[[SUM:.*]] = arith.addi %{{.*}} : index
+// CHECK:           %[[CAST:.*]] = arith.index_cast %[[SUM]] : index to i64
+// CHECK:           arith.muli %[[CAST]], %{{.*}} : i64
+// CHECK:         scf.for %{{.*}} = %{{.*}} to %{{.*}} step %{{.*}} {
+// CHECK-NOT:       arith.muli
+// CHECK:           call @use_i64
+func.func @index_cast_to_i64(%offset: index) {
+  %c0 = arith.constant 0 : index
+  %c1 = arith.constant 1 : index
+  %c10 = arith.constant 10 : index
+  %c4 = arith.constant 4 : i64
+  scf.for %i = %c0 to %c10 step %c1 {
+    %sum = arith.addi %i, %offset : index
+    %cast = arith.index_cast %sum : index to i64
+    %mul = arith.muli %cast, %c4 : i64
+    func.call @use_i64(%mul) : (i64) -> ()
+  }
+  scf.for %i = %c0 to %c10 step %c1 {
+    %cast = arith.index_cast %i : index to i64
+    %mul = arith.muli %cast, %c4 : i64
+    func.call @use_i64(%mul) : (i64) -> ()
+  }
+  return
+}
