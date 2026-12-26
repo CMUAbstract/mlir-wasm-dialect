@@ -58,7 +58,10 @@ static Value materializeWasmValue(OpBuilder &builder, Type type,
   // wrapped in an unrealized_conversion_cast.
   if (auto constOp = input.getDefiningOp<arith::ConstantOp>()) {
     if (auto intAttr = dyn_cast<IntegerAttr>(constOp.getValue())) {
-      int64_t val = intAttr.getValue().getSExtValue();
+      // WebAssembly represents true as 1, not as -1.
+      const APInt &value = intAttr.getValue();
+      int64_t val = intAttr.getType().isInteger(1) ? value.getZExtValue()
+                                                   : value.getSExtValue();
       if (auto intType = dyn_cast<IntegerType>(type))
         return arith::ConstantOp::create(builder, loc,
                                          builder.getIntegerAttr(intType, val));
