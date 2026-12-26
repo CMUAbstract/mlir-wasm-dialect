@@ -31,7 +31,7 @@ Value normalizeToType(Value input, Type targetType, Location loc,
 
   auto srcInt = dyn_cast<IntegerType>(inputType);
   auto dstInt = dyn_cast<IntegerType>(targetType);
-  if (srcInt && dstInt) {
+  if (srcInt && dstInt && srcInt.isSignless() && dstInt.isSignless()) {
     if (srcInt.getWidth() < dstInt.getWidth())
       return arith::ExtUIOp::create(rewriter, loc, targetType, input);
     return arith::TruncIOp::create(rewriter, loc, targetType, input);
