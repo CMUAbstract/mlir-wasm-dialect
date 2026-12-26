@@ -80,8 +80,8 @@ def CoroToLLVM : Pass<"coro-to-llvm", "ModuleOp"> {
     - opaque pointer handle encoded as i64
     - persistent per-instance runtime object state
     - coroutine suspend/resume via llvm.coro.* intrinsics
-    - trap paths in resume, is_done and cancel for a handle that no spawn of
-      the kind returned
+    - trap paths in resume, is_done and cancel for an invalid handle, one that
+      is null or does not point to a runtime object of the kind
 
     Resuming a finished coroutine, one that returned or was canceled, traps.
   }];
