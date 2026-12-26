@@ -101,6 +101,8 @@ public:
   uint32_t getDataSymbolIndex(uint32_t segmentIndex) const {
     return firstDataSymbolIndex + segmentIndex;
   }
+  /// The symbol of the synthetic table follows those of `getSymbols`.
+  uint32_t getSyntheticTableSymbolIndex() const { return symbols.size(); }
   /// Type index of a declared `wasmstack.type.cont`.
   std::optional<uint32_t> tryGetContTypeIndex(StringRef name) const {
     return lookup(contTypeIndexMap, name);
