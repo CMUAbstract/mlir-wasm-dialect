@@ -175,7 +175,11 @@ jobs:
     needs: build-and-test
     runs-on: ubuntu-24.04
     steps:
+      # A pull request is checked out as its merge commit, whose first parent
+      # is the base branch, so two commits are enough to diff against it.
       - uses: actions/checkout@v6
+        with:
+          fetch-depth: 2
 
       - name: Download LLVM install
         uses: actions/download-artifact@v8
@@ -197,12 +201,22 @@ jobs:
       # Only translation units are passed: headers have no entry in
       # compile_commands.json and are reported through HeaderFilterRegex.
       # .clang-tidy sets WarningsAsErrors, so any finding fails this job.
+      # Pull requests check only the translation units they change; every
+      # other event checks all of them.
+      - name: Select translation units
+        run: |
+          if [ "${{ github.event_name }}" = pull_request ]; then
+            git diff --name-only --diff-filter=d HEAD^1 HEAD -- \
+              'lib/*.cpp' 'wasm-opt/*.cpp' 'wasm-emit/*.cpp'
+          else
+            find lib wasm-opt wasm-emit -name '*.cpp'
+          fi | sort | tee translation-units.txt
+
       - name: Run clang-tidy
         run: |
           set -o pipefail
-          find lib wasm-opt wasm-emit -name '*.cpp' -print0 \
-            | sort -z \
-            | xargs -0 clang-tidy-19 -p build/ \
+          xargs -r -a translation-units.txt \
+            run-clang-tidy-19 -quiet -p build/ -j "$(nproc)" \
             2>&1 | tee clang-tidy-results.txt
 
       - name: Upload clang-tidy results
