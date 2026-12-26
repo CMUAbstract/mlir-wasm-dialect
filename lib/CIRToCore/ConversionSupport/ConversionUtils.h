@@ -29,6 +29,10 @@ Value offsetAddress(OpBuilder &builder, Location loc, Value base,
 
 bool isSignedInteger(Type type);
 
+/// Whether the assembler finds nothing but comments in `text`. A comment starts
+/// at `#` or `//` and ends with the line, or lies between `/*` and `*/`.
+bool containsNoCode(StringRef text);
+
 /// Returns the value of a `cir.const` of integer type.
 std::optional<APInt> getConstantInteger(Value value);
 

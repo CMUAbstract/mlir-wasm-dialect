@@ -103,6 +103,17 @@ cir.func @spawn() {
 
 // -----
 
+module attributes {dlti.dl_spec = #dlti.dl_spec<!cir.ptr<!cir.void> = #cir.ptr_spec<size = 32, abi = 32, preferred = 32, index = 32>>} {
+cir.func @assembly_instructions() {
+// expected-error@+2 {{convert-cir-to-core: unsupported inline assembly with template 'nop'}}
+// expected-error@+1 {{failed to legalize operation 'cir.asm'}}
+  cir.asm(x86_att, out = [], in = [], in_out = [], {"nop" ""})
+  cir.return
+}
+}
+
+// -----
+
 !s32i = !cir.int<s, 32>
 module attributes {dlti.dl_spec = #dlti.dl_spec<!cir.ptr<!cir.void> = #cir.ptr_spec<size = 32, abi = 32, preferred = 32, index = 32>>} {
 cir.func @packed_lanes_narrower_than_a_byte(%p: !cir.ptr<!cir.vector<4 x !cir.int<s, 4>>>, %i: !s32i) {
@@ -120,6 +131,41 @@ module attributes {dlti.dl_spec = #dlti.dl_spec<!cir.ptr<!cir.void> = #cir.ptr_s
 // expected-error@+2 {{convert-cir-to-core: unsupported function signature with 1024 wasm parameters, of which engines accept 1000}}
 // expected-error@+1 {{failed to legalize operation 'cir.func'}}
 cir.func private @more_lanes_than_parameters(!cir.vector<1024 x !cir.float>)
+}
+
+// -----
+
+module attributes {dlti.dl_spec = #dlti.dl_spec<!cir.ptr<!cir.void> = #cir.ptr_spec<size = 32, abi = 32, preferred = 32, index = 32>>} {
+cir.func @assembly_instruction_after_a_comment() {
+// expected-error@+2 {{convert-cir-to-core: unsupported inline assembly with template '# comment}}
+// expected-error@+1 {{failed to legalize operation 'cir.asm'}}
+  cir.asm(x86_att, out = [], in = [], in_out = [], {"# comment\0A nop" ""})
+  cir.return
+}
+}
+
+// -----
+
+!s32i = !cir.int<s, 32>
+module attributes {dlti.dl_spec = #dlti.dl_spec<!cir.ptr<!cir.void> = #cir.ptr_spec<size = 32, abi = 32, preferred = 32, index = 32>>} {
+cir.func @assembly_alternatives_tied_differently(%a: !s32i, %p: !cir.ptr<!s32i>) {
+// expected-error@+2 {{convert-cir-to-core: unsupported inline assembly constraint '0|r'}}
+// expected-error@+1 {{failed to legalize operation 'cir.asm'}}
+  %0 = cir.asm(x86_att, out = [], in = [%a : !s32i], in_out = [], {"" "=r|r,0|r"}) -> !s32i
+  cir.return
+}
+}
+
+// -----
+
+!s32i = !cir.int<s, 32>
+module attributes {dlti.dl_spec = #dlti.dl_spec<!cir.ptr<!cir.void> = #cir.ptr_spec<size = 32, abi = 32, preferred = 32, index = 32>>} {
+cir.func @assembly_float_from_integer(%a: !s32i) {
+// expected-error@+2 {{convert-cir-to-core: unsupported inline assembly output of '!cir.float' tied to an input of '!cir.int<s, 32>'}}
+// expected-error@+1 {{failed to legalize operation 'cir.asm'}}
+  %0 = cir.asm(x86_att, out = [], in = [%a : !s32i], in_out = [], {"" "=r,0"}) -> !cir.float
+  cir.return
+}
 }
 
 // -----
@@ -196,6 +242,15 @@ cir.func @lane_operation(%p: !cir.ptr<!v2q>) {
 // expected-error@+2 {{convert-cir-to-core: unsupported 'cir.fminimum' on '!cir.long_double<!cir.f128>'}}
 // expected-error@+1 {{failed to legalize operation 'cir.fminimum'}}
   %1 = cir.fminimum %0, %0 : !v2q
+  cir.return
+}
+}
+
+// -----
+
+// expected-error@+1 {{convert-cir-to-core: unsupported file-scope assembly '.globl zz'}}
+module attributes {dlti.dl_spec = #dlti.dl_spec<!cir.ptr<!cir.void> = #cir.ptr_spec<size = 32, abi = 32, preferred = 32, index = 32>>, cir.module_asm = ["// a comment", ".globl zz"]} {
+cir.func @beside_file_scope_assembly() {
   cir.return
 }
 }

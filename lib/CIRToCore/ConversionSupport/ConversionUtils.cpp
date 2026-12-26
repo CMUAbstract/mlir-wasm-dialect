@@ -55,6 +55,22 @@ bool isSignedInteger(Type type) {
   return integer && integer.isSigned();
 }
 
+bool containsNoCode(StringRef text) {
+  while (!(text = text.ltrim()).empty()) {
+    if (text.starts_with("#") || text.starts_with("//")) {
+      text = text.drop_until([](char c) { return c == '\n' || c == '\r'; });
+    } else if (text.consume_front("/*")) {
+      size_t end = text.find("*/");
+      if (end == StringRef::npos)
+        return false;
+      text = text.drop_front(end + 2);
+    } else {
+      return false;
+    }
+  }
+  return true;
+}
+
 std::optional<APInt> getConstantInteger(Value value) {
   auto constant = value.getDefiningOp<cir::ConstantOp>();
   if (!constant)

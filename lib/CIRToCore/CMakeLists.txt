@@ -11,6 +11,7 @@ add_mlir_library(
   ConversionPatterns/Builtins/CIRConvertAtomics.cpp
   ConversionPatterns/Builtins/CIRConvertBuiltins.cpp
   ConversionPatterns/Builtins/CIRConvertFloatBuiltins.cpp
+  ConversionPatterns/Builtins/CIRConvertInlineAsm.cpp
   ConversionPatterns/Builtins/CIRConvertIntegerBuiltins.cpp
   ConversionPatterns/CIRConvertArithmetic.cpp
   ConversionPatterns/CIRConvertBitfields.cpp

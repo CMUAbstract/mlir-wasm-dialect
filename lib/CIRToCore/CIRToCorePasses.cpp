@@ -10,6 +10,7 @@
 #include "ConversionContext.h"
 #include "ConversionPatterns/CIRConversionPatterns.h"
 #include "ConversionPatterns/CIRConvertVarArgs.h"
+#include "ConversionSupport/ConversionUtils.h"
 #include "Diagnostics.h"
 #include "Preparation/LanewiseOperations.h"
 #include "WAMI/WAMIDialect.h"
@@ -41,6 +42,7 @@ static void populateCIRToCorePatterns(ConversionContext &context,
   populateCIRConvertMemoryPatterns(context, patterns);
   populateCIRConvertVarArgsPatterns(context, patterns);
   populateCIRConvertBitfieldsPatterns(context, patterns);
+  populateCIRConvertInlineAsmPatterns(context, patterns);
   populateCIRConvertAtomicsPatterns(context, patterns);
   populateCIRConvertIntegerBuiltinsPatterns(context, patterns);
   populateCIRConvertFloatBuiltinsPatterns(context, patterns);
@@ -87,6 +89,18 @@ static LogicalResult requireWasm32Pointers(ConversionContext &context,
          << pointerSize << " bytes wide, wasm32 needs " << wasm32PointerSize;
 }
 
+static LogicalResult rejectFileScopeAssembly(ModuleOp module) {
+  auto statements = module->getAttrOfType<ArrayAttr>(
+      cir::CIRDialect::getModuleLevelAsmAttrName());
+  if (!statements)
+    return success();
+  for (auto statement : statements.getAsRange<StringAttr>())
+    if (!containsNoCode(statement))
+      return unsupported(module.getLoc(),
+                         "file-scope assembly '" + statement.getValue() + "'");
+  return success();
+}
+
 namespace {
 
 struct ConvertCIRToCore final : impl::ConvertCIRToCoreBase<ConvertCIRToCore> {
@@ -97,7 +111,8 @@ struct ConvertCIRToCore final : impl::ConvertCIRToCoreBase<ConvertCIRToCore> {
     eraseUnreachableBlocksOfFunctions(module);
 
     ConversionContext context(module);
-    if (failed(requireWasm32Pointers(context, module)))
+    if (failed(requireWasm32Pointers(context, module)) ||
+        failed(rejectFileScopeAssembly(module)))
       return signalPassFailure();
     if (failed(splitLanewiseOperations(context)))
       return signalPassFailure();
