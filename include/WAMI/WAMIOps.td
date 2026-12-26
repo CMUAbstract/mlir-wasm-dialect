@@ -135,11 +135,11 @@ def WAMI_TruncSOp : WAMI_Op<"trunc_s", [Pure]> {
   let summary = "Truncate float to signed integer";
   let description = [{
     Truncate a floating-point value to a signed integer.
-    This corresponds to WebAssembly instructions like `i32.trunc_f32_s`,
-    `i32.trunc_f64_s`, `i64.trunc_f32_s`, `i64.trunc_f64_s`.
+    This corresponds to WebAssembly instructions like
+    `i32.trunc_sat_f32_s` and `i64.trunc_sat_f64_s`.
 
-    The truncation is towards zero. If the value is NaN or out of range,
-    the behavior is a trap in standard WebAssembly.
+    The truncation is towards zero. It saturates if the value is out of
+    range and gives 0 for NaN, so it never traps and is safe to speculate.
 
     Example:
     ```mlir
@@ -156,11 +156,11 @@ def WAMI_TruncUOp : WAMI_Op<"trunc_u", [Pure]> {
   let summary = "Truncate float to unsigned integer";
   let description = [{
     Truncate a floating-point value to an unsigned integer.
-    This corresponds to WebAssembly instructions like `i32.trunc_f32_u`,
-    `i32.trunc_f64_u`, `i64.trunc_f32_u`, `i64.trunc_f64_u`.
+    This corresponds to WebAssembly instructions like
+    `i32.trunc_sat_f32_u` and `i64.trunc_sat_f64_u`.
 
-    The truncation is towards zero. If the value is negative, NaN, or out
-    of range, the behavior is a trap in standard WebAssembly.
+    The truncation is towards zero. It saturates if the value is negative or
+    out of range and gives 0 for NaN, so it never traps and is safe to speculate.
 
     Example:
     ```mlir
