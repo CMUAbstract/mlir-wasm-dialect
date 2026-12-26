@@ -67,7 +67,7 @@ Checks: >
 
 # Limit analysis to hand-written project headers: exclude LLVM/MLIR headers and,
 # by requiring a .h suffix, the TableGen-generated build/include/**/*.inc files.
-HeaderFilterRegex: 'include/(WAMI|wasmstack|Coro|Target|Transforms)/.*\.h$'
+HeaderFilterRegex: '(include|lib)/(WAMI|wasmstack|Coro|Target|Transforms)/.*\.h$'
 
 CheckOptions:
   - key: readability-identifier-naming.ClassCase

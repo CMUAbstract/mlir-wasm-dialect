@@ -1,0 +1,4 @@
+InheritParentConfig: true
+# llvm-header-guard derives the guard of a header outside include/ from its
+# absolute path, which differs between checkouts.
+Checks: '-llvm-header-guard'
