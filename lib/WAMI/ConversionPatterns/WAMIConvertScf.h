@@ -18,7 +18,6 @@
 
 namespace mlir::wami {
 
-/// Populates patterns for converting SCF dialect operations to WasmSSA.
 void populateWAMIConvertScfPatterns(TypeConverter &typeConverter,
                                     RewritePatternSet &patterns);
 

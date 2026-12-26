@@ -7,7 +7,7 @@
 //===----------------------------------------------------------------------===//
 //
 // This file declares passes for the WAMI dialect and conversion passes
-// to/from the upstream WasmSSA dialect.
+// to the upstream WasmSSA dialect.
 //
 //===----------------------------------------------------------------------===//
 
@@ -24,7 +24,6 @@ namespace mlir::wami {
 #define GEN_PASS_REGISTRATION
 #include "WAMI/WAMIPasses.h.inc"
 
-/// Registers all WAMI passes.
 inline void registerPasses() { registerWAMIPasses(); }
 
 } // namespace mlir::wami

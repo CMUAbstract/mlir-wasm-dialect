@@ -20,6 +20,19 @@
 
 namespace mlir::wami {
 
+template <typename WasmCmpOp, typename ArithCmpOp>
+static LogicalResult replaceWithCmp(ArithCmpOp op,
+                                    typename ArithCmpOp::Adaptor adaptor,
+                                    ConversionPatternRewriter &rewriter) {
+  rewriter.replaceOpWithNewOp<WasmCmpOp>(op, rewriter.getI32Type(),
+                                         adaptor.getLhs(), adaptor.getRhs());
+  return success();
+}
+
+static constexpr char kUnsupportedExtension[] = "unsupported extension";
+static constexpr char kUnsupportedTruncation[] = "unsupported truncation";
+static constexpr char kUnsupportedIndexCast[] = "unsupported index cast";
+
 namespace {
 
 template <typename SrcOp, typename TgtOp>
@@ -52,7 +65,6 @@ struct UnaryOpLowering : public OpConversionPattern<SrcOp> {
   }
 };
 
-// Integer and floating-point add/sub/mul use the same WasmSSA ops
 using AddIOpLowering = BinaryOpLowering<arith::AddIOp, wasmssa::AddOp>;
 using AddFOpLowering = BinaryOpLowering<arith::AddFOp, wasmssa::AddOp>;
 using SubIOpLowering = BinaryOpLowering<arith::SubIOp, wasmssa::SubOp>;
@@ -190,15 +202,6 @@ struct ConstantOpLowering : public OpConversionPattern<arith::ConstantOp> {
   }
 };
 
-template <typename WasmCmpOp, typename ArithCmpOp>
-static LogicalResult replaceWithCmp(ArithCmpOp op,
-                                    typename ArithCmpOp::Adaptor adaptor,
-                                    ConversionPatternRewriter &rewriter) {
-  rewriter.replaceOpWithNewOp<WasmCmpOp>(op, rewriter.getI32Type(),
-                                         adaptor.getLhs(), adaptor.getRhs());
-  return success();
-}
-
 struct CmpIOpLowering : public OpConversionPattern<arith::CmpIOp> {
   using OpConversionPattern<arith::CmpIOp>::OpConversionPattern;
 
@@ -261,10 +264,6 @@ struct CmpFOpLowering : public OpConversionPattern<arith::CmpFOp> {
 };
 
 enum class Widening { None, Signed, Unsigned };
-
-constexpr char kUnsupportedExtension[] = "unsupported extension";
-constexpr char kUnsupportedTruncation[] = "unsupported truncation";
-constexpr char kUnsupportedIndexCast[] = "unsupported index cast";
 
 /// Lowers an integer cast whose operand and result are each i32 or i64 after
 /// type conversion: a cast between equal types forwards its operand, i32 to

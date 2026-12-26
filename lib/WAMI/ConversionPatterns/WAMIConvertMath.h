@@ -19,7 +19,6 @@
 
 namespace mlir::wami {
 
-/// Populates conversion patterns from Math dialect to WasmSSA dialect.
 void populateWAMIConvertMathPatterns(TypeConverter &typeConverter,
                                      RewritePatternSet &patterns);
 

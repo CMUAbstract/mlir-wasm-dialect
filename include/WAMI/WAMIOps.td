@@ -32,10 +32,6 @@ defvar PublicSymbolDecls = [{
     }
 }];
 
-//===----------------------------------------------------------------------===//
-// Core WebAssembly Operations
-//===----------------------------------------------------------------------===//
-
 def WAMI_SelectOp : WAMI_Op<"select", [
     AllTypesMatch<["true_value", "false_value", "result"]>,
     Pure
@@ -56,10 +52,6 @@ def WAMI_SelectOp : WAMI_Op<"select", [
   let results = (outs AnyType:$result);
   let assemblyFormat = "$condition `,` $true_value `,` $false_value attr-dict `:` type($result)";
 }
-
-//===----------------------------------------------------------------------===//
-// Memory Operations
-//===----------------------------------------------------------------------===//
 
 def WAMI_LoadOp : WAMI_Op<"load", [MemoryEffects<[MemRead]>]> {
   let summary = "Load value from linear memory";
@@ -116,10 +108,6 @@ def WAMI_DataOp : WAMI_Op<"data", [SymbolName, Symbol]> {
   let extraClassDeclaration = PublicSymbolDecls;
 }
 
-//===----------------------------------------------------------------------===//
-// Type Conversion Operations
-//===----------------------------------------------------------------------===//
-
 def WAMI_TruncSOp : WAMI_Op<"trunc_s", [Pure]> {
   let summary = "Truncate float to signed integer";
   let description = [{
@@ -161,10 +149,6 @@ def WAMI_TruncUOp : WAMI_Op<"trunc_u", [Pure]> {
   let results = (outs AnyInteger:$result);
   let assemblyFormat = "$input attr-dict `:` type($input) `to` type($result)";
 }
-
-//===----------------------------------------------------------------------===//
-// Stack Switching Operations (WebAssembly Stack Switching Proposal)
-//===----------------------------------------------------------------------===//
 
 def WAMI_TypeFuncOp : WAMI_Op<"type.func", [SymbolName, Symbol]> {
   let summary = "Declare a function type";

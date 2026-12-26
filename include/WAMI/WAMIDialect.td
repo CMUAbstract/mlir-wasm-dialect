@@ -11,10 +11,6 @@
 
 include "mlir/IR/OpBase.td"
 
-//===----------------------------------------------------------------------===//
-// WAMI dialect definition.
-//===----------------------------------------------------------------------===//
-
 def WAMI_Dialect : Dialect {
     let name = "wami";
     let summary = "WAMI dialect for WebAssembly extensions";

@@ -28,7 +28,6 @@ Value ensureI32Condition(Value cond, Location loc,
 Value normalizeToType(Value input, Type targetType, Location loc,
                       ConversionPatternRewriter &rewriter);
 
-/// Converts each input operand to the corresponding target type.
 SmallVector<Value>
 normalizeOperandsToTypes(ValueRange inputs, TypeRange targetTypes, Location loc,
                          ConversionPatternRewriter &rewriter);

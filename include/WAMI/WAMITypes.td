@@ -13,15 +13,10 @@ include "mlir/IR/AttrTypeBase.td"
 include "mlir/IR/CommonTypeConstraints.td"
 include "WAMI/WAMIDialect.td"
 
-/// Base class for WAMI types.
 class WAMI_Type<string name, string typeMnemonic, list<Trait> traits = []>
     : TypeDef<WAMI_Dialect, name, traits> {
   let mnemonic = typeMnemonic;
 }
-
-//===----------------------------------------------------------------------===//
-// Continuation Types (for WebAssembly Stack Switching proposal)
-//===----------------------------------------------------------------------===//
 
 def WAMI_FuncRefType : WAMI_Type<"FuncRef", "funcref"> {
   let summary = "Function reference type for stack switching";

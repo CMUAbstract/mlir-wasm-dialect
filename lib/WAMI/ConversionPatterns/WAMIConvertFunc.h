@@ -18,7 +18,6 @@
 
 namespace mlir::wami {
 
-/// Populates patterns for converting Func dialect operations to WasmSSA.
 void populateWAMIConvertFuncPatterns(TypeConverter &typeConverter,
                                      RewritePatternSet &patterns);
 

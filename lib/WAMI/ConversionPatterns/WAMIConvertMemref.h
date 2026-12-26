@@ -27,7 +27,6 @@ class WAMIBaseAddressAnalysis {
 public:
   explicit WAMIBaseAddressAnalysis(ModuleOp moduleOp);
 
-  /// Returns the address assigned to the memref.global named \p globalName.
   uint32_t getBaseAddress(StringRef globalName) const {
     return baseAddresses.lookup(globalName);
   }
@@ -36,7 +35,6 @@ private:
   llvm::StringMap<uint32_t> baseAddresses;
 };
 
-/// Populates conversion patterns from MemRef dialect to WasmSSA/WAMI dialects.
 void populateWAMIConvertMemrefPatterns(
     TypeConverter &typeConverter, RewritePatternSet &patterns,
     const WAMIBaseAddressAnalysis &baseAddressAnalysis);

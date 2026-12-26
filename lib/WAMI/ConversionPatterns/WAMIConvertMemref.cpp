@@ -122,7 +122,7 @@ computeElementAddress(Operation *op, Value base, MemRefType memRefType,
     address = arith::AddIOp::create(rewriter, loc, address, byteOffset);
   }
 
-  for (auto [index, stride] : llvm::zip(indices, strides)) {
+  for (auto [index, stride] : llvm::zip_equal(indices, strides)) {
     if (ShapedType::isDynamic(stride))
       return rewriter.notifyMatchFailure(
           op, "Cannot handle dynamic strides in the MemRefType.");
@@ -151,7 +151,6 @@ computeElementAddress(Operation *op, Value base, MemRefType memRefType,
 
 namespace {
 
-/// Converts memref.global to wami.data + wasmssa.global
 struct GlobalOpLowering : public OpConversionPattern<memref::GlobalOp> {
   GlobalOpLowering(TypeConverter &typeConverter, MLIRContext *context,
                    const WAMIBaseAddressAnalysis &baseAddressAnalysis)
@@ -189,7 +188,6 @@ private:
   const WAMIBaseAddressAnalysis &baseAddressAnalysis;
 };
 
-/// Converts memref.get_global to wasmssa.global_get
 struct GetGlobalOpLowering : public OpConversionPattern<memref::GetGlobalOp> {
   using OpConversionPattern<memref::GetGlobalOp>::OpConversionPattern;
 
@@ -203,7 +201,6 @@ struct GetGlobalOpLowering : public OpConversionPattern<memref::GetGlobalOp> {
   }
 };
 
-/// Converts memref.load to wami.load with address computation
 struct LoadOpLowering : public OpConversionPattern<memref::LoadOp> {
   using OpConversionPattern<memref::LoadOp>::OpConversionPattern;
 
@@ -223,7 +220,6 @@ struct LoadOpLowering : public OpConversionPattern<memref::LoadOp> {
   }
 };
 
-/// Converts memref.store to wami.store with address computation
 struct StoreOpLowering : public OpConversionPattern<memref::StoreOp> {
   using OpConversionPattern<memref::StoreOp>::OpConversionPattern;
 
@@ -268,7 +264,6 @@ using AllocOpLowering = AllocLikeOpLowering<memref::AllocOp>;
 // TODO: Could optimize small fixed-size allocas to use locals
 using AllocaOpLowering = AllocLikeOpLowering<memref::AllocaOp>;
 
-/// Converts memref.dealloc to free call
 struct DeallocOpLowering : public OpConversionPattern<memref::DeallocOp> {
   using OpConversionPattern<memref::DeallocOp>::OpConversionPattern;
 

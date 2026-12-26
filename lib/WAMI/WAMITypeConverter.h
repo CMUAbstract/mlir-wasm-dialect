@@ -18,7 +18,6 @@
 
 namespace mlir::wami {
 
-/// Type converter for converting MLIR types to WasmSSA-compatible types.
 /// WebAssembly only supports i32, i64, f32, f64 as numeric types.
 class WAMITypeConverter : public TypeConverter {
 public:
