@@ -21,7 +21,6 @@
 
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
-#include "llvm/ADT/StringMap.h"
 #include "llvm/ADT/TypeSwitch.h"
 
 namespace mlir::wasmstack {
@@ -53,9 +52,6 @@ private:
   /// Value types, bottom to top.
   SmallVector<Type, 16> valueStack;
   SmallVector<ControlFrame, 8> controlStack;
-  /// FIXME: A frame that reuses the label of an enclosing frame replaces its
-  /// entry and erases it on exit, so the outer label becomes unresolvable.
-  llvm::StringMap<size_t> labelToFrameIndex;
   /// Whether the stack is polymorphic because control cannot reach here.
   bool unreachable = false;
   Operation *currentOp = nullptr;
@@ -195,8 +191,6 @@ LogicalResult StackVerifier::verifyFrame(Operation *op, StringRef label,
                                          ArrayRef<Type> params,
                                          ArrayRef<Type> branchTypes,
                                          ArrayRef<Type> results, Region &body) {
-  if (!label.empty())
-    labelToFrameIndex[label] = controlStack.size();
   controlStack.push_back({op, label, llvm::to_vector(branchTypes),
                           llvm::to_vector(results), valueStack.size()});
   llvm::append_range(valueStack, params);
@@ -226,9 +220,6 @@ LogicalResult StackVerifier::popControlFrame() {
                << i << ": expected " << results[i] << " but got " << actual[i];
   }
 
-  if (!frame.label.empty())
-    labelToFrameIndex.erase(frame.label);
-
   valueStack.resize(frame.stackHeightAtEntry);
   llvm::append_range(valueStack, results);
 
@@ -238,8 +229,11 @@ LogicalResult StackVerifier::popControlFrame() {
 }
 
 ControlFrame *StackVerifier::findLabelFrame(StringRef label) {
-  auto it = labelToFrameIndex.find(label);
-  return it == labelToFrameIndex.end() ? nullptr : &controlStack[it->second];
+  auto innermostFirst = llvm::reverse(controlStack);
+  auto it = llvm::find_if(innermostFirst, [&](const ControlFrame &frame) {
+    return !frame.label.empty() && frame.label == label;
+  });
+  return it == innermostFirst.end() ? nullptr : &*it;
 }
 
 LogicalResult StackVerifier::verifyStackOp(Operation *op) {

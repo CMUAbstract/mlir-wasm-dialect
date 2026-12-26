@@ -37,3 +37,20 @@ wasmstack.module @cont_new_on_untyped_funcref {
     wasmstack.drop : !wasmstack.contref_nonnull<@ct>
   }
 }
+
+// -----
+
+// A label may shadow an enclosing one; branches resolve to the innermost.
+wasmstack.module @shadowed_label {
+  wasmstack.func @f : () -> i32 {
+    wasmstack.block @l : ([]) -> [i32] {
+      wasmstack.block @l : ([]) -> [f32] {
+        wasmstack.f32.const 1.0
+        wasmstack.br @l
+      }
+      wasmstack.drop : f32
+      wasmstack.i32.const 1
+      wasmstack.br @l
+    }
+  }
+}
