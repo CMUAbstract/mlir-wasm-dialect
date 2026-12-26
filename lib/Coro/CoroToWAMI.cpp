@@ -412,6 +412,9 @@ public:
 private:
   LogicalResult allocateRuntimeSlot(wasmssa::FuncCallOp spawnOp,
                                     StringRef kind);
+  FailureOr<FlatSymbolRefAttr> ensureKindTag(StringRef kind,
+                                             TypeRange payloadTypes,
+                                             TypeRange resumeArgTypes);
   LogicalResult materializeKindRuntime(StringRef kind, KindRuntime &runtime);
   KindRuntime *lookupKindRuntimeOrEmit(wasmssa::FuncCallOp callOp,
                                        StringRef kind);
@@ -500,6 +503,15 @@ LogicalResult CoroWAMILowering::allocateRuntimeSlot(wasmssa::FuncCallOp spawnOp,
   return success();
 }
 
+FailureOr<FlatSymbolRefAttr>
+CoroWAMILowering::ensureKindTag(StringRef kind, TypeRange payloadTypes,
+                                TypeRange resumeArgTypes) {
+  return ensureWamiTag(
+      module, ("coro_tag_" + kind).str(),
+      FunctionType::get(module.getContext(), payloadTypes, resumeArgTypes),
+      moduleBuilder);
+}
+
 LogicalResult CoroWAMILowering::materializeKindRuntime(StringRef kind,
                                                        KindRuntime &runtime) {
   assert(!runtime.slots.empty() &&
@@ -513,10 +525,8 @@ LogicalResult CoroWAMILowering::materializeKindRuntime(StringRef kind,
              << kind << "'";
   }
 
-  auto tagType = FunctionType::get(module.getContext(), signature.payloadTypes,
-                                   signature.resumeArgTypes);
   FailureOr<FlatSymbolRefAttr> tagSym =
-      ensureWamiTag(module, ("coro_tag_" + kind).str(), tagType, moduleBuilder);
+      ensureKindTag(kind, signature.payloadTypes, signature.resumeArgTypes);
   if (failed(tagSym))
     return failure();
   FailureOr<FlatSymbolRefAttr> helperSym =
@@ -531,7 +541,7 @@ LogicalResult CoroWAMILowering::materializeKindRuntime(StringRef kind,
 KindRuntime *
 CoroWAMILowering::lookupKindRuntimeOrEmit(wasmssa::FuncCallOp callOp,
                                           StringRef kind) {
-  auto it = runtimeByKind.find(kind);
+  auto *it = runtimeByKind.find(kind);
   if (it != runtimeByKind.end())
     return &it->second;
   callOp.emitError("missing runtime state for kind '") << kind << "'";
@@ -598,22 +608,28 @@ LogicalResult CoroWAMILowering::lowerResume(wasmssa::FuncCallOp callOp,
 
 LogicalResult CoroWAMILowering::lowerYield(wasmssa::FuncCallOp callOp,
                                            StringRef kind) {
-  auto runtimeIt = runtimeByKind.find(kind);
-  if (runtimeIt == runtimeByKind.end())
-    return callOp.emitError("missing runtime kind info for coro.yield.")
-           << kind;
-  const KindRuntime &runtime = runtimeIt->second;
-  if (!llvm::equal(callOp.getOperandTypes(), runtime.signature().payloadTypes))
+  if (!llvm::equal(callOp.getOperandTypes(),
+                   implFuncs.lookup(kind).getFunctionType().getResults()))
     return callOp.emitError(
         "yield payload types must match resume payload types");
-  if (!llvm::equal(callOp.getResultTypes(), runtime.signature().resumeArgTypes))
+  auto *runtimeIt = runtimeByKind.find(kind);
+  bool isSpawned = runtimeIt != runtimeByKind.end();
+  if (isSpawned && !llvm::equal(callOp.getResultTypes(),
+                                runtimeIt->second.signature().resumeArgTypes))
     return callOp.emitError(
         "yield result types must match resume argument types");
+
+  FailureOr<FlatSymbolRefAttr> tagSym =
+      isSpawned ? runtimeIt->second.tagSym
+                : ensureKindTag(kind, callOp.getOperandTypes(),
+                                callOp.getResultTypes());
+  if (failed(tagSym))
+    return failure();
 
   OpBuilder b(callOp);
   auto suspendOp =
       wami::SuspendOp::create(b, callOp.getLoc(), callOp.getResultTypes(),
-                              runtime.tagSym, callOp.getOperands());
+                              *tagSym, callOp.getOperands());
   callOp.replaceAllUsesWith(suspendOp->getResults());
   return success();
 }
