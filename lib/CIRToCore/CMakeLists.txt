@@ -8,6 +8,7 @@ add_mlir_library(
   ABI/CIRLayout.cpp
   ABI/RecordABI.cpp
   ABI/WasmABI.cpp
+  ConversionPatterns/Builtins/CIRConvertIntegerBuiltins.cpp
   ConversionPatterns/CIRConvertArithmetic.cpp
   ConversionPatterns/CIRConvertBitfields.cpp
   ConversionPatterns/CIRConvertCalls.cpp

@@ -31,6 +31,8 @@ void populateCIRConvertFuncPatterns(ConversionContext &context,
                                     RewritePatternSet &patterns);
 void populateCIRConvertGlobalsPatterns(ConversionContext &context,
                                        RewritePatternSet &patterns);
+void populateCIRConvertIntegerBuiltinsPatterns(ConversionContext &context,
+                                               RewritePatternSet &patterns);
 void populateCIRConvertMemoryPatterns(ConversionContext &context,
                                       RewritePatternSet &patterns);
 void populateCIRConvertVarArgsPatterns(ConversionContext &context,

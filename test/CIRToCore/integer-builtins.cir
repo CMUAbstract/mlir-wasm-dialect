@@ -1,0 +1,626 @@
+// RUN: wasm-opt %s --convert-cir-to-core | FileCheck %s
+
+!s8i = !cir.int<s, 8>
+!u8i = !cir.int<u, 8>
+!u16i = !cir.int<u, 16>
+!s32i = !cir.int<s, 32>
+!u32i = !cir.int<u, 32>
+!s64i = !cir.int<s, 64>
+!u64i = !cir.int<u, 64>
+!s128i = !cir.int<s, 128>
+!u128i = !cir.int<u, 128>
+
+module attributes {dlti.dl_spec = #dlti.dl_spec<!cir.ptr<!cir.void> = #cir.ptr_spec<size = 32, abi = 32, preferred = 32, index = 32>>} {
+
+// CHECK-LABEL: func.func @abs(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: i32) -> i32 {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[ARG0]] : i32)
+// CHECK-NEXT:    [[BB1]]([[V0:%[^ ,:)]+]]: i32):
+// CHECK-NEXT:    [[V1:%[^ ,:)]+]] = math.absi [[V0]] : i32
+// CHECK-NEXT:    return [[V1]] : i32
+// CHECK-NEXT:  }
+cir.func @abs(%a: !s32i) -> !s32i {
+  %0 = cir.abs %a : !s32i
+  cir.return %0 : !s32i
+}
+
+// CHECK-LABEL: func.func @count_leading_zeros(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: i32) -> i32 {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[ARG0]] : i32)
+// CHECK-NEXT:    [[BB1]]([[V0:%[^ ,:)]+]]: i32):
+// CHECK-NEXT:    [[V1:%[^ ,:)]+]] = math.ctlz [[V0]] : i32
+// CHECK-NEXT:    return [[V1]] : i32
+// CHECK-NEXT:  }
+cir.func @count_leading_zeros(%a: !u32i) -> !u32i {
+  %0 = cir.clz %a poison_zero : !u32i
+  cir.return %0 : !u32i
+}
+
+// CHECK-LABEL: func.func @count_trailing_zeros(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: i64) -> i64 {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[ARG0]] : i64)
+// CHECK-NEXT:    [[BB1]]([[V0:%[^ ,:)]+]]: i64):
+// CHECK-NEXT:    [[V1:%[^ ,:)]+]] = math.cttz [[V0]] : i64
+// CHECK-NEXT:    return [[V1]] : i64
+// CHECK-NEXT:  }
+cir.func @count_trailing_zeros(%a: !u64i) -> !u64i {
+  %0 = cir.ctz %a : !u64i
+  cir.return %0 : !u64i
+}
+
+// CHECK-LABEL: func.func @count_set_bits(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: i32) -> i32 {
+// CHECK-NEXT:    [[V0:%[^ ,:)]+]] = arith.trunci [[ARG0]] : i32 to i16
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[V0]] : i16)
+// CHECK-NEXT:    [[BB1]]([[V1:%[^ ,:)]+]]: i16):
+// CHECK-NEXT:    [[V2:%[^ ,:)]+]] = math.ctpop [[V1]] : i16
+// CHECK-NEXT:    [[V3:%[^ ,:)]+]] = arith.extui [[V2]] : i16 to i32
+// CHECK-NEXT:    return [[V3]] : i32
+// CHECK-NEXT:  }
+cir.func @count_set_bits(%a: !u16i) -> !u16i {
+  %0 = cir.popcount %a : !u16i
+  cir.return %0 : !u16i
+}
+
+// CHECK-LABEL: func.func @count_redundant_sign_bits(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: i32) -> i32 {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[ARG0]] : i32)
+// CHECK-NEXT:    [[BB1]]([[V0:%[^ ,:)]+]]: i32):
+// CHECK-NEXT:    [[V1:%[^ ,:)]+]] = arith.constant 0 : i32
+// CHECK-NEXT:    [[V2:%[^ ,:)]+]] = arith.cmpi slt, [[V0]], [[V1]] : i32
+// CHECK-NEXT:    [[V3:%[^ ,:)]+]] = arith.constant -1 : i32
+// CHECK-NEXT:    [[V4:%[^ ,:)]+]] = arith.xori [[V0]], [[V3]] : i32
+// CHECK-NEXT:    [[V5:%[^ ,:)]+]] = arith.select [[V2]], [[V4]], [[V0]] : i32
+// CHECK-NEXT:    [[V6:%[^ ,:)]+]] = math.ctlz [[V5]] : i32
+// CHECK-NEXT:    [[V7:%[^ ,:)]+]] = arith.constant 1 : i32
+// CHECK-NEXT:    [[V8:%[^ ,:)]+]] = arith.subi [[V6]], [[V7]] : i32
+// CHECK-NEXT:    return [[V8]] : i32
+// CHECK-NEXT:  }
+cir.func @count_redundant_sign_bits(%a: !s32i) -> !s32i {
+  %0 = cir.clrsb %a : !s32i
+  cir.return %0 : !s32i
+}
+
+// CHECK-LABEL: func.func @find_first_set(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: i64) -> i64 {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[ARG0]] : i64)
+// CHECK-NEXT:    [[BB1]]([[V0:%[^ ,:)]+]]: i64):
+// CHECK-NEXT:    [[V1:%[^ ,:)]+]] = math.cttz [[V0]] : i64
+// CHECK-NEXT:    [[V2:%[^ ,:)]+]] = arith.constant 1 : i64
+// CHECK-NEXT:    [[V3:%[^ ,:)]+]] = arith.addi [[V1]], [[V2]] : i64
+// CHECK-NEXT:    [[V4:%[^ ,:)]+]] = arith.constant 0 : i64
+// CHECK-NEXT:    [[V5:%[^ ,:)]+]] = arith.cmpi eq, [[V0]], [[V4]] : i64
+// CHECK-NEXT:    [[V6:%[^ ,:)]+]] = arith.select [[V5]], [[V0]], [[V3]] : i64
+// CHECK-NEXT:    return [[V6]] : i64
+// CHECK-NEXT:  }
+cir.func @find_first_set(%a: !s64i) -> !s64i {
+  %0 = cir.ffs %a : !s64i
+  cir.return %0 : !s64i
+}
+
+// CHECK-LABEL: func.func @parity(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: i32) -> i32 {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[ARG0]] : i32)
+// CHECK-NEXT:    [[BB1]]([[V0:%[^ ,:)]+]]: i32):
+// CHECK-NEXT:    [[V1:%[^ ,:)]+]] = math.ctpop [[V0]] : i32
+// CHECK-NEXT:    [[V2:%[^ ,:)]+]] = arith.constant 1 : i32
+// CHECK-NEXT:    [[V3:%[^ ,:)]+]] = arith.andi [[V1]], [[V2]] : i32
+// CHECK-NEXT:    return [[V3]] : i32
+// CHECK-NEXT:  }
+cir.func @parity(%a: !u32i) -> !u32i {
+  %0 = cir.parity %a : !u32i
+  cir.return %0 : !u32i
+}
+
+// CHECK-LABEL: func.func @swap_two_bytes(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: i32) -> i32 {
+// CHECK-NEXT:    [[V0:%[^ ,:)]+]] = arith.trunci [[ARG0]] : i32 to i16
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[V0]] : i16)
+// CHECK-NEXT:    [[BB1]]([[V1:%[^ ,:)]+]]: i16):
+// CHECK-NEXT:    [[V2:%[^ ,:)]+]] = arith.constant 255 : i16
+// CHECK-NEXT:    [[V3:%[^ ,:)]+]] = arith.andi [[V1]], [[V2]] : i16
+// CHECK-NEXT:    [[V4:%[^ ,:)]+]] = arith.constant 8 : i16
+// CHECK-NEXT:    [[V5:%[^ ,:)]+]] = arith.shrui [[V1]], [[V4]] : i16
+// CHECK-NEXT:    [[V6:%[^ ,:)]+]] = arith.constant 255 : i16
+// CHECK-NEXT:    [[V7:%[^ ,:)]+]] = arith.andi [[V5]], [[V6]] : i16
+// CHECK-NEXT:    [[V8:%[^ ,:)]+]] = arith.constant 8 : i16
+// CHECK-NEXT:    [[V9:%[^ ,:)]+]] = arith.shli [[V3]], [[V8]] : i16
+// CHECK-NEXT:    [[V10:%[^ ,:)]+]] = arith.ori [[V9]], [[V7]] : i16
+// CHECK-NEXT:    [[V11:%[^ ,:)]+]] = arith.extui [[V10]] : i16 to i32
+// CHECK-NEXT:    return [[V11]] : i32
+// CHECK-NEXT:  }
+cir.func @swap_two_bytes(%a: !u16i) -> !u16i {
+  %0 = cir.byte_swap %a : !u16i
+  cir.return %0 : !u16i
+}
+
+// CHECK-LABEL: func.func @swap_four_bytes(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: i32) -> i32 {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[ARG0]] : i32)
+// CHECK-NEXT:    [[BB1]]([[V0:%[^ ,:)]+]]: i32):
+// CHECK-NEXT:    [[V1:%[^ ,:)]+]] = arith.constant 16711935 : i32
+// CHECK-NEXT:    [[V2:%[^ ,:)]+]] = arith.andi [[V0]], [[V1]] : i32
+// CHECK-NEXT:    [[V3:%[^ ,:)]+]] = arith.constant 8 : i32
+// CHECK-NEXT:    [[V4:%[^ ,:)]+]] = arith.shrui [[V0]], [[V3]] : i32
+// CHECK-NEXT:    [[V5:%[^ ,:)]+]] = arith.constant 16711935 : i32
+// CHECK-NEXT:    [[V6:%[^ ,:)]+]] = arith.andi [[V4]], [[V5]] : i32
+// CHECK-NEXT:    [[V7:%[^ ,:)]+]] = arith.constant 8 : i32
+// CHECK-NEXT:    [[V8:%[^ ,:)]+]] = arith.shli [[V2]], [[V7]] : i32
+// CHECK-NEXT:    [[V9:%[^ ,:)]+]] = arith.ori [[V8]], [[V6]] : i32
+// CHECK-NEXT:    [[V10:%[^ ,:)]+]] = arith.constant 65535 : i32
+// CHECK-NEXT:    [[V11:%[^ ,:)]+]] = arith.andi [[V9]], [[V10]] : i32
+// CHECK-NEXT:    [[V12:%[^ ,:)]+]] = arith.constant 16 : i32
+// CHECK-NEXT:    [[V13:%[^ ,:)]+]] = arith.shrui [[V9]], [[V12]] : i32
+// CHECK-NEXT:    [[V14:%[^ ,:)]+]] = arith.constant 65535 : i32
+// CHECK-NEXT:    [[V15:%[^ ,:)]+]] = arith.andi [[V13]], [[V14]] : i32
+// CHECK-NEXT:    [[V16:%[^ ,:)]+]] = arith.constant 16 : i32
+// CHECK-NEXT:    [[V17:%[^ ,:)]+]] = arith.shli [[V11]], [[V16]] : i32
+// CHECK-NEXT:    [[V18:%[^ ,:)]+]] = arith.ori [[V17]], [[V15]] : i32
+// CHECK-NEXT:    return [[V18]] : i32
+// CHECK-NEXT:  }
+cir.func @swap_four_bytes(%a: !u32i) -> !u32i {
+  %0 = cir.byte_swap %a : !u32i
+  cir.return %0 : !u32i
+}
+
+// CHECK-LABEL: func.func @swap_sixteen_bytes(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: i32, [[ARG1:%[^ ,:)]+]]: i128) {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[ARG1]] : i128)
+// CHECK-NEXT:    [[BB1]]([[V0:%[^ ,:)]+]]: i128):
+// CHECK-NEXT:    [[V1:%[^ ,:)]+]] = arith.constant 1324055902416102970674609367438786815 : i128
+// CHECK-NEXT:    [[V2:%[^ ,:)]+]] = arith.andi [[V0]], [[V1]] : i128
+// CHECK-NEXT:    [[V3:%[^ ,:)]+]] = arith.constant 8 : i128
+// CHECK-NEXT:    [[V4:%[^ ,:)]+]] = arith.shrui [[V0]], [[V3]] : i128
+// CHECK-NEXT:    [[V5:%[^ ,:)]+]] = arith.constant 1324055902416102970674609367438786815 : i128
+// CHECK-NEXT:    [[V6:%[^ ,:)]+]] = arith.andi [[V4]], [[V5]] : i128
+// CHECK-NEXT:    [[V7:%[^ ,:)]+]] = arith.constant 8 : i128
+// CHECK-NEXT:    [[V8:%[^ ,:)]+]] = arith.shli [[V2]], [[V7]] : i128
+// CHECK-NEXT:    [[V9:%[^ ,:)]+]] = arith.ori [[V8]], [[V6]] : i128
+// CHECK-NEXT:    [[V10:%[^ ,:)]+]] = arith.constant 5192217631581220737344928932233215 : i128
+// CHECK-NEXT:    [[V11:%[^ ,:)]+]] = arith.andi [[V9]], [[V10]] : i128
+// CHECK-NEXT:    [[V12:%[^ ,:)]+]] = arith.constant 16 : i128
+// CHECK-NEXT:    [[V13:%[^ ,:)]+]] = arith.shrui [[V9]], [[V12]] : i128
+// CHECK-NEXT:    [[V14:%[^ ,:)]+]] = arith.constant 5192217631581220737344928932233215 : i128
+// CHECK-NEXT:    [[V15:%[^ ,:)]+]] = arith.andi [[V13]], [[V14]] : i128
+// CHECK-NEXT:    [[V16:%[^ ,:)]+]] = arith.constant 16 : i128
+// CHECK-NEXT:    [[V17:%[^ ,:)]+]] = arith.shli [[V11]], [[V16]] : i128
+// CHECK-NEXT:    [[V18:%[^ ,:)]+]] = arith.ori [[V17]], [[V15]] : i128
+// CHECK-NEXT:    [[V19:%[^ ,:)]+]] = arith.constant 79228162495817593524129366015 : i128
+// CHECK-NEXT:    [[V20:%[^ ,:)]+]] = arith.andi [[V18]], [[V19]] : i128
+// CHECK-NEXT:    [[V21:%[^ ,:)]+]] = arith.constant 32 : i128
+// CHECK-NEXT:    [[V22:%[^ ,:)]+]] = arith.shrui [[V18]], [[V21]] : i128
+// CHECK-NEXT:    [[V23:%[^ ,:)]+]] = arith.constant 79228162495817593524129366015 : i128
+// CHECK-NEXT:    [[V24:%[^ ,:)]+]] = arith.andi [[V22]], [[V23]] : i128
+// CHECK-NEXT:    [[V25:%[^ ,:)]+]] = arith.constant 32 : i128
+// CHECK-NEXT:    [[V26:%[^ ,:)]+]] = arith.shli [[V20]], [[V25]] : i128
+// CHECK-NEXT:    [[V27:%[^ ,:)]+]] = arith.ori [[V26]], [[V24]] : i128
+// CHECK-NEXT:    [[V28:%[^ ,:)]+]] = arith.constant 18446744073709551615 : i128
+// CHECK-NEXT:    [[V29:%[^ ,:)]+]] = arith.andi [[V27]], [[V28]] : i128
+// CHECK-NEXT:    [[V30:%[^ ,:)]+]] = arith.constant 64 : i128
+// CHECK-NEXT:    [[V31:%[^ ,:)]+]] = arith.shrui [[V27]], [[V30]] : i128
+// CHECK-NEXT:    [[V32:%[^ ,:)]+]] = arith.constant 18446744073709551615 : i128
+// CHECK-NEXT:    [[V33:%[^ ,:)]+]] = arith.andi [[V31]], [[V32]] : i128
+// CHECK-NEXT:    [[V34:%[^ ,:)]+]] = arith.constant 64 : i128
+// CHECK-NEXT:    [[V35:%[^ ,:)]+]] = arith.shli [[V29]], [[V34]] : i128
+// CHECK-NEXT:    [[V36:%[^ ,:)]+]] = arith.ori [[V35]], [[V33]] : i128
+// CHECK-NEXT:    wami.scalar_store [[ARG0]], [[V36]] : i128
+// CHECK-NEXT:    return
+// CHECK-NEXT:  }
+cir.func @swap_sixteen_bytes(%a: !u128i) -> !u128i {
+  %0 = cir.byte_swap %a : !u128i
+  cir.return %0 : !u128i
+}
+
+// CHECK-LABEL: func.func @reverse_bits(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: i32) -> i32 {
+// CHECK-NEXT:    [[V0:%[^ ,:)]+]] = arith.trunci [[ARG0]] : i32 to i8
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[V0]] : i8)
+// CHECK-NEXT:    [[BB1]]([[V1:%[^ ,:)]+]]: i8):
+// CHECK-NEXT:    [[V2:%[^ ,:)]+]] = arith.constant 85 : i8
+// CHECK-NEXT:    [[V3:%[^ ,:)]+]] = arith.andi [[V1]], [[V2]] : i8
+// CHECK-NEXT:    [[V4:%[^ ,:)]+]] = arith.constant 1 : i8
+// CHECK-NEXT:    [[V5:%[^ ,:)]+]] = arith.shrui [[V1]], [[V4]] : i8
+// CHECK-NEXT:    [[V6:%[^ ,:)]+]] = arith.constant 85 : i8
+// CHECK-NEXT:    [[V7:%[^ ,:)]+]] = arith.andi [[V5]], [[V6]] : i8
+// CHECK-NEXT:    [[V8:%[^ ,:)]+]] = arith.constant 1 : i8
+// CHECK-NEXT:    [[V9:%[^ ,:)]+]] = arith.shli [[V3]], [[V8]] : i8
+// CHECK-NEXT:    [[V10:%[^ ,:)]+]] = arith.ori [[V9]], [[V7]] : i8
+// CHECK-NEXT:    [[V11:%[^ ,:)]+]] = arith.constant 51 : i8
+// CHECK-NEXT:    [[V12:%[^ ,:)]+]] = arith.andi [[V10]], [[V11]] : i8
+// CHECK-NEXT:    [[V13:%[^ ,:)]+]] = arith.constant 2 : i8
+// CHECK-NEXT:    [[V14:%[^ ,:)]+]] = arith.shrui [[V10]], [[V13]] : i8
+// CHECK-NEXT:    [[V15:%[^ ,:)]+]] = arith.constant 51 : i8
+// CHECK-NEXT:    [[V16:%[^ ,:)]+]] = arith.andi [[V14]], [[V15]] : i8
+// CHECK-NEXT:    [[V17:%[^ ,:)]+]] = arith.constant 2 : i8
+// CHECK-NEXT:    [[V18:%[^ ,:)]+]] = arith.shli [[V12]], [[V17]] : i8
+// CHECK-NEXT:    [[V19:%[^ ,:)]+]] = arith.ori [[V18]], [[V16]] : i8
+// CHECK-NEXT:    [[V20:%[^ ,:)]+]] = arith.constant 15 : i8
+// CHECK-NEXT:    [[V21:%[^ ,:)]+]] = arith.andi [[V19]], [[V20]] : i8
+// CHECK-NEXT:    [[V22:%[^ ,:)]+]] = arith.constant 4 : i8
+// CHECK-NEXT:    [[V23:%[^ ,:)]+]] = arith.shrui [[V19]], [[V22]] : i8
+// CHECK-NEXT:    [[V24:%[^ ,:)]+]] = arith.constant 15 : i8
+// CHECK-NEXT:    [[V25:%[^ ,:)]+]] = arith.andi [[V23]], [[V24]] : i8
+// CHECK-NEXT:    [[V26:%[^ ,:)]+]] = arith.constant 4 : i8
+// CHECK-NEXT:    [[V27:%[^ ,:)]+]] = arith.shli [[V21]], [[V26]] : i8
+// CHECK-NEXT:    [[V28:%[^ ,:)]+]] = arith.ori [[V27]], [[V25]] : i8
+// CHECK-NEXT:    [[V29:%[^ ,:)]+]] = arith.extui [[V28]] : i8 to i32
+// CHECK-NEXT:    return [[V29]] : i32
+// CHECK-NEXT:  }
+cir.func @reverse_bits(%a: !u8i) -> !u8i {
+  %0 = cir.bitreverse %a : !u8i
+  cir.return %0 : !u8i
+}
+
+// CHECK-LABEL: func.func @rotate_left(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: i32, [[ARG1:%[^ ,:)]+]]: i32) -> i32 {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[ARG0]], [[ARG1]] : i32, i32)
+// CHECK-NEXT:    [[BB1]]([[V0:%[^ ,:)]+]]: i32, [[V1:%[^ ,:)]+]]: i32):
+// CHECK-NEXT:    [[V2:%[^ ,:)]+]] = arith.constant 1 : i32
+// CHECK-NEXT:    [[V3:%[^ ,:)]+]] = arith.constant 31 : i32
+// CHECK-NEXT:    [[V4:%[^ ,:)]+]] = arith.constant 31 : i32
+// CHECK-NEXT:    [[V5:%[^ ,:)]+]] = arith.andi [[V1]], [[V4]] : i32
+// CHECK-NEXT:    [[V6:%[^ ,:)]+]] = arith.subi [[V3]], [[V5]] : i32
+// CHECK-NEXT:    [[V7:%[^ ,:)]+]] = arith.shrui [[V0]], [[V2]] : i32
+// CHECK-NEXT:    [[V8:%[^ ,:)]+]] = arith.shrui [[V7]], [[V6]] : i32
+// CHECK-NEXT:    [[V9:%[^ ,:)]+]] = arith.shli [[V0]], [[V5]] : i32
+// CHECK-NEXT:    [[V10:%[^ ,:)]+]] = arith.ori [[V9]], [[V8]] : i32
+// CHECK-NEXT:    return [[V10]] : i32
+// CHECK-NEXT:  }
+cir.func @rotate_left(%a: !u32i, %n: !u32i) -> !u32i {
+  %0 = cir.rotate left %a, %n : !u32i
+  cir.return %0 : !u32i
+}
+
+// CHECK-LABEL: func.func @rotate_right(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: i64, [[ARG1:%[^ ,:)]+]]: i64) -> i64 {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[ARG0]], [[ARG1]] : i64, i64)
+// CHECK-NEXT:    [[BB1]]([[V0:%[^ ,:)]+]]: i64, [[V1:%[^ ,:)]+]]: i64):
+// CHECK-NEXT:    [[V2:%[^ ,:)]+]] = arith.constant 1 : i64
+// CHECK-NEXT:    [[V3:%[^ ,:)]+]] = arith.constant 63 : i64
+// CHECK-NEXT:    [[V4:%[^ ,:)]+]] = arith.constant 63 : i64
+// CHECK-NEXT:    [[V5:%[^ ,:)]+]] = arith.andi [[V1]], [[V4]] : i64
+// CHECK-NEXT:    [[V6:%[^ ,:)]+]] = arith.subi [[V3]], [[V5]] : i64
+// CHECK-NEXT:    [[V7:%[^ ,:)]+]] = arith.shli [[V0]], [[V2]] : i64
+// CHECK-NEXT:    [[V8:%[^ ,:)]+]] = arith.shli [[V7]], [[V6]] : i64
+// CHECK-NEXT:    [[V9:%[^ ,:)]+]] = arith.shrui [[V0]], [[V5]] : i64
+// CHECK-NEXT:    [[V10:%[^ ,:)]+]] = arith.ori [[V9]], [[V8]] : i64
+// CHECK-NEXT:    return [[V10]] : i64
+// CHECK-NEXT:  }
+cir.func @rotate_right(%a: !u64i, %n: !u64i) -> !u64i {
+  %0 = cir.rotate right %a, %n : !u64i
+  cir.return %0 : !u64i
+}
+
+// CHECK-LABEL: func.func @funnel_shift_left(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: i32, [[ARG1:%[^ ,:)]+]]: i32, [[ARG2:%[^ ,:)]+]]: i32) -> i32 {
+// CHECK-NEXT:    [[V0:%[^ ,:)]+]] = arith.trunci [[ARG0]] : i32 to i8
+// CHECK-NEXT:    [[V1:%[^ ,:)]+]] = arith.trunci [[ARG1]] : i32 to i8
+// CHECK-NEXT:    [[V2:%[^ ,:)]+]] = arith.trunci [[ARG2]] : i32 to i8
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[V0]], [[V1]], [[V2]] : i8, i8, i8)
+// CHECK-NEXT:    [[BB1]]([[V3:%[^ ,:)]+]]: i8, [[V4:%[^ ,:)]+]]: i8, [[V5:%[^ ,:)]+]]: i8):
+// CHECK-NEXT:    [[V6:%[^ ,:)]+]] = arith.constant 1 : i8
+// CHECK-NEXT:    [[V7:%[^ ,:)]+]] = arith.constant 7 : i8
+// CHECK-NEXT:    [[V8:%[^ ,:)]+]] = arith.constant 7 : i8
+// CHECK-NEXT:    [[V9:%[^ ,:)]+]] = arith.andi [[V5]], [[V8]] : i8
+// CHECK-NEXT:    [[V10:%[^ ,:)]+]] = arith.subi [[V7]], [[V9]] : i8
+// CHECK-NEXT:    [[V11:%[^ ,:)]+]] = arith.shrui [[V4]], [[V6]] : i8
+// CHECK-NEXT:    [[V12:%[^ ,:)]+]] = arith.shrui [[V11]], [[V10]] : i8
+// CHECK-NEXT:    [[V13:%[^ ,:)]+]] = arith.shli [[V3]], [[V9]] : i8
+// CHECK-NEXT:    [[V14:%[^ ,:)]+]] = arith.ori [[V13]], [[V12]] : i8
+// CHECK-NEXT:    [[V15:%[^ ,:)]+]] = arith.extui [[V14]] : i8 to i32
+// CHECK-NEXT:    return [[V15]] : i32
+// CHECK-NEXT:  }
+cir.func @funnel_shift_left(%a: !u8i, %b: !u8i, %n: !u8i) -> !u8i {
+  %0 = cir.fshl %a, %b, %n : !u8i
+  cir.return %0 : !u8i
+}
+
+// CHECK-LABEL: func.func @funnel_shift_right(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: i32, [[ARG1:%[^ ,:)]+]]: i32, [[ARG2:%[^ ,:)]+]]: i32) -> i32 {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[ARG0]], [[ARG1]], [[ARG2]] : i32, i32, i32)
+// CHECK-NEXT:    [[BB1]]([[V0:%[^ ,:)]+]]: i32, [[V1:%[^ ,:)]+]]: i32, [[V2:%[^ ,:)]+]]: i32):
+// CHECK-NEXT:    [[V3:%[^ ,:)]+]] = arith.constant 1 : i32
+// CHECK-NEXT:    [[V4:%[^ ,:)]+]] = arith.constant 31 : i32
+// CHECK-NEXT:    [[V5:%[^ ,:)]+]] = arith.constant 31 : i32
+// CHECK-NEXT:    [[V6:%[^ ,:)]+]] = arith.andi [[V2]], [[V5]] : i32
+// CHECK-NEXT:    [[V7:%[^ ,:)]+]] = arith.subi [[V4]], [[V6]] : i32
+// CHECK-NEXT:    [[V8:%[^ ,:)]+]] = arith.shli [[V0]], [[V3]] : i32
+// CHECK-NEXT:    [[V9:%[^ ,:)]+]] = arith.shli [[V8]], [[V7]] : i32
+// CHECK-NEXT:    [[V10:%[^ ,:)]+]] = arith.shrui [[V1]], [[V6]] : i32
+// CHECK-NEXT:    [[V11:%[^ ,:)]+]] = arith.ori [[V10]], [[V9]] : i32
+// CHECK-NEXT:    return [[V11]] : i32
+// CHECK-NEXT:  }
+cir.func @funnel_shift_right(%a: !u32i, %b: !u32i, %n: !u32i) -> !u32i {
+  %0 = cir.fshr %a, %b, %n : !u32i
+  cir.return %0 : !u32i
+}
+
+// CHECK-LABEL: func.func @add_overflow_signed(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: i32, [[ARG1:%[^ ,:)]+]]: i32, [[ARG2:%[^ ,:)]+]]: i32) -> i32 {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[ARG0]], [[ARG1]], [[ARG2]] : i32, i32, i32)
+// CHECK-NEXT:    [[BB1]]([[V0:%[^ ,:)]+]]: i32, [[V1:%[^ ,:)]+]]: i32, [[V2:%[^ ,:)]+]]: i32):
+// CHECK-NEXT:    [[V3:%[^ ,:)]+]] = arith.addi [[V0]], [[V1]] : i32
+// CHECK-NEXT:    [[V4:%[^ ,:)]+]] = arith.xori [[V0]], [[V3]] : i32
+// CHECK-NEXT:    [[V5:%[^ ,:)]+]] = arith.xori [[V1]], [[V3]] : i32
+// CHECK-NEXT:    [[V6:%[^ ,:)]+]] = arith.andi [[V4]], [[V5]] : i32
+// CHECK-NEXT:    [[V7:%[^ ,:)]+]] = arith.constant 0 : i32
+// CHECK-NEXT:    [[V8:%[^ ,:)]+]] = arith.cmpi slt, [[V6]], [[V7]] : i32
+// CHECK-NEXT:    wami.store [[V2]], [[V3]] : i32
+// CHECK-NEXT:    [[V9:%[^ ,:)]+]] = arith.extui [[V8]] : i1 to i32
+// CHECK-NEXT:    return [[V9]] : i32
+// CHECK-NEXT:  }
+cir.func @add_overflow_signed(%a: !s32i, %b: !s32i, %p: !cir.ptr<!s32i>) -> !cir.bool {
+  %result, %overflow = cir.add.overflow %a, %b : !s32i -> !s32i
+  cir.store %result, %p : !s32i, !cir.ptr<!s32i>
+  cir.return %overflow : !cir.bool
+}
+
+// CHECK-LABEL: func.func @add_overflow_unsigned(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: i32, [[ARG1:%[^ ,:)]+]]: i32, [[ARG2:%[^ ,:)]+]]: i32) -> i32 {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[ARG0]], [[ARG1]], [[ARG2]] : i32, i32, i32)
+// CHECK-NEXT:    [[BB1]]([[V0:%[^ ,:)]+]]: i32, [[V1:%[^ ,:)]+]]: i32, [[V2:%[^ ,:)]+]]: i32):
+// CHECK-NEXT:    [[V3:%[^ ,:)]+]] = arith.addi [[V0]], [[V1]] : i32
+// CHECK-NEXT:    [[V4:%[^ ,:)]+]] = arith.cmpi ult, [[V3]], [[V0]] : i32
+// CHECK-NEXT:    wami.store [[V2]], [[V3]] : i32
+// CHECK-NEXT:    [[V5:%[^ ,:)]+]] = arith.extui [[V4]] : i1 to i32
+// CHECK-NEXT:    return [[V5]] : i32
+// CHECK-NEXT:  }
+cir.func @add_overflow_unsigned(%a: !u32i, %b: !u32i, %p: !cir.ptr<!u32i>) -> !cir.bool {
+  %result, %overflow = cir.add.overflow %a, %b : !u32i -> !u32i
+  cir.store %result, %p : !u32i, !cir.ptr<!u32i>
+  cir.return %overflow : !cir.bool
+}
+
+// CHECK-LABEL: func.func @add_overflow_unsigned_to_signed(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: i32, [[ARG1:%[^ ,:)]+]]: i32, [[ARG2:%[^ ,:)]+]]: i32) -> i32 {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[ARG0]], [[ARG1]], [[ARG2]] : i32, i32, i32)
+// CHECK-NEXT:    [[BB1]]([[V0:%[^ ,:)]+]]: i32, [[V1:%[^ ,:)]+]]: i32, [[V2:%[^ ,:)]+]]: i32):
+// CHECK-NEXT:    [[V3:%[^ ,:)]+]] = arith.extui [[V0]] : i32 to i33
+// CHECK-NEXT:    [[V4:%[^ ,:)]+]] = arith.extui [[V1]] : i32 to i33
+// CHECK-NEXT:    [[V5:%[^ ,:)]+]] = arith.addi [[V3]], [[V4]] : i33
+// CHECK-NEXT:    [[V6:%[^ ,:)]+]] = arith.xori [[V3]], [[V5]] : i33
+// CHECK-NEXT:    [[V7:%[^ ,:)]+]] = arith.xori [[V4]], [[V5]] : i33
+// CHECK-NEXT:    [[V8:%[^ ,:)]+]] = arith.andi [[V6]], [[V7]] : i33
+// CHECK-NEXT:    [[V9:%[^ ,:)]+]] = arith.constant 0 : i33
+// CHECK-NEXT:    [[V10:%[^ ,:)]+]] = arith.cmpi slt, [[V8]], [[V9]] : i33
+// CHECK-NEXT:    [[V11:%[^ ,:)]+]] = arith.trunci [[V5]] : i33 to i32
+// CHECK-NEXT:    [[V12:%[^ ,:)]+]] = arith.extsi [[V11]] : i32 to i33
+// CHECK-NEXT:    [[V13:%[^ ,:)]+]] = arith.cmpi ne, [[V12]], [[V5]] : i33
+// CHECK-NEXT:    [[V14:%[^ ,:)]+]] = arith.ori [[V10]], [[V13]] : i1
+// CHECK-NEXT:    wami.store [[V2]], [[V11]] : i32
+// CHECK-NEXT:    [[V15:%[^ ,:)]+]] = arith.extui [[V14]] : i1 to i32
+// CHECK-NEXT:    return [[V15]] : i32
+// CHECK-NEXT:  }
+cir.func @add_overflow_unsigned_to_signed(%a: !u32i, %b: !u32i, %p: !cir.ptr<!s32i>) -> !cir.bool {
+  %result, %overflow = cir.add.overflow %a, %b : !u32i -> !s32i
+  cir.store %result, %p : !s32i, !cir.ptr<!s32i>
+  cir.return %overflow : !cir.bool
+}
+
+// CHECK-LABEL: func.func @sub_overflow_signed_to_unsigned(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: i32, [[ARG1:%[^ ,:)]+]]: i32, [[ARG2:%[^ ,:)]+]]: i32) -> i32 {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[ARG0]], [[ARG1]], [[ARG2]] : i32, i32, i32)
+// CHECK-NEXT:    [[BB1]]([[V0:%[^ ,:)]+]]: i32, [[V1:%[^ ,:)]+]]: i32, [[V2:%[^ ,:)]+]]: i32):
+// CHECK-NEXT:    [[V3:%[^ ,:)]+]] = arith.extsi [[V0]] : i32 to i65
+// CHECK-NEXT:    [[V4:%[^ ,:)]+]] = arith.extsi [[V1]] : i32 to i65
+// CHECK-NEXT:    [[V5:%[^ ,:)]+]] = arith.subi [[V3]], [[V4]] : i65
+// CHECK-NEXT:    [[V6:%[^ ,:)]+]] = arith.xori [[V3]], [[V4]] : i65
+// CHECK-NEXT:    [[V7:%[^ ,:)]+]] = arith.xori [[V3]], [[V5]] : i65
+// CHECK-NEXT:    [[V8:%[^ ,:)]+]] = arith.andi [[V6]], [[V7]] : i65
+// CHECK-NEXT:    [[V9:%[^ ,:)]+]] = arith.constant 0 : i65
+// CHECK-NEXT:    [[V10:%[^ ,:)]+]] = arith.cmpi slt, [[V8]], [[V9]] : i65
+// CHECK-NEXT:    [[V11:%[^ ,:)]+]] = arith.trunci [[V5]] : i65 to i64
+// CHECK-NEXT:    [[V12:%[^ ,:)]+]] = arith.extui [[V11]] : i64 to i65
+// CHECK-NEXT:    [[V13:%[^ ,:)]+]] = arith.cmpi ne, [[V12]], [[V5]] : i65
+// CHECK-NEXT:    [[V14:%[^ ,:)]+]] = arith.ori [[V10]], [[V13]] : i1
+// CHECK-NEXT:    wami.store [[V2]], [[V11]] : i64
+// CHECK-NEXT:    [[V15:%[^ ,:)]+]] = arith.extui [[V14]] : i1 to i32
+// CHECK-NEXT:    return [[V15]] : i32
+// CHECK-NEXT:  }
+cir.func @sub_overflow_signed_to_unsigned(%a: !s32i, %b: !s32i, %p: !cir.ptr<!u64i>) -> !cir.bool {
+  %result, %overflow = cir.sub.overflow %a, %b : !s32i -> !u64i
+  cir.store %result, %p : !u64i, !cir.ptr<!u64i>
+  cir.return %overflow : !cir.bool
+}
+
+// CHECK-LABEL: func.func @sub_overflow_to_narrower(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: i32, [[ARG1:%[^ ,:)]+]]: i32, [[ARG2:%[^ ,:)]+]]: i32) -> i32 {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[ARG0]], [[ARG1]], [[ARG2]] : i32, i32, i32)
+// CHECK-NEXT:    [[BB1]]([[V0:%[^ ,:)]+]]: i32, [[V1:%[^ ,:)]+]]: i32, [[V2:%[^ ,:)]+]]: i32):
+// CHECK-NEXT:    [[V3:%[^ ,:)]+]] = arith.subi [[V0]], [[V1]] : i32
+// CHECK-NEXT:    [[V4:%[^ ,:)]+]] = arith.xori [[V0]], [[V1]] : i32
+// CHECK-NEXT:    [[V5:%[^ ,:)]+]] = arith.xori [[V0]], [[V3]] : i32
+// CHECK-NEXT:    [[V6:%[^ ,:)]+]] = arith.andi [[V4]], [[V5]] : i32
+// CHECK-NEXT:    [[V7:%[^ ,:)]+]] = arith.constant 0 : i32
+// CHECK-NEXT:    [[V8:%[^ ,:)]+]] = arith.cmpi slt, [[V6]], [[V7]] : i32
+// CHECK-NEXT:    [[V9:%[^ ,:)]+]] = arith.trunci [[V3]] : i32 to i8
+// CHECK-NEXT:    [[V10:%[^ ,:)]+]] = arith.extsi [[V9]] : i8 to i32
+// CHECK-NEXT:    [[V11:%[^ ,:)]+]] = arith.cmpi ne, [[V10]], [[V3]] : i32
+// CHECK-NEXT:    [[V12:%[^ ,:)]+]] = arith.ori [[V8]], [[V11]] : i1
+// CHECK-NEXT:    wami.scalar_store [[V2]], [[V9]] : i8
+// CHECK-NEXT:    [[V13:%[^ ,:)]+]] = arith.extui [[V12]] : i1 to i32
+// CHECK-NEXT:    return [[V13]] : i32
+// CHECK-NEXT:  }
+cir.func @sub_overflow_to_narrower(%a: !s32i, %b: !s32i, %p: !cir.ptr<!s8i>) -> !cir.bool {
+  %result, %overflow = cir.sub.overflow %a, %b : !s32i -> !s8i
+  cir.store %result, %p : !s8i, !cir.ptr<!s8i>
+  cir.return %overflow : !cir.bool
+}
+
+// CHECK-LABEL: func.func @mul_overflow_signed(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: i32, [[ARG1:%[^ ,:)]+]]: i32, [[ARG2:%[^ ,:)]+]]: i32) -> i32 {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[ARG0]], [[ARG1]], [[ARG2]] : i32, i32, i32)
+// CHECK-NEXT:    [[BB1]]([[V0:%[^ ,:)]+]]: i32, [[V1:%[^ ,:)]+]]: i32, [[V2:%[^ ,:)]+]]: i32):
+// CHECK-NEXT:    [[V3:%[^ ,:)]+]] = arith.extsi [[V0]] : i32 to i64
+// CHECK-NEXT:    [[V4:%[^ ,:)]+]] = arith.extsi [[V1]] : i32 to i64
+// CHECK-NEXT:    [[V5:%[^ ,:)]+]] = arith.muli [[V3]], [[V4]] : i64
+// CHECK-NEXT:    [[V6:%[^ ,:)]+]] = arith.trunci [[V5]] : i64 to i32
+// CHECK-NEXT:    [[V7:%[^ ,:)]+]] = arith.extsi [[V6]] : i32 to i64
+// CHECK-NEXT:    [[V8:%[^ ,:)]+]] = arith.cmpi ne, [[V7]], [[V5]] : i64
+// CHECK-NEXT:    wami.store [[V2]], [[V6]] : i32
+// CHECK-NEXT:    [[V9:%[^ ,:)]+]] = arith.extui [[V8]] : i1 to i32
+// CHECK-NEXT:    return [[V9]] : i32
+// CHECK-NEXT:  }
+cir.func @mul_overflow_signed(%a: !s32i, %b: !s32i, %p: !cir.ptr<!s32i>) -> !cir.bool {
+  %result, %overflow = cir.mul.overflow %a, %b : !s32i -> !s32i
+  cir.store %result, %p : !s32i, !cir.ptr<!s32i>
+  cir.return %overflow : !cir.bool
+}
+
+// CHECK-LABEL: func.func @mul_overflow_unsigned_128(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: i128, [[ARG1:%[^ ,:)]+]]: i128, [[ARG2:%[^ ,:)]+]]: i32) -> i32 {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[ARG0]], [[ARG1]], [[ARG2]] : i128, i128, i32)
+// CHECK-NEXT:    [[BB1]]([[V0:%[^ ,:)]+]]: i128, [[V1:%[^ ,:)]+]]: i128, [[V2:%[^ ,:)]+]]: i32):
+// CHECK-NEXT:    [[V3:%[^ ,:)]+]] = arith.muli [[V0]], [[V1]] : i128
+// CHECK-NEXT:    [[V4:%[^ ,:)]+]] = arith.constant 1 : i128
+// CHECK-NEXT:    [[V5:%[^ ,:)]+]] = arith.constant 0 : i128
+// CHECK-NEXT:    [[V6:%[^ ,:)]+]] = arith.cmpi eq, [[V0]], [[V5]] : i128
+// CHECK-NEXT:    [[V7:%[^ ,:)]+]] = arith.select [[V6]], [[V4]], [[V0]] : i128
+// CHECK-NEXT:    [[V8:%[^ ,:)]+]] = arith.constant false
+// CHECK-NEXT:    [[V9:%[^ ,:)]+]] = arith.divui [[V3]], [[V7]] : i128
+// CHECK-NEXT:    [[V10:%[^ ,:)]+]] = arith.cmpi ne, [[V9]], [[V1]] : i128
+// CHECK-NEXT:    [[V11:%[^ ,:)]+]] = arith.select [[V6]], [[V8]], [[V10]] : i1
+// CHECK-NEXT:    wami.scalar_store [[V2]], [[V3]] : i128
+// CHECK-NEXT:    [[V12:%[^ ,:)]+]] = arith.extui [[V11]] : i1 to i32
+// CHECK-NEXT:    return [[V12]] : i32
+// CHECK-NEXT:  }
+cir.func @mul_overflow_unsigned_128(%a: !u128i, %b: !u128i, %p: !cir.ptr<!u128i>) -> !cir.bool {
+  %result, %overflow = cir.mul.overflow %a, %b : !u128i -> !u128i
+  cir.store %result, %p : !u128i, !cir.ptr<!u128i>
+  cir.return %overflow : !cir.bool
+}
+
+// CHECK-LABEL: func.func @mul_overflow_signed_128(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: i128, [[ARG1:%[^ ,:)]+]]: i128, [[ARG2:%[^ ,:)]+]]: i32) -> i32 {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[ARG0]], [[ARG1]], [[ARG2]] : i128, i128, i32)
+// CHECK-NEXT:    [[BB1]]([[V0:%[^ ,:)]+]]: i128, [[V1:%[^ ,:)]+]]: i128, [[V2:%[^ ,:)]+]]: i32):
+// CHECK-NEXT:    [[V3:%[^ ,:)]+]] = arith.muli [[V0]], [[V1]] : i128
+// CHECK-NEXT:    [[V4:%[^ ,:)]+]] = arith.constant 1 : i128
+// CHECK-NEXT:    [[V5:%[^ ,:)]+]] = arith.constant 0 : i128
+// CHECK-NEXT:    [[V6:%[^ ,:)]+]] = arith.cmpi eq, [[V0]], [[V5]] : i128
+// CHECK-NEXT:    [[V7:%[^ ,:)]+]] = arith.select [[V6]], [[V4]], [[V0]] : i128
+// CHECK-NEXT:    [[V8:%[^ ,:)]+]] = arith.constant false
+// CHECK-NEXT:    [[V9:%[^ ,:)]+]] = arith.constant -1 : i128
+// CHECK-NEXT:    [[V10:%[^ ,:)]+]] = arith.cmpi eq, [[V0]], [[V9]] : i128
+// CHECK-NEXT:    [[V11:%[^ ,:)]+]] = arith.select [[V10]], [[V4]], [[V7]] : i128
+// CHECK-NEXT:    [[V12:%[^ ,:)]+]] = arith.divsi [[V3]], [[V11]] : i128
+// CHECK-NEXT:    [[V13:%[^ ,:)]+]] = arith.constant -170141183460469231731687303715884105728 : i128
+// CHECK-NEXT:    [[V14:%[^ ,:)]+]] = arith.cmpi eq, [[V1]], [[V13]] : i128
+// CHECK-NEXT:    [[V15:%[^ ,:)]+]] = arith.cmpi ne, [[V12]], [[V1]] : i128
+// CHECK-NEXT:    [[V16:%[^ ,:)]+]] = arith.select [[V10]], [[V14]], [[V15]] : i1
+// CHECK-NEXT:    [[V17:%[^ ,:)]+]] = arith.select [[V6]], [[V8]], [[V16]] : i1
+// CHECK-NEXT:    wami.scalar_store [[V2]], [[V3]] : i128
+// CHECK-NEXT:    [[V18:%[^ ,:)]+]] = arith.extui [[V17]] : i1 to i32
+// CHECK-NEXT:    return [[V18]] : i32
+// CHECK-NEXT:  }
+cir.func @mul_overflow_signed_128(%a: !s128i, %b: !s128i, %p: !cir.ptr<!s128i>) -> !cir.bool {
+  %result, %overflow = cir.mul.overflow %a, %b : !s128i -> !s128i
+  cir.store %result, %p : !s128i, !cir.ptr<!s128i>
+  cir.return %overflow : !cir.bool
+}
+
+// CHECK-LABEL: func.func @mul_overflow_to_bool(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: i32, [[ARG1:%[^ ,:)]+]]: i32, [[ARG2:%[^ ,:)]+]]: i32) -> i32 {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[ARG0]], [[ARG1]], [[ARG2]] : i32, i32, i32)
+// CHECK-NEXT:    [[BB1]]([[V0:%[^ ,:)]+]]: i32, [[V1:%[^ ,:)]+]]: i32, [[V2:%[^ ,:)]+]]: i32):
+// CHECK-NEXT:    [[V3:%[^ ,:)]+]] = arith.extui [[V0]] : i32 to i64
+// CHECK-NEXT:    [[V4:%[^ ,:)]+]] = arith.extui [[V1]] : i32 to i64
+// CHECK-NEXT:    [[V5:%[^ ,:)]+]] = arith.muli [[V3]], [[V4]] : i64
+// CHECK-NEXT:    [[V6:%[^ ,:)]+]] = arith.trunci [[V5]] : i64 to i32
+// CHECK-NEXT:    [[V7:%[^ ,:)]+]] = arith.extui [[V6]] : i32 to i64
+// CHECK-NEXT:    [[V8:%[^ ,:)]+]] = arith.cmpi ne, [[V7]], [[V5]] : i64
+// CHECK-NEXT:    [[V9:%[^ ,:)]+]] = arith.trunci [[V6]] : i32 to i1
+// CHECK-NEXT:    [[V10:%[^ ,:)]+]] = arith.extui [[V9]] : i1 to i32
+// CHECK-NEXT:    [[V11:%[^ ,:)]+]] = arith.cmpi ne, [[V10]], [[V6]] : i32
+// CHECK-NEXT:    [[V12:%[^ ,:)]+]] = arith.ori [[V8]], [[V11]] : i1
+// CHECK-NEXT:    [[V13:%[^ ,:)]+]] = arith.extui [[V9]] : i1 to i8
+// CHECK-NEXT:    wami.scalar_store [[V2]], [[V13]] : i8
+// CHECK-NEXT:    [[V14:%[^ ,:)]+]] = arith.extui [[V12]] : i1 to i32
+// CHECK-NEXT:    return [[V14]] : i32
+// CHECK-NEXT:  }
+cir.func @mul_overflow_to_bool(%a: !u32i, %b: !u32i, %p: !cir.ptr<!cir.bool>) -> !cir.bool {
+  %result, %overflow = cir.mul.overflow %a, %b : !u32i -> !cir.bool
+  cir.store %result, %p : !cir.bool, !cir.ptr<!cir.bool>
+  cir.return %overflow : !cir.bool
+}
+
+// CHECK-LABEL: func.func @add_saturating_signed(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: i32, [[ARG1:%[^ ,:)]+]]: i32) -> i32 {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[ARG0]], [[ARG1]] : i32, i32)
+// CHECK-NEXT:    [[BB1]]([[V0:%[^ ,:)]+]]: i32, [[V1:%[^ ,:)]+]]: i32):
+// CHECK-NEXT:    [[V2:%[^ ,:)]+]] = arith.addi [[V0]], [[V1]] : i32
+// CHECK-NEXT:    [[V3:%[^ ,:)]+]] = arith.xori [[V0]], [[V2]] : i32
+// CHECK-NEXT:    [[V4:%[^ ,:)]+]] = arith.xori [[V1]], [[V2]] : i32
+// CHECK-NEXT:    [[V5:%[^ ,:)]+]] = arith.andi [[V3]], [[V4]] : i32
+// CHECK-NEXT:    [[V6:%[^ ,:)]+]] = arith.constant 0 : i32
+// CHECK-NEXT:    [[V7:%[^ ,:)]+]] = arith.cmpi slt, [[V5]], [[V6]] : i32
+// CHECK-NEXT:    [[V8:%[^ ,:)]+]] = arith.constant 0 : i32
+// CHECK-NEXT:    [[V9:%[^ ,:)]+]] = arith.cmpi slt, [[V0]], [[V8]] : i32
+// CHECK-NEXT:    [[V10:%[^ ,:)]+]] = arith.constant -2147483648 : i32
+// CHECK-NEXT:    [[V11:%[^ ,:)]+]] = arith.constant 2147483647 : i32
+// CHECK-NEXT:    [[V12:%[^ ,:)]+]] = arith.select [[V9]], [[V10]], [[V11]] : i32
+// CHECK-NEXT:    [[V13:%[^ ,:)]+]] = arith.select [[V7]], [[V12]], [[V2]] : i32
+// CHECK-NEXT:    return [[V13]] : i32
+// CHECK-NEXT:  }
+cir.func @add_saturating_signed(%a: !s32i, %b: !s32i) -> !s32i {
+  %0 = cir.add.sat %a, %b : !s32i
+  cir.return %0 : !s32i
+}
+
+// CHECK-LABEL: func.func @add_saturating_unsigned(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: i32, [[ARG1:%[^ ,:)]+]]: i32) -> i32 {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[ARG0]], [[ARG1]] : i32, i32)
+// CHECK-NEXT:    [[BB1]]([[V0:%[^ ,:)]+]]: i32, [[V1:%[^ ,:)]+]]: i32):
+// CHECK-NEXT:    [[V2:%[^ ,:)]+]] = arith.addi [[V0]], [[V1]] : i32
+// CHECK-NEXT:    [[V3:%[^ ,:)]+]] = arith.cmpi ult, [[V2]], [[V0]] : i32
+// CHECK-NEXT:    [[V4:%[^ ,:)]+]] = arith.constant -1 : i32
+// CHECK-NEXT:    [[V5:%[^ ,:)]+]] = arith.select [[V3]], [[V4]], [[V2]] : i32
+// CHECK-NEXT:    return [[V5]] : i32
+// CHECK-NEXT:  }
+cir.func @add_saturating_unsigned(%a: !u32i, %b: !u32i) -> !u32i {
+  %0 = cir.add.sat %a, %b : !u32i
+  cir.return %0 : !u32i
+}
+
+// CHECK-LABEL: func.func @sub_saturating_signed(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: i32, [[ARG1:%[^ ,:)]+]]: i32) -> i32 {
+// CHECK-NEXT:    [[V0:%[^ ,:)]+]] = arith.trunci [[ARG0]] : i32 to i8
+// CHECK-NEXT:    [[V1:%[^ ,:)]+]] = arith.trunci [[ARG1]] : i32 to i8
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[V0]], [[V1]] : i8, i8)
+// CHECK-NEXT:    [[BB1]]([[V2:%[^ ,:)]+]]: i8, [[V3:%[^ ,:)]+]]: i8):
+// CHECK-NEXT:    [[V4:%[^ ,:)]+]] = arith.subi [[V2]], [[V3]] : i8
+// CHECK-NEXT:    [[V5:%[^ ,:)]+]] = arith.xori [[V2]], [[V3]] : i8
+// CHECK-NEXT:    [[V6:%[^ ,:)]+]] = arith.xori [[V2]], [[V4]] : i8
+// CHECK-NEXT:    [[V7:%[^ ,:)]+]] = arith.andi [[V5]], [[V6]] : i8
+// CHECK-NEXT:    [[V8:%[^ ,:)]+]] = arith.constant 0 : i8
+// CHECK-NEXT:    [[V9:%[^ ,:)]+]] = arith.cmpi slt, [[V7]], [[V8]] : i8
+// CHECK-NEXT:    [[V10:%[^ ,:)]+]] = arith.constant 0 : i8
+// CHECK-NEXT:    [[V11:%[^ ,:)]+]] = arith.cmpi slt, [[V2]], [[V10]] : i8
+// CHECK-NEXT:    [[V12:%[^ ,:)]+]] = arith.constant -128 : i8
+// CHECK-NEXT:    [[V13:%[^ ,:)]+]] = arith.constant 127 : i8
+// CHECK-NEXT:    [[V14:%[^ ,:)]+]] = arith.select [[V11]], [[V12]], [[V13]] : i8
+// CHECK-NEXT:    [[V15:%[^ ,:)]+]] = arith.select [[V9]], [[V14]], [[V4]] : i8
+// CHECK-NEXT:    [[V16:%[^ ,:)]+]] = arith.extsi [[V15]] : i8 to i32
+// CHECK-NEXT:    return [[V16]] : i32
+// CHECK-NEXT:  }
+cir.func @sub_saturating_signed(%a: !s8i, %b: !s8i) -> !s8i {
+  %0 = cir.sub.sat %a, %b : !s8i
+  cir.return %0 : !s8i
+}
+
+// CHECK-LABEL: func.func @sub_saturating_unsigned(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: i32, [[ARG1:%[^ ,:)]+]]: i32) -> i32 {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[ARG0]], [[ARG1]] : i32, i32)
+// CHECK-NEXT:    [[BB1]]([[V0:%[^ ,:)]+]]: i32, [[V1:%[^ ,:)]+]]: i32):
+// CHECK-NEXT:    [[V2:%[^ ,:)]+]] = arith.subi [[V0]], [[V1]] : i32
+// CHECK-NEXT:    [[V3:%[^ ,:)]+]] = arith.cmpi ult, [[V0]], [[V1]] : i32
+// CHECK-NEXT:    [[V4:%[^ ,:)]+]] = arith.constant 0 : i32
+// CHECK-NEXT:    [[V5:%[^ ,:)]+]] = arith.select [[V3]], [[V4]], [[V2]] : i32
+// CHECK-NEXT:    return [[V5]] : i32
+// CHECK-NEXT:  }
+cir.func @sub_saturating_unsigned(%a: !u32i, %b: !u32i) -> !u32i {
+  %0 = cir.sub.sat %a, %b : !u32i
+  cir.return %0 : !u32i
+}
+
+}

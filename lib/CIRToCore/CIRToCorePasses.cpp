@@ -40,6 +40,7 @@ static void populateCIRToCorePatterns(ConversionContext &context,
   populateCIRConvertMemoryPatterns(context, patterns);
   populateCIRConvertVarArgsPatterns(context, patterns);
   populateCIRConvertBitfieldsPatterns(context, patterns);
+  populateCIRConvertIntegerBuiltinsPatterns(context, patterns);
   populateCIRConvertComplexPatterns(context, patterns);
 }
 
