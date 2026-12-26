@@ -12,6 +12,7 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include "TransformUtils.h"
 #include "Transforms/TransformsPasses.h"
 
 #include "mlir/Dialect/Arith/IR/Arith.h"
@@ -24,14 +25,12 @@
 
 namespace mlir::transforms {
 
-/// Get a compile-time integer value from a Value (constant op or cast thereof).
-static std::optional<int64_t> getConstantIntValue(Value v) {
-  if (auto c = v.getDefiningOp<arith::ConstantOp>())
-    if (auto intAttr = dyn_cast<IntegerAttr>(c.getValue()))
-      return intAttr.getValue().getSExtValue();
+static std::optional<int64_t> getConstantIntThroughCasts(Value v) {
+  if (IntegerAttr attr = getArithConstantIntegerAttr(v))
+    return attr.getValue().getSExtValue();
   if (auto cast = v.getDefiningOp<UnrealizedConversionCastOp>())
     if (cast.getNumOperands() == 1)
-      return getConstantIntValue(cast.getOperand(0));
+      return getConstantIntThroughCasts(cast.getOperand(0));
   return std::nullopt;
 }
 
@@ -48,7 +47,7 @@ static std::optional<int64_t> getConstantDifference(Value a, Value b,
     return 0;
 
   // Both compile-time constants.
-  auto ca = getConstantIntValue(a), cb = getConstantIntValue(b);
+  auto ca = getConstantIntThroughCasts(a), cb = getConstantIntThroughCasts(b);
   if (ca && cb) {
     int64_t result;
     if (llvm::SubOverflow(*ca, *cb, result))
@@ -83,7 +82,7 @@ static std::optional<int64_t> getConstantDifference(Value a, Value b,
     for (int swap = 0; swap < 2; ++swap) {
       Value inner = swap ? addOp.getRhs() : addOp.getLhs();
       Value constSide = swap ? addOp.getLhs() : addOp.getRhs();
-      auto cv = getConstantIntValue(constSide);
+      auto cv = getConstantIntThroughCasts(constSide);
       if (!cv)
         continue;
       auto d = addIsA ? getConstantDifference(inner, other, depth + 1)
@@ -124,7 +123,7 @@ static std::optional<int64_t> getConstantDifference(Value a, Value b,
                         Value bFactor) -> std::optional<int64_t> {
         if (aFactor != bFactor)
           return std::nullopt;
-        auto fv = getConstantIntValue(aFactor);
+        auto fv = getConstantIntThroughCasts(aFactor);
         if (!fv)
           return std::nullopt;
         auto d = getConstantDifference(aOther, bOther, depth + 1);
@@ -216,20 +215,6 @@ static Value createIndexCast(OpBuilder &builder, Location loc, Value indexVal,
                                               indexVal)
         .getResult(0);
   return arith::IndexCastOp::create(builder, loc, targetType, indexVal);
-}
-
-static bool isConstantZero(Value v) {
-  if (auto constOp = v.getDefiningOp<arith::ConstantOp>())
-    if (auto intAttr = dyn_cast<IntegerAttr>(constOp.getValue()))
-      return intAttr.getValue().isZero();
-  return false;
-}
-
-static bool isConstantOne(Value v) {
-  if (auto constOp = v.getDefiningOp<arith::ConstantOp>())
-    if (auto intAttr = dyn_cast<IntegerAttr>(constOp.getValue()))
-      return intAttr.getValue().isOne();
-  return false;
 }
 
 /// Unwrap cast chains (index_cast, extsi, extui, unrealized_conversion_cast)
@@ -1027,12 +1012,10 @@ static void strengthReduceLoop(IRRewriter &rewriter, scf::ForOp forOp) {
     if (auto shlOp = dyn_cast<arith::ShLIOp>(&op)) {
       Value lhs = shlOp.getLhs();
       Value rhs = shlOp.getRhs();
-      if (isIVOrCast(lhs, forOp)) {
-        if (auto constOp = rhs.getDefiningOp<arith::ConstantOp>())
-          if (auto intAttr = dyn_cast<IntegerAttr>(constOp.getValue()))
-            candidates.push_back(
-                {shlOp, lhs, Value(), intAttr.getValue().getSExtValue()});
-      }
+      if (isIVOrCast(lhs, forOp))
+        if (IntegerAttr shift = getArithConstantIntegerAttr(rhs))
+          candidates.push_back(
+              {shlOp, lhs, Value(), shift.getValue().getSExtValue()});
       continue;
     }
   }
@@ -1064,14 +1047,9 @@ struct StrengthReduce final : impl::StrengthReduceBase<StrengthReduce> {
   using StrengthReduceBase::StrengthReduceBase;
 
   void runOnOperation() override {
-    auto module = getOperation();
-    IRRewriter rewriter(module.getContext());
-
-    // Collect all ForOps, then process inner-first (reverse of pre-order).
-    SmallVector<scf::ForOp> forOps;
-    module.walk([&](scf::ForOp forOp) { forOps.push_back(forOp); });
-
-    for (auto forOp : llvm::reverse(forOps))
+    IRRewriter rewriter(&getContext());
+    for (scf::ForOp forOp :
+         collectOpsInReversePostOrder<scf::ForOp>(getOperation()))
       strengthReduceLoop(rewriter, forOp);
   }
 };

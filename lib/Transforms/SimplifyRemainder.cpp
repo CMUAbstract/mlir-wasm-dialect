@@ -11,6 +11,7 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include "TransformUtils.h"
 #include "Transforms/TransformsPasses.h"
 
 #include "mlir/Analysis/DataFlow/IntegerRangeAnalysis.h"
@@ -51,14 +52,11 @@ public:
 
     for (auto *op : candidates) {
       Value rhs = op->getOperand(1);
-      auto constOp = rhs.getDefiningOp<arith::ConstantOp>();
-      if (!constOp)
-        continue;
-      auto intAttr = dyn_cast<IntegerAttr>(constOp.getValue());
+      IntegerAttr intAttr = getArithConstantIntegerAttr(rhs);
       if (!intAttr)
         continue;
 
-      const auto &divisor = intAttr.getValue();
+      APInt divisor = intAttr.getValue();
       // Leave rem x, 1 for existing constant folds.
       if (divisor.isOne())
         continue;

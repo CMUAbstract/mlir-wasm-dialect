@@ -28,13 +28,13 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include "TransformUtils.h"
 #include "Transforms/TransformsPasses.h"
 
 #include "mlir/Dialect/Arith/IR/Arith.h"
 #include "mlir/Dialect/MemRef/IR/MemRef.h"
 #include "mlir/Dialect/SCF/IR/SCF.h"
 #include "mlir/IR/BuiltinOps.h"
-#include "mlir/IR/Dominance.h"
 #include "mlir/IR/PatternMatch.h"
 #include "mlir/Interfaces/SideEffectInterfaces.h"
 #include "llvm/ADT/MapVector.h"
@@ -51,14 +51,9 @@ public:
       LoopAccumulatorPromotion>::LoopAccumulatorPromotionBase;
 
   void runOnOperation() final {
-    auto module = getOperation();
-    IRRewriter rewriter(module.getContext());
-
-    // Collect all ForOps, then process inner-first (reverse of pre-order).
-    SmallVector<scf::ForOp> forOps;
-    module.walk([&](scf::ForOp forOp) { forOps.push_back(forOp); });
-
-    for (auto forOp : llvm::reverse(forOps))
+    IRRewriter rewriter(&getContext());
+    for (scf::ForOp forOp :
+         collectOpsInReversePostOrder<scf::ForOp>(getOperation()))
       promoteLoop(rewriter, forOp);
   }
 
@@ -70,49 +65,11 @@ private:
     Value storeValue; // The value being stored (the accumulated result)
   };
 
-  /// Check whether the store value transitively depends on the load result.
-  static bool storeValueDependsOnLoad(memref::StoreOp storeOp,
-                                      memref::LoadOp loadOp, scf::ForOp forOp) {
-    Value storeVal = storeOp.getValueToStore();
-    Value loadResult = loadOp.getResult();
-
-    // BFS/DFS through the def chain within the loop body.
-    SmallVector<Value> worklist;
-    DenseSet<Value> visited;
-    worklist.push_back(storeVal);
-
-    while (!worklist.empty()) {
-      Value v = worklist.pop_back_val();
-      if (v == loadResult)
-        return true;
-      if (!visited.insert(v).second)
-        continue;
-
-      Operation *defOp = v.getDefiningOp();
-      if (!defOp)
-        continue;
-      // Only follow ops inside the loop body.
-      if (!forOp.getBody()->findAncestorOpInBlock(*defOp))
-        continue;
-      for (Value operand : defOp->getOperands())
-        worklist.push_back(operand);
-    }
-    return false;
-  }
-
   /// Check if lb < ub can be proven for constant bounds.
   static bool hasPositiveTripCount(scf::ForOp forOp) {
-    auto lbConst = forOp.getLowerBound().getDefiningOp<arith::ConstantOp>();
-    auto ubConst = forOp.getUpperBound().getDefiningOp<arith::ConstantOp>();
-    if (!lbConst || !ubConst)
-      return false;
-
-    auto lbAttr = dyn_cast<IntegerAttr>(lbConst.getValue());
-    auto ubAttr = dyn_cast<IntegerAttr>(ubConst.getValue());
-    if (!lbAttr || !ubAttr)
-      return false;
-
-    return lbAttr.getValue().slt(ubAttr.getValue());
+    IntegerAttr lb = getArithConstantIntegerAttr(forOp.getLowerBound());
+    IntegerAttr ub = getArithConstantIntegerAttr(forOp.getUpperBound());
+    return lb && ub && lb.getValue().slt(ub.getValue());
   }
 
   /// Try to find a preceding store to the same memref+indices before
@@ -259,8 +216,8 @@ private:
       if (!indicesMatch)
         continue;
 
-      // Check store value depends on load result.
-      if (!storeValueDependsOnLoad(storeOp, loadOp, forOp))
+      if (!dependsOnValueWithinBlock(storeOp.getValueToStore(),
+                                     loadOp.getResult(), body))
         continue;
 
       candidates.push_back({loadOp, storeOp, storeOp.getValueToStore()});

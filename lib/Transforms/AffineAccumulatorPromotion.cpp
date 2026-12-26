@@ -40,6 +40,7 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include "TransformUtils.h"
 #include "Transforms/TransformsPasses.h"
 
 #include "mlir/Dialect/Affine/Analysis/AffineAnalysis.h"
@@ -61,15 +62,9 @@ public:
       AffineAccumulatorPromotion>::AffinePromoteAccumulatorsBase;
 
   void runOnOperation() final {
-    auto funcOp = getOperation();
-    IRRewriter rewriter(funcOp.getContext());
-
-    // Collect all AffineForOps, then process inner-first (reverse of pre-order)
-    // so that inner loops are promoted before their parents are inspected.
-    SmallVector<affine::AffineForOp> forOps;
-    funcOp.walk([&](affine::AffineForOp forOp) { forOps.push_back(forOp); });
-
-    for (auto forOp : llvm::reverse(forOps))
+    IRRewriter rewriter(&getContext());
+    for (affine::AffineForOp forOp :
+         collectOpsInReversePostOrder<affine::AffineForOp>(getOperation()))
       promoteLoop(rewriter, forOp);
   }
 
@@ -79,35 +74,6 @@ private:
     affine::AffineLoadOp loadOp;
     affine::AffineStoreOp storeOp;
   };
-
-  /// Check whether the store value transitively depends on the load result.
-  static bool storeValueDependsOnLoad(affine::AffineStoreOp storeOp,
-                                      affine::AffineLoadOp loadOp,
-                                      affine::AffineForOp forOp) {
-    Value storeVal = storeOp.getValueToStore();
-    Value loadResult = loadOp.getResult();
-
-    SmallVector<Value> worklist;
-    DenseSet<Value> visited;
-    worklist.push_back(storeVal);
-
-    while (!worklist.empty()) {
-      Value v = worklist.pop_back_val();
-      if (v == loadResult)
-        return true;
-      if (!visited.insert(v).second)
-        continue;
-
-      Operation *defOp = v.getDefiningOp();
-      if (!defOp)
-        continue;
-      if (!forOp.getBody()->findAncestorOpInBlock(*defOp))
-        continue;
-      for (Value operand : defOp->getOperands())
-        worklist.push_back(operand);
-    }
-    return false;
-  }
 
   /// Get the number of enclosing AffineForOps for an operation.
   static unsigned getEnclosingLoopDepth(Operation *op) {
@@ -243,7 +209,8 @@ private:
 
       if (!canHoistLoad(loadOp, forOp))
         continue;
-      if (!storeValueDependsOnLoad(storeOp, loadOp, forOp))
+      if (!dependsOnValueWithinBlock(storeOp.getValueToStore(),
+                                     loadOp.getResult(), body))
         continue;
       if (usedOps.contains(loadOp.getOperation()) ||
           usedOps.contains(storeOp.getOperation()))

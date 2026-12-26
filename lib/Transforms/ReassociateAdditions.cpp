@@ -12,6 +12,7 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include "TransformUtils.h"
 #include "Transforms/TransformsPasses.h"
 
 #include "mlir/Dialect/Arith/IR/Arith.h"
@@ -33,14 +34,9 @@ public:
       ReassociateAdditions>::ReassociateAdditionsBase;
 
   void runOnOperation() final {
-    auto module = getOperation();
-    IRRewriter rewriter(module.getContext());
-
-    // Collect all ForOps, then process inner-first (reverse of pre-order).
-    SmallVector<scf::ForOp> forOps;
-    module.walk([&](scf::ForOp forOp) { forOps.push_back(forOp); });
-
-    for (auto forOp : llvm::reverse(forOps))
+    IRRewriter rewriter(&getContext());
+    for (scf::ForOp forOp :
+         collectOpsInReversePostOrder<scf::ForOp>(getOperation()))
       reassociateLoop(rewriter, forOp);
   }
 
@@ -52,20 +48,14 @@ private:
     int64_t constSum;
   };
 
-  /// Try to extract a compile-time constant integer from a value.
-  /// Recognizes arith.constant directly and also
-  /// unrealized_conversion_cast(arith.constant) which appears after
+  /// unrealized_conversion_cast(arith.constant) appears after
   /// applyPartialConversion for index-to-i32 conversions.
-  static std::optional<int64_t> getConstantInt(Value v) {
-    if (auto constOp = v.getDefiningOp<arith::ConstantOp>())
-      if (auto intAttr = dyn_cast<IntegerAttr>(constOp.getValue()))
-        return intAttr.getValue().getSExtValue();
+  static std::optional<int64_t> getConstantIntThroughOneCast(Value v) {
     if (auto castOp = v.getDefiningOp<UnrealizedConversionCastOp>())
       if (castOp.getNumOperands() == 1)
-        if (auto constOp =
-                castOp.getOperand(0).getDefiningOp<arith::ConstantOp>())
-          if (auto intAttr = dyn_cast<IntegerAttr>(constOp.getValue()))
-            return intAttr.getValue().getSExtValue();
+        v = castOp.getOperand(0);
+    if (IntegerAttr attr = getArithConstantIntegerAttr(v))
+      return attr.getValue().getSExtValue();
     return std::nullopt;
   }
 
@@ -83,14 +73,14 @@ private:
       flattenAddiTree(addOp.getRhs(), nonConstLeaves, constSum);
       return;
     }
-    if (auto cval = getConstantInt(v)) {
+    if (auto cval = getConstantIntThroughOneCast(v)) {
       constSum += *cval;
       return;
     }
     // Fold muli where both operands are effective constants.
     if (auto mulOp = v.getDefiningOp<arith::MulIOp>()) {
-      auto lhsConst = getConstantInt(mulOp.getLhs());
-      auto rhsConst = getConstantInt(mulOp.getRhs());
+      auto lhsConst = getConstantIntThroughOneCast(mulOp.getLhs());
+      auto rhsConst = getConstantIntThroughOneCast(mulOp.getRhs());
       if (lhsConst && rhsConst) {
         constSum += *lhsConst * *rhsConst;
         return;
