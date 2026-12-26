@@ -122,15 +122,22 @@ def WasmStack_DataOp : WasmStack_Op<"data"> {
   let summary = "WebAssembly data segment";
   let description = [{
     Declares a data segment to be placed in linear memory at a specified offset.
+
+    The optional base global holds the address of the segment. In relocatable
+    output the linker places the segment, so code must take the address from
+    the base global.
   }];
 
   let arguments = (ins
     FlatSymbolRefAttr:$memory,
     I32Attr:$offset,
-    StrAttr:$data
+    StrAttr:$data,
+    OptionalAttr<FlatSymbolRefAttr>:$base_global
   );
 
-  let assemblyFormat = "$memory `offset` `=` $offset $data attr-dict";
+  let assemblyFormat = "$memory `offset` `=` $offset $data (`base` $base_global^)? attr-dict";
+
+  let hasVerifier = 1;
 }
 
 #endif // WASMSTACK_MODULE_OPS

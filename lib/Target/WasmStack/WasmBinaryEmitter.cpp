@@ -335,34 +335,21 @@ static FailureOr<uint32_t> emitCodeSection(SectionSink &sink,
   return sink.writeSection(wc::SectionId::Code, section);
 }
 
-/// Returns the index of the data section, if the module has data segments.
-/// With a `tracker`, segment offsets are relocations for the linker to
-/// resolve.
-static std::optional<uint32_t> emitDataSection(SectionSink &sink,
-                                               const IndexSpace &indexSpace,
-                                               wasmstack::ModuleOp module,
-                                               RelocationTracker *tracker) {
+static void emitDataSection(SectionSink &sink, wasmstack::ModuleOp module) {
   auto segments = moduleOps<DataOp>(module);
   if (segments.empty())
-    return std::nullopt;
+    return;
 
   BinaryWriter section;
   section.writeULEB128(llvm::range_size(segments));
-  for (auto [segmentIndex, segment] : llvm::enumerate(segments)) {
+  for (DataOp segment : segments) {
     section.writeULEB128(wc::DataSegmentActiveMemory0);
     section.writeByte(wc::Opcode::I32Const);
-    if (tracker) {
-      tracker->addDataRelocation(
-          wc::RelocType::R_WASM_MEMORY_ADDR_SLEB, section.size(),
-          indexSpace.getDataSymbolIndex(segmentIndex), segment.getOffset());
-      section.writeFixedSLEB128(0);
-    } else {
-      section.writeSLEB128(static_cast<int32_t>(segment.getOffset()));
-    }
+    section.writeSLEB128(static_cast<int32_t>(segment.getOffset()));
     section.writeByte(wc::Opcode::End);
     section.writeString(segment.getData());
   }
-  return sink.writeSection(wc::SectionId::Data, section);
+  sink.writeSection(wc::SectionId::Data, section);
 }
 
 static void writeLinkingSubsection(BinaryWriter &section,
@@ -407,12 +394,15 @@ static void emitLinkingSection(SectionSink &sink, const IndexSpace &indexSpace,
   writeLinkingSubsection(section, wc::LinkingSubsection::WASM_SYMBOL_TABLE,
                          symbolTable);
 
-  if (size_t numSegments = llvm::range_size(moduleOps<DataOp>(module))) {
+  if (auto segments = moduleOps<DataOp>(module); !segments.empty()) {
+    // No WebAssembly memory access has a larger natural alignment.
+    constexpr int maxLog2Align = 4;
     BinaryWriter segmentInfo;
-    segmentInfo.writeULEB128(numSegments);
-    for (size_t i = 0; i < numSegments; ++i) {
-      segmentInfo.writeString(IndexSpace::dataSegmentSymbolName(i));
-      segmentInfo.writeULEB128(0); // p2align
+    segmentInfo.writeULEB128(llvm::range_size(segments));
+    for (auto [segmentIndex, segment] : llvm::enumerate(segments)) {
+      segmentInfo.writeString(IndexSpace::dataSegmentSymbolName(segmentIndex));
+      segmentInfo.writeULEB128(
+          std::min(llvm::countr_zero(segment.getOffset()), maxLog2Align));
       segmentInfo.writeULEB128(0); // flags
     }
     writeLinkingSubsection(section, wc::LinkingSubsection::WASM_SEGMENT_INFO,
@@ -432,8 +422,6 @@ static void emitRelocSection(SectionSink &sink, StringRef name,
     section.writeByte(reloc.type);
     section.writeULEB128(reloc.offset);
     section.writeULEB128(reloc.index);
-    if (relocTypeHasAddend(reloc.type))
-      section.writeSLEB128(reloc.addend);
   }
   sink.writeCustomSection(name, section);
 }
@@ -459,8 +447,8 @@ static void emitTargetFeaturesSection(SectionSink &sink) {
   sink.writeCustomSection("target_features", section);
 }
 
-/// Linkers cannot parse continuation types, and they patch indices in the code
-/// and data sections only.
+/// Linkers cannot parse continuation types, patch indices in the code section
+/// only, and choose the addresses of data segments.
 static LogicalResult verifyLinkable(wasmstack::ModuleOp module) {
   for (TypeContOp cont : moduleOps<TypeContOp>(module))
     return cont.emitOpError(
@@ -469,6 +457,11 @@ static LogicalResult verifyLinkable(wasmstack::ModuleOp module) {
     for (Operation &op : global.getInit().front())
       if (isa<GlobalGetOp, RefFuncOp>(op))
         return op.emitOpError("cannot be relocated in a global initializer");
+  for (DataOp data : moduleOps<DataOp>(module))
+    if (!data.getBaseGlobal())
+      return data.emitOpError(
+          "needs a base global in relocatable output, where the linker chooses "
+          "the address");
   return success();
 }
 
@@ -525,19 +518,13 @@ LogicalResult mlir::wasmstack::emitWasmBinary(Operation *op,
       emitCodeSection(sink, indexSpace, module, tracker);
   if (failed(codeSectionIndex))
     return failure();
-  std::optional<uint32_t> dataSectionIndex =
-      emitDataSection(sink, indexSpace, module, tracker);
+  emitDataSection(sink, module);
 
   if (relocatable) {
     emitLinkingSection(sink, indexSpace, module, hasSyntheticTable);
     if (!relocations.getCodeRelocations().empty())
       emitRelocSection(sink, "reloc.CODE", *codeSectionIndex,
                        relocations.getCodeRelocations());
-    if (!relocations.getDataRelocations().empty()) {
-      assert(dataSectionIndex && "data relocations imply a data section");
-      emitRelocSection(sink, "reloc.DATA", *dataSectionIndex,
-                       relocations.getDataRelocations());
-    }
     emitTargetFeaturesSection(sink);
   }
 

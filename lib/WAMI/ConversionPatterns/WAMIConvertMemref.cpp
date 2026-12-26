@@ -167,16 +167,18 @@ struct GlobalOpLowering : public OpConversionPattern<memref::GlobalOp> {
     StringRef symName = op.getSymName();
     IntegerAttr baseAddress =
         rewriter.getI32IntegerAttr(baseAddressAnalysis.getBaseAddress(symName));
+    std::string baseGlobal = baseAddressGlobalName(symName);
 
     if (auto initialValue =
             dyn_cast_or_null<ElementsAttr>(op.getInitialValueAttr()))
       DataOp::create(rewriter, loc, rewriter.getStringAttr(symName + "_data"),
-                     initialValue, baseAddress);
+                     initialValue, baseAddress,
+                     FlatSymbolRefAttr::get(getContext(), baseGlobal));
 
     auto globalOp = wasmssa::GlobalOp::create(
-        rewriter, loc, rewriter.getStringAttr(baseAddressGlobalName(symName)),
+        rewriter, loc, rewriter.getStringAttr(baseGlobal),
         TypeAttr::get(rewriter.getI32Type()),
-        /*isMutable=*/rewriter.getUnitAttr(),
+        /*isMutable=*/nullptr,
         /*exported=*/nullptr);
     Block *initBlock = rewriter.createBlock(&globalOp.getInitializer());
     rewriter.setInsertionPointToStart(initBlock);

@@ -31,3 +31,11 @@ wasmstack.module {
     wasmstack.ref.func @f
   }
 }
+
+// -----
+
+wasmstack.module {
+  wasmstack.memory @memory min = 1
+  // expected-error @+1 {{needs a base global in relocatable output, where the linker chooses the address}}
+  wasmstack.data @memory offset = 1024 "abcd"
+}

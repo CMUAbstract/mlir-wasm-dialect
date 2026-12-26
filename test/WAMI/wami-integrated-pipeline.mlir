@@ -318,7 +318,7 @@ func.func @type_conversions(%i32_val: i32) -> i32 {
 
 // Global array declaration
 // CHECK-DAG: wami.data @global_array_data = dense<[10, 20, 30, 40]> : tensor<4xi32> at 1024
-// CHECK-DAG: wasmssa.global @global_array_base i32 mutable
+// CHECK-DAG: wasmssa.global @global_array_base i32 : {
 memref.global @global_array : memref<4xi32> = dense<[10, 20, 30, 40]>
 
 // CHECK-LABEL: wasmssa.func @read_from_array

@@ -93,18 +93,20 @@ def WAMI_DataOp : WAMI_Op<"data", [SymbolName, Symbol]> {
   let description = [{
     Declares a data section with initial values at a specific offset
     in linear memory. This corresponds to WebAssembly's data segment.
+    The optional base global holds the address of the section.
 
     Example:
     ```mlir
-    wami.data @arr_data = dense<[1, 2, 3, 4]> : tensor<4xi32> at 1024
+    wami.data @arr_data = dense<[1, 2, 3, 4]> : tensor<4xi32> at 1024 base @arr_base
     ```
   }];
   let arguments = (ins
     SymbolNameAttr:$sym_name,
     ElementsAttr:$value,
-    I32Attr:$offset
+    I32Attr:$offset,
+    OptionalAttr<FlatSymbolRefAttr>:$base_global
   );
-  let assemblyFormat = "$sym_name `=` $value `at` $offset attr-dict";
+  let assemblyFormat = "$sym_name `=` $value `at` $offset (`base` $base_global^)? attr-dict";
   let extraClassDeclaration = PublicSymbolDecls;
 }
 
