@@ -1049,3 +1049,30 @@ func.func @extui_negative_offset(%n: index) {
   }
   return
 }
+
+//===----------------------------------------------------------------------===//
+// Test 41: Equal shift amounts on different types — separate accumulators
+//===----------------------------------------------------------------------===//
+
+// CHECK-LABEL: func.func @shli_same_amount_mixed_types
+// CHECK:         scf.for {{.*}} iter_args(%[[ACC1:.*]] = %{{.*}}, %[[ACC2:.*]] = %{{.*}}) -> (i32, i64) {
+// CHECK-NOT:       arith.shli
+// CHECK:           call @use_i32(%[[ACC1]])
+// CHECK:           call @use_i64(%[[ACC2]])
+func.func @shli_same_amount_mixed_types(%n: index) {
+  %c0 = arith.constant 0 : index
+  %c1 = arith.constant 1 : index
+  %c2_i32 = arith.constant 2 : i32
+  %c2_i64 = arith.constant 2 : i64
+  scf.for %i = %c0 to %n step %c1 {
+    %i32 = arith.index_cast %i : index to i32
+    %i64 = arith.index_cast %i : index to i64
+    %shl32 = arith.shli %i32, %c2_i32 : i32
+    %shl64 = arith.shli %i64, %c2_i64 : i64
+    func.call @use_i32(%shl32) : (i32) -> ()
+    func.call @use_i64(%shl64) : (i64) -> ()
+    // Direct use of IV — prevents bounds-based
+    func.call @use_index(%i) : (index) -> ()
+  }
+  return
+}

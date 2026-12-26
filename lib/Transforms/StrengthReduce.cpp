@@ -431,28 +431,17 @@ static void accumulatorReduceLoop(IRRewriter &rewriter, scf::ForOp &forOp,
   if (candidates.empty())
     return;
 
-  // Indices into `candidates`, one group per distinct factor, in order of
-  // first occurrence.
+  // Indices into `candidates`, one group per distinct factor and type, in order
+  // of first occurrence.
   SmallVector<SmallVector<size_t>> groups;
-  DenseMap<std::pair<Value, int64_t>, size_t> groupOfFactor;
+  DenseMap<std::tuple<Value, int64_t, Type>, size_t> groupOfFactor;
   for (auto [i, c] : llvm::enumerate(candidates)) {
-    auto [it, isNewFactor] =
-        groupOfFactor.try_emplace({c.factor, c.shiftAmount}, groups.size());
-    if (isNewFactor)
+    auto [it, isNewGroup] = groupOfFactor.try_emplace(
+        {c.factor, c.shiftAmount, c.op->getResult(0).getType()}, groups.size());
+    if (isNewGroup)
       groups.emplace_back();
     groups[it->second].push_back(i);
   }
-
-  auto resultType = [&](size_t candidateIdx) {
-    return candidates[candidateIdx].op->getResult(0).getType();
-  };
-  assert(llvm::all_of(groups,
-                      [&](ArrayRef<size_t> group) {
-                        return llvm::all_of(group, [&](size_t idx) {
-                          return resultType(idx) == resultType(group[0]);
-                        });
-                      }) &&
-         "all candidates in a factor group must share the same type");
 
   Location loc = forOp.getLoc();
   Value lb = forOp.getLowerBound();
@@ -462,7 +451,7 @@ static void accumulatorReduceLoop(IRRewriter &rewriter, scf::ForOp &forOp,
   SmallVector<Value> initValues, increments;
   for (ArrayRef<size_t> group : groups) {
     const Candidate &example = candidates[group[0]];
-    Type type = resultType(group[0]);
+    Type type = example.op->getResult(0).getType();
     auto createConstant = [&](int64_t value) -> Value {
       return arith::ConstantOp::create(rewriter, loc,
                                        rewriter.getIntegerAttr(type, value));
