@@ -219,14 +219,15 @@ template <typename DstOp> void WasmStackEmitter::emitCastOp(Operation *op) {
 }
 
 template <typename DstOp>
-void WasmStackEmitter::emitSourceLocalAccess(Operation *op,
-                                             StringRef dstMnemonic) {
+void WasmStackEmitter::emitSourceLocalAccess(Operation *op) {
   Value localRef = op->getOperand(0);
   if (!emitOperands(op->getOperands().drop_front()))
     return;
   std::optional<unsigned> localIdx = allocator.getLocalIndex(localRef);
   if (!localIdx) {
-    fail(op, "source " + dstMnemonic +
+    fail(op, "source " +
+                 DstOp::getOperationName().drop_front(
+                     WasmStackDialect::getDialectNamespace().size() + 1) +
                  " references a value without allocated local");
     return;
   }
@@ -299,11 +300,11 @@ void WasmStackEmitter::emitOperation(Operation *op) {
       // Source local declarations are consumed by LocalAllocator.
       .Case<wasmssa::LocalOp>([](auto) {})
       .Case<wasmssa::LocalGetOp>(
-          [&](auto) { emitSourceLocalAccess<LocalGetOp>(op, "local.get"); })
+          [&](auto) { emitSourceLocalAccess<LocalGetOp>(op); })
       .Case<wasmssa::LocalSetOp>(
-          [&](auto) { emitSourceLocalAccess<LocalSetOp>(op, "local.set"); })
+          [&](auto) { emitSourceLocalAccess<LocalSetOp>(op); })
       .Case<wasmssa::LocalTeeOp>(
-          [&](auto) { emitSourceLocalAccess<LocalTeeOp>(op, "local.tee"); })
+          [&](auto) { emitSourceLocalAccess<LocalTeeOp>(op); })
       .Case([&](wami::LoadOp loadOp) { emitLoad(loadOp); })
       .Case([&](wami::StoreOp storeOp) { emitStore(storeOp); })
       .Case([&](wami::SelectOp selectOp) { emitSelect(selectOp); })
@@ -496,41 +497,37 @@ Block *WasmStackEmitter::emitTerminatorAndGetNext(Operation *terminator) {
   return nullptr;
 }
 
+template <typename SignedOp, typename UnsignedOp>
+void WasmStackEmitter::createSignedOrUnsigned(Location loc, bool isSigned,
+                                              Type inputType, Type resultType) {
+  if (isSigned)
+    SignedOp::create(builder, loc, inputType, resultType);
+  else
+    UnsignedOp::create(builder, loc, inputType, resultType);
+}
+
 void WasmStackEmitter::emitConvertOp(Operation *srcOp, bool isSigned) {
   Location loc = srcOp->getLoc();
   Value input = srcOp->getOperand(0);
   Value result = srcOp->getResult(0);
-  Type inputType = input.getType();
-  Type resultType = result.getType();
+  Type in = input.getType();
+  Type out = result.getType();
 
   if (!emitOperand(input))
     return;
 
-  if (resultType.isF32()) {
-    if (inputType.isInteger(32)) {
-      if (isSigned)
-        F32ConvertI32SOp::create(builder, loc, inputType, resultType);
-      else
-        F32ConvertI32UOp::create(builder, loc, inputType, resultType);
-    } else if (inputType.isInteger(64)) {
-      if (isSigned)
-        F32ConvertI64SOp::create(builder, loc, inputType, resultType);
-      else
-        F32ConvertI64UOp::create(builder, loc, inputType, resultType);
-    }
-  } else if (resultType.isF64()) {
-    if (inputType.isInteger(32)) {
-      if (isSigned)
-        F64ConvertI32SOp::create(builder, loc, inputType, resultType);
-      else
-        F64ConvertI32UOp::create(builder, loc, inputType, resultType);
-    } else if (inputType.isInteger(64)) {
-      if (isSigned)
-        F64ConvertI64SOp::create(builder, loc, inputType, resultType);
-      else
-        F64ConvertI64UOp::create(builder, loc, inputType, resultType);
-    }
-  }
+  if (out.isF32() && in.isInteger(32))
+    createSignedOrUnsigned<F32ConvertI32SOp, F32ConvertI32UOp>(loc, isSigned,
+                                                               in, out);
+  else if (out.isF32() && in.isInteger(64))
+    createSignedOrUnsigned<F32ConvertI64SOp, F32ConvertI64UOp>(loc, isSigned,
+                                                               in, out);
+  else if (out.isF64() && in.isInteger(32))
+    createSignedOrUnsigned<F64ConvertI32SOp, F64ConvertI32UOp>(loc, isSigned,
+                                                               in, out);
+  else if (out.isF64() && in.isInteger(64))
+    createSignedOrUnsigned<F64ConvertI64SOp, F64ConvertI64UOp>(loc, isSigned,
+                                                               in, out);
   materializeResult(loc, result);
 }
 
@@ -538,90 +535,71 @@ void WasmStackEmitter::emitTruncOp(Operation *srcOp, bool isSigned) {
   Location loc = srcOp->getLoc();
   Value input = srcOp->getOperand(0);
   Value result = srcOp->getResult(0);
-  Type inputType = input.getType();
-  Type resultType = result.getType();
+  Type in = input.getType();
+  Type out = result.getType();
 
   if (!emitOperand(input))
     return;
 
-  // Emit saturating (non-trapping) truncation instructions.
-  // arith.fptosi/fptoui have undefined behavior for out-of-range values,
-  // so saturating is a valid and safer lowering than trapping.
-  if (resultType.isInteger(32)) {
-    if (inputType.isF32()) {
-      if (isSigned)
-        I32TruncSatF32SOp::create(builder, loc, inputType, resultType);
-      else
-        I32TruncSatF32UOp::create(builder, loc, inputType, resultType);
-    } else if (inputType.isF64()) {
-      if (isSigned)
-        I32TruncSatF64SOp::create(builder, loc, inputType, resultType);
-      else
-        I32TruncSatF64UOp::create(builder, loc, inputType, resultType);
-    }
-  } else if (resultType.isInteger(64)) {
-    if (inputType.isF32()) {
-      if (isSigned)
-        I64TruncSatF32SOp::create(builder, loc, inputType, resultType);
-      else
-        I64TruncSatF32UOp::create(builder, loc, inputType, resultType);
-    } else if (inputType.isF64()) {
-      if (isSigned)
-        I64TruncSatF64SOp::create(builder, loc, inputType, resultType);
-      else
-        I64TruncSatF64UOp::create(builder, loc, inputType, resultType);
-    }
-  }
+  // arith.fptosi/fptoui have undefined behavior for out-of-range values, so
+  // saturating truncation is a valid and safer lowering than trapping.
+  if (out.isInteger(32) && in.isF32())
+    createSignedOrUnsigned<I32TruncSatF32SOp, I32TruncSatF32UOp>(loc, isSigned,
+                                                                 in, out);
+  else if (out.isInteger(32) && in.isF64())
+    createSignedOrUnsigned<I32TruncSatF64SOp, I32TruncSatF64UOp>(loc, isSigned,
+                                                                 in, out);
+  else if (out.isInteger(64) && in.isF32())
+    createSignedOrUnsigned<I64TruncSatF32SOp, I64TruncSatF32UOp>(loc, isSigned,
+                                                                 in, out);
+  else if (out.isInteger(64) && in.isF64())
+    createSignedOrUnsigned<I64TruncSatF64SOp, I64TruncSatF64UOp>(loc, isSigned,
+                                                                 in, out);
   materializeResult(loc, result);
+}
+
+template <typename Op>
+void WasmStackEmitter::createMemoryAccess(Location loc, Type type,
+                                          unsigned alignment) {
+  Op::create(builder, loc, builder.getI32IntegerAttr(0),
+             builder.getI32IntegerAttr(alignment), TypeAttr::get(type));
 }
 
 void WasmStackEmitter::emitLoad(wami::LoadOp loadOp) {
   Location loc = loadOp.getLoc();
-  Value addr = loadOp.getAddress();
   Value result = loadOp.getResult();
-  Type resultType = result.getType();
+  Type type = result.getType();
 
-  if (!emitOperand(addr))
+  if (!emitOperand(loadOp.getAddress()))
     return;
 
-  if (resultType.isInteger(32)) {
-    I32LoadOp::create(builder, loc, builder.getI32IntegerAttr(0),
-                      builder.getI32IntegerAttr(4), TypeAttr::get(resultType));
-  } else if (resultType.isInteger(64)) {
-    I64LoadOp::create(builder, loc, builder.getI32IntegerAttr(0),
-                      builder.getI32IntegerAttr(8), TypeAttr::get(resultType));
-  } else if (resultType.isF32()) {
-    F32LoadOp::create(builder, loc, builder.getI32IntegerAttr(0),
-                      builder.getI32IntegerAttr(4), TypeAttr::get(resultType));
-  } else if (resultType.isF64()) {
-    F64LoadOp::create(builder, loc, builder.getI32IntegerAttr(0),
-                      builder.getI32IntegerAttr(8), TypeAttr::get(resultType));
-  }
+  if (type.isInteger(32))
+    createMemoryAccess<I32LoadOp>(loc, type, 4);
+  else if (type.isInteger(64))
+    createMemoryAccess<I64LoadOp>(loc, type, 8);
+  else if (type.isF32())
+    createMemoryAccess<F32LoadOp>(loc, type, 4);
+  else if (type.isF64())
+    createMemoryAccess<F64LoadOp>(loc, type, 8);
   materializeResult(loc, result);
 }
 
 void WasmStackEmitter::emitStore(wami::StoreOp storeOp) {
   Location loc = storeOp.getLoc();
-  Value addr = storeOp.getAddress();
   Value value = storeOp.getValue();
-  Type valueType = value.getType();
+  Type type = value.getType();
 
-  if (!emitOperand(addr) || !emitOperand(value))
+  if (!emitOperand(storeOp.getAddress()) || !emitOperand(value))
     return;
 
-  if (valueType.isInteger(32)) {
-    I32StoreOp::create(builder, loc, builder.getI32IntegerAttr(0),
-                       builder.getI32IntegerAttr(4), TypeAttr::get(valueType));
-  } else if (valueType.isInteger(64)) {
-    I64StoreOp::create(builder, loc, builder.getI32IntegerAttr(0),
-                       builder.getI32IntegerAttr(8), TypeAttr::get(valueType));
-  } else if (valueType.isF32()) {
-    F32StoreOp::create(builder, loc, builder.getI32IntegerAttr(0),
-                       builder.getI32IntegerAttr(4), TypeAttr::get(valueType));
-  } else if (valueType.isF64()) {
-    F64StoreOp::create(builder, loc, builder.getI32IntegerAttr(0),
-                       builder.getI32IntegerAttr(8), TypeAttr::get(valueType));
-  }
+  if (type.isInteger(32))
+    createMemoryAccess<I32StoreOp>(loc, type, 4);
+  else if (type.isInteger(64))
+    createMemoryAccess<I64StoreOp>(loc, type, 8);
+  else if (type.isF32())
+    createMemoryAccess<F32StoreOp>(loc, type, 4);
+  else if (type.isF64())
+    createMemoryAccess<F64StoreOp>(loc, type, 8);
 }
 
 void WasmStackEmitter::emitGlobalGet(wasmssa::GlobalGetOp globalGetOp) {

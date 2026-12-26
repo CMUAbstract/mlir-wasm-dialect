@@ -75,9 +75,8 @@ private:
   ControlFrame *findLabelFrame(StringRef label);
 
   LogicalResult verifyStackOp(Operation *op);
-  LogicalResult verifyBlockLike(Operation *op, StringRef label,
-                                ArrayAttr paramTypes, ArrayAttr resultTypes,
-                                Region &body, bool isLoop);
+  template <typename BlockLikeOp>
+  LogicalResult verifyBlockLike(BlockLikeOp op, bool isLoop);
   LogicalResult verifyIf(IfOp op);
   LogicalResult verifyBr(BrOp op);
   LogicalResult verifyBrIf(BrIfOp op);
@@ -246,15 +245,9 @@ LogicalResult StackVerifier::verifyStackOp(Operation *op) {
   currentOp = op;
   return llvm::TypeSwitch<Operation *, LogicalResult>(op)
       .Case([&](BlockOp block) {
-        return verifyBlockLike(block, block.getLabel(), block.getParamTypes(),
-                               block.getResultTypes(), block.getBody(),
-                               /*isLoop=*/false);
+        return verifyBlockLike(block, /*isLoop=*/false);
       })
-      .Case([&](LoopOp loop) {
-        return verifyBlockLike(loop, loop.getLabel(), loop.getParamTypes(),
-                               loop.getResultTypes(), loop.getBody(),
-                               /*isLoop=*/true);
-      })
+      .Case([&](LoopOp loop) { return verifyBlockLike(loop, /*isLoop=*/true); })
       .Case([&](IfOp ifOp) { return verifyIf(ifOp); })
       .Case([&](BrOp br) { return verifyBr(br); })
       .Case([&](BrIfOp brIf) { return verifyBrIf(brIf); })
@@ -283,16 +276,14 @@ LogicalResult StackVerifier::verifyStackOp(Operation *op) {
       .Default([](Operation *) { return success(); });
 }
 
-LogicalResult StackVerifier::verifyBlockLike(Operation *op, StringRef label,
-                                             ArrayAttr paramTypes,
-                                             ArrayAttr resultTypes,
-                                             Region &body, bool isLoop) {
-  SmallVector<Type> params = typesOf(paramTypes);
-  SmallVector<Type> results = typesOf(resultTypes);
+template <typename BlockLikeOp>
+LogicalResult StackVerifier::verifyBlockLike(BlockLikeOp op, bool isLoop) {
+  SmallVector<Type> params = typesOf(op.getParamTypes());
+  SmallVector<Type> results = typesOf(op.getResultTypes());
   if (failed(popValues(params)))
     return failure();
-  return verifyFrame(op, label, params, isLoop ? params : results, results,
-                     body);
+  return verifyFrame(op, op.getLabel(), params, isLoop ? params : results,
+                     results, op.getBody());
 }
 
 LogicalResult StackVerifier::verifyIf(IfOp op) {

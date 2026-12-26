@@ -42,21 +42,20 @@ inline FunctionType toWasmStackFunctionType(MLIRContext *ctx, TypeRange inputs,
                            llvm::map_to_vector(results, convert));
 }
 
-/// Emit a WasmStack constant op from a typed attribute.
-/// Supports i32/i64/f32/f64 constants.
+/// Fails for attribute types other than i32/i64/f32/f64.
 inline LogicalResult emitWasmStackConst(OpBuilder &builder, Location loc,
                                         TypedAttr valueAttr) {
   if (auto intAttr = dyn_cast<IntegerAttr>(valueAttr)) {
     unsigned bitWidth = intAttr.getType().getIntOrFloatBitWidth();
     if (bitWidth == 32) {
-      wasmstack::I32ConstOp::create(
+      I32ConstOp::create(
           builder, loc,
           builder.getI32IntegerAttr(static_cast<int32_t>(intAttr.getInt())));
       return success();
     }
     if (bitWidth == 64) {
-      wasmstack::I64ConstOp::create(
-          builder, loc, builder.getI64IntegerAttr(intAttr.getInt()));
+      I64ConstOp::create(builder, loc,
+                         builder.getI64IntegerAttr(intAttr.getInt()));
       return success();
     }
     return failure();
@@ -64,14 +63,14 @@ inline LogicalResult emitWasmStackConst(OpBuilder &builder, Location loc,
 
   if (auto floatAttr = dyn_cast<FloatAttr>(valueAttr)) {
     if (floatAttr.getType().isF32()) {
-      wasmstack::F32ConstOp::create(builder, loc,
-                                    builder.getF32FloatAttr(static_cast<float>(
-                                        floatAttr.getValueAsDouble())));
+      F32ConstOp::create(builder, loc,
+                         builder.getF32FloatAttr(
+                             static_cast<float>(floatAttr.getValueAsDouble())));
       return success();
     }
     if (floatAttr.getType().isF64()) {
-      wasmstack::F64ConstOp::create(
-          builder, loc, builder.getF64FloatAttr(floatAttr.getValueAsDouble()));
+      F64ConstOp::create(builder, loc,
+                         builder.getF64FloatAttr(floatAttr.getValueAsDouble()));
       return success();
     }
     return failure();

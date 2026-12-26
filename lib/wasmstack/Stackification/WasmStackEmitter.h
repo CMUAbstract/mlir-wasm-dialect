@@ -115,14 +115,18 @@ private:
   template <typename DstOp> void emitCastOp(Operation *op);
 
   /// Lowers wasmssa.local_get/local_set/local_tee to DstOp.
-  template <typename DstOp>
-  void emitSourceLocalAccess(Operation *op, StringRef dstMnemonic);
+  template <typename DstOp> void emitSourceLocalAccess(Operation *op);
 
   void emitConst(wasmssa::ConstOp constOp);
   void emitSelect(wami::SelectOp selectOp);
   void emitUnrealizedCast(UnrealizedConversionCastOp castOp);
   void emitConvertOp(Operation *srcOp, bool isSigned);
   void emitTruncOp(Operation *srcOp, bool isSigned);
+  template <typename SignedOp, typename UnsignedOp>
+  void createSignedOrUnsigned(Location loc, bool isSigned, Type inputType,
+                              Type resultType);
+  template <typename Op>
+  void createMemoryAccess(Location loc, Type type, unsigned alignment);
   void emitLoad(wami::LoadOp loadOp);
   void emitStore(wami::StoreOp storeOp);
   void emitGlobalGet(wasmssa::GlobalGetOp globalGetOp);

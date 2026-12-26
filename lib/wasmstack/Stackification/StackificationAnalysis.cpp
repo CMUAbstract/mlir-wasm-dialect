@@ -36,13 +36,11 @@ static DepInfo queryDependencies(Operation *op) {
     return info;
   }
 
-  // Memory loads.
   if (isa<wami::LoadOp>(op)) {
     info.readsMemory = true;
     return info;
   }
 
-  // Memory stores - both write memory and have side effects.
   if (isa<wami::StoreOp>(op)) {
     info.writesMemory = true;
     info.hasSideEffects = true;
@@ -55,7 +53,6 @@ static DepInfo queryDependencies(Operation *op) {
     return info;
   }
 
-  // Calls conservatively read/write memory and have side effects.
   if (isa<wasmssa::FuncCallOp>(op)) {
     info.hasSideEffects = true;
     info.readsMemory = true;
@@ -70,7 +67,6 @@ static DepInfo queryDependencies(Operation *op) {
     return info;
   }
 
-  // Use memory effects interface when available.
   if (auto effectIface = dyn_cast<MemoryEffectOpInterface>(op)) {
     SmallVector<MemoryEffects::EffectInstance, 4> effects;
     effectIface.getEffects(effects);

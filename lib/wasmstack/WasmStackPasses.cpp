@@ -175,16 +175,17 @@ LogicalResult ConvertToWasmStack::convertFunction(wasmssa::FuncOp funcOp,
 
   unsigned numParams = allocator.getNumParams();
   unsigned numLocals = allocator.getNumLocals();
-  std::string stats =
-      llvm::formatv("values-needing-locals={0}, values-needing-tee={1}, "
-                    "introduced-locals={2} (params={3}, total-locals={4})",
-                    plan.getLocalOrder().size(), plan.getTeeOrder().size(),
-                    numLocals - numParams, numParams, numLocals)
-          .str();
+  auto stats = [&] {
+    return llvm::formatv("values-needing-locals={0}, values-needing-tee={1}, "
+                         "introduced-locals={2} (params={3}, total-locals={4})",
+                         plan.getLocalOrder().size(), plan.getTeeOrder().size(),
+                         numLocals - numParams, numParams, numLocals)
+        .str();
+  };
   LLVM_DEBUG(llvm::dbgs() << "convert-to-wasmstack: @" << funcOp.getSymName()
-                          << " " << stats << "\n");
+                          << " " << stats() << "\n");
   if (emitStats)
-    funcOp.emitRemark() << "stackification stats: " << stats;
+    funcOp.emitRemark() << "stackification stats: " << stats();
 
   OpBuilder::InsertionGuard guard(builder);
   if (failed(WasmStackEmitter(builder, allocator, plan).emitFunction(funcOp)))

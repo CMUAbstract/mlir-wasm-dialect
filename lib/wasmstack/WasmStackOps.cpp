@@ -197,5 +197,7 @@ static LogicalResult verifyResumeHandlers(Operation *op, ArrayAttr handlers) {
   return success();
 }
 
+// Included last: the generated definitions of br/br_if and
+// resume/resume_throw call the static helpers above.
 #define GET_OP_CLASSES
 #include "wasmstack/WasmStackOps.cpp.inc"
