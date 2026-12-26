@@ -324,7 +324,10 @@ LogicalResult ConvertToWasmStack::convertModule(mlir::ModuleOp module) {
                   !dataSegments.empty() || !typeFuncs.empty() ||
                   !typeConts.empty() || !tags.empty() || !dataObjects.empty() ||
                   !funcAliases.empty();
-  if (!hasInput)
+  // An empty module is a translation unit without definitions, for which the
+  // linker still expects an object file.
+  bool isEmptyUnit = module.getBody()->empty();
+  if (!hasInput && !isEmptyUnit)
     return success();
 
   RuntimeRequirements needs = collectRuntimeRequirements(module);
