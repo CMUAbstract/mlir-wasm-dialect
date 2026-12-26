@@ -18,7 +18,6 @@
 
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/StringMap.h"
-#include "llvm/ADT/StringSet.h"
 #include "llvm/ADT/Twine.h"
 
 namespace mlir::coro {
@@ -711,15 +710,11 @@ CoroWAMILowering::lowerIntrinsicCalls(ArrayRef<IntrinsicCall> calls) {
   return failure(anyLoweringFailed);
 }
 
-static void eraseUnusedCoroImports(ModuleOp module) {
-  llvm::StringSet<> usedCallees;
-  module.walk([&](wasmssa::FuncCallOp callOp) {
-    usedCallees.insert(callOp.getCallee());
-  });
+static void eraseUnusedIntrinsicImports(ModuleOp module) {
   for (wasmssa::FuncImportOp importOp :
        llvm::make_early_inc_range(module.getOps<wasmssa::FuncImportOp>())) {
-    if (importOp.getSymName().starts_with("coro.") &&
-        !usedCallees.contains(importOp.getSymName()))
+    if (isCoroIntrinsicSymbol(importOp.getSymName()) &&
+        SymbolTable::symbolKnownUseEmpty(importOp, module))
       importOp.erase();
   }
 }
@@ -750,7 +745,7 @@ struct CoroToWAMI final : impl::CoroToWAMIBase<CoroToWAMI> {
 
     for (auto [callOp, intrinsic] : intrinsicCalls)
       callOp.erase();
-    eraseUnusedCoroImports(module);
+    eraseUnusedIntrinsicImports(module);
   }
 };
 } // namespace
