@@ -636,7 +636,7 @@ wasmstack.module @if_else_wrong_result {
 wasmstack.module @if_missing_else_with_result {
   wasmstack.func @no_else_result : (i32) -> i32 {
     wasmstack.local.get 0 : i32
-    // expected-error @+1 {{if without else cannot produce results}}
+    // expected-error @+1 {{if without else requires matching parameter and result types}}
     wasmstack.if : ([]) -> [i32] then {
       wasmstack.i32.const 1
     }
