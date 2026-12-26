@@ -117,7 +117,7 @@ wasmstack.module @br_if_missing_values {
     wasmstack.block @exit : ([]) -> [i32] {
       // Only have condition, no result value
       wasmstack.i32.const 1
-      // expected-error @+1 {{insufficient values for conditional branch}}
+      // expected-error @+1 {{stack underflow: expected 'i32'}}
       wasmstack.br_if @exit
       wasmstack.i32.const 0
     }

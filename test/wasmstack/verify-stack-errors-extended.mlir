@@ -128,7 +128,7 @@ wasmstack.module @br_if_no_condition {
   wasmstack.func @missing_condition : () -> i32 {
     wasmstack.block @exit : ([]) -> [i32] {
       wasmstack.i32.const 42  // value for branch
-      // expected-error @+1 {{insufficient values for conditional branch: need 1 but only have 0}}
+      // expected-error @+1 {{stack underflow: expected 'i32'}}
       wasmstack.br_if @exit
       wasmstack.i32.const 0
     }
@@ -143,7 +143,7 @@ wasmstack.module @br_if_wrong_value_type {
     wasmstack.block @exit : ([]) -> [i32] {
       wasmstack.f32.const 1.0  // wrong type for i32 block result
       wasmstack.i32.const 1    // condition
-      // expected-error @+1 {{conditional branch type mismatch at index 0: expected 'i32' but got 'f32'}}
+      // expected-error @+1 {{type mismatch: expected 'i32' but got 'f32'}}
       wasmstack.br_if @exit
       wasmstack.i32.const 0
     }

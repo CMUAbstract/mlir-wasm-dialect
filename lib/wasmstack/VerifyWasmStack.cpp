@@ -319,18 +319,9 @@ LogicalResult StackVerifier::verifyBrIf(BrIfOp op) {
   if (!frame)
     return op.emitError("branch target '") << op.getTarget() << "' not found";
 
-  ArrayRef<Type> branchTypes = frame->branchTypes;
-  if (heightInFrame() < branchTypes.size())
-    return op.emitError("insufficient values for conditional branch: need ")
-           << branchTypes.size() << " but only have " << heightInFrame();
-
-  ArrayRef<Type> actual =
-      ArrayRef<Type>(valueStack).take_back(branchTypes.size());
-  for (size_t i = 0; i < branchTypes.size(); ++i)
-    if (!isSubtype(actual[i], branchTypes[i]))
-      return op.emitError("conditional branch type mismatch at index ")
-             << i << ": expected " << branchTypes[i] << " but got "
-             << actual[i];
+  if (failed(popValues(frame->branchTypes)))
+    return failure();
+  llvm::append_range(valueStack, frame->branchTypes);
   return success();
 }
 
