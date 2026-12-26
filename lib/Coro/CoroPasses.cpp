@@ -65,26 +65,6 @@ struct KindUsage {
   SmallVector<Type> resumePayloadTypes;
 };
 
-struct RuntimeSlot {
-  int64_t handleId = 0;
-  FlatSymbolRefAttr srcContType;
-  FlatSymbolRefAttr resumeContType;
-  FlatSymbolRefAttr stateGlobal;
-  FlatSymbolRefAttr contGlobal;
-  SmallVector<Type> expectedResumeArgs;
-  SmallVector<Type> expectedResumePayloads;
-  std::string kind;
-  std::string implSym;
-};
-
-struct KindRuntimeInfo {
-  FlatSymbolRefAttr tagSym;
-  FlatSymbolRefAttr helperSym;
-  FlatSymbolRefAttr resumeContType;
-  SmallVector<Type> resumeArgTypes;
-  SmallVector<Type> payloadTypes;
-};
-
 constexpr StringLiteral implSymbolPrefix("coro.impl.");
 
 /// Parses `coro.<op>.<kind>`.
@@ -142,394 +122,6 @@ static std::string sanitizeSymbolPiece(StringRef raw) {
   if (out.empty())
     out = "anon";
   return out;
-}
-
-static Type parseWamiTypeOrEmit(Operation *at, StringRef typeText) {
-  Type parsed = mlir::parseType(typeText, at->getContext());
-  if (parsed)
-    return parsed;
-  at->emitError("failed to parse generated WAMI type: ") << typeText;
-  return Type();
-}
-
-static Type buildContValueTypeOrEmit(Operation *at, FlatSymbolRefAttr contType,
-                                     bool nullable) {
-  std::string text = ("!wami.cont<@" + contType.getValue().str() +
-                      (nullable ? ", true>" : ">"));
-  return parseWamiTypeOrEmit(at, text);
-}
-
-static FailureOr<FlatSymbolRefAttr>
-ensureWamiTypeFunc(ModuleOp module, Operation *diagOp, StringRef symName,
-                   FunctionType type, OpBuilder &moduleBuilder) {
-  Operation *existing = SymbolTable::lookupSymbolIn(module, symName);
-  if (existing) {
-    if (existing->getName().getStringRef() != "wami.type.func")
-      return diagOp->emitError("symbol @")
-             << symName << " already exists and is not wami.type.func";
-
-    auto existingType = existing->getAttrOfType<TypeAttr>("type");
-    if (!existingType || existingType.getValue() != type)
-      return diagOp->emitError("symbol @")
-             << symName << " has mismatched wami.type.func signature";
-    return FlatSymbolRefAttr::get(module.getContext(), symName);
-  }
-
-  OperationState state(diagOp->getLoc(), "wami.type.func");
-  state.addAttribute("sym_name", moduleBuilder.getStringAttr(symName));
-  state.addAttribute("type", TypeAttr::get(type));
-  moduleBuilder.create(state);
-  return FlatSymbolRefAttr::get(module.getContext(), symName);
-}
-
-static FailureOr<FlatSymbolRefAttr>
-ensureWamiTypeCont(ModuleOp module, Operation *diagOp, StringRef symName,
-                   FlatSymbolRefAttr funcTypeRef, OpBuilder &moduleBuilder) {
-  Operation *existing = SymbolTable::lookupSymbolIn(module, symName);
-  if (existing) {
-    if (existing->getName().getStringRef() != "wami.type.cont")
-      return diagOp->emitError("symbol @")
-             << symName << " already exists and is not wami.type.cont";
-
-    auto existingRef = existing->getAttrOfType<FlatSymbolRefAttr>("func_type");
-    if (!existingRef || existingRef != funcTypeRef)
-      return diagOp->emitError("symbol @")
-             << symName << " has mismatched wami.type.cont func_type";
-    return FlatSymbolRefAttr::get(module.getContext(), symName);
-  }
-
-  OperationState state(diagOp->getLoc(), "wami.type.cont");
-  state.addAttribute("sym_name", moduleBuilder.getStringAttr(symName));
-  state.addAttribute("func_type", funcTypeRef);
-  moduleBuilder.create(state);
-  return FlatSymbolRefAttr::get(module.getContext(), symName);
-}
-
-static FailureOr<FlatSymbolRefAttr>
-ensureWamiTag(ModuleOp module, Operation *diagOp, StringRef symName,
-              FunctionType tagType, OpBuilder &moduleBuilder) {
-  Operation *existing = SymbolTable::lookupSymbolIn(module, symName);
-  if (existing) {
-    if (existing->getName().getStringRef() != "wami.tag")
-      return diagOp->emitError("symbol @")
-             << symName << " already exists and is not wami.tag";
-
-    auto existingType = existing->getAttrOfType<TypeAttr>("type");
-    if (!existingType || existingType.getValue() != tagType)
-      return diagOp->emitError("symbol @")
-             << symName << " has mismatched wami.tag signature";
-    return FlatSymbolRefAttr::get(module.getContext(), symName);
-  }
-
-  OperationState state(diagOp->getLoc(), "wami.tag");
-  state.addAttribute("sym_name", moduleBuilder.getStringAttr(symName));
-  state.addAttribute("type", TypeAttr::get(tagType));
-  moduleBuilder.create(state);
-  return FlatSymbolRefAttr::get(module.getContext(), symName);
-}
-
-static FailureOr<FlatSymbolRefAttr>
-ensureContTypeForBoundPrefix(ModuleOp module, Operation *diagOp, StringRef kind,
-                             FunctionType implType, unsigned boundPrefix,
-                             OpBuilder &moduleBuilder) {
-  if (boundPrefix > implType.getNumInputs())
-    return diagOp->emitError(
-        "bound argument count exceeds implementation arity");
-
-  SmallVector<Type> dstInputs;
-  dstInputs.append(implType.getInputs().begin() + boundPrefix,
-                   implType.getInputs().end());
-  SmallVector<Type> dstResults(implType.getResults().begin(),
-                               implType.getResults().end());
-  auto dstFuncType =
-      FunctionType::get(module.getContext(), dstInputs, dstResults);
-
-  std::string kindPart = sanitizeSymbolPiece(kind);
-  std::string ftSym = ("coro_ft_" + kindPart + "_b" + Twine(boundPrefix)).str();
-  std::string ctSym = ("coro_ct_" + kindPart + "_b" + Twine(boundPrefix)).str();
-
-  FailureOr<FlatSymbolRefAttr> ftRef =
-      ensureWamiTypeFunc(module, diagOp, ftSym, dstFuncType, moduleBuilder);
-  if (failed(ftRef))
-    return failure();
-
-  return ensureWamiTypeCont(module, diagOp, ctSym, *ftRef, moduleBuilder);
-}
-
-static std::string buildResumeHelperSymbolForKind(StringRef kind) {
-  return "coro.rt.resume." + sanitizeSymbolPiece(kind);
-}
-
-static Value createI32Const(OpBuilder &b, Location loc, int32_t value) {
-  return wasmssa::ConstOp::create(b, loc, b.getI32IntegerAttr(value));
-}
-
-static Value createI64Const(OpBuilder &b, Location loc, int64_t value) {
-  return wasmssa::ConstOp::create(b, loc, b.getI64IntegerAttr(value));
-}
-
-static Value createWasmssaEq(OpBuilder &b, Location loc, Value lhs, Value rhs) {
-  OperationState state(loc, "wasmssa.eq");
-  state.addOperands({lhs, rhs});
-  state.addTypes(b.getI32Type());
-  Operation *op = b.create(state);
-  return op->getResult(0);
-}
-
-static Value createWasmssaEqz(OpBuilder &b, Location loc, Value value) {
-  OperationState state(loc, "wasmssa.eqz");
-  state.addOperands(value);
-  state.addTypes(b.getI32Type());
-  Operation *op = b.create(state);
-  return op->getResult(0);
-}
-
-static Value createWamiSelect(OpBuilder &b, Location loc, Value trueValue,
-                              Value falseValue, Value condition) {
-  OperationState state(loc, "wami.select");
-  state.addOperands({trueValue, falseValue, condition});
-  state.addTypes(trueValue.getType());
-  Operation *op = b.create(state);
-  return op->getResult(0);
-}
-
-static FailureOr<Value> createWasmssaRefNull(Operation *diagOp, OpBuilder &b,
-                                             Type type) {
-  OperationState state(diagOp->getLoc(), "wasmssa.ref_null");
-  state.addTypes(type);
-  Operation *op = b.create(state);
-  if (!op)
-    return failure();
-  return op->getResult(0);
-}
-
-static FailureOr<Value> createWamiRefNull(Operation *diagOp, OpBuilder &b,
-                                          Type type) {
-  OperationState state(diagOp->getLoc(), "wami.ref.null");
-  state.addTypes(type);
-  Operation *op = b.create(state);
-  if (!op)
-    return failure();
-  return op->getResult(0);
-}
-
-static FailureOr<Value> createWasmssaLocalGet(Operation *diagOp, OpBuilder &b,
-                                              Value localRef) {
-  auto localRefType = dyn_cast<wasmssa::LocalRefType>(localRef.getType());
-  if (!localRefType)
-    return diagOp->emitError("expected wasmssa local reference type");
-
-  OperationState state(diagOp->getLoc(), "wasmssa.local_get");
-  state.addOperands(localRef);
-  state.addTypes(localRefType.getElementType());
-  Operation *op = b.create(state);
-  if (!op)
-    return failure();
-  return op->getResult(0);
-}
-
-static FailureOr<Value> createWasmssaGlobalGet(Operation *diagOp, OpBuilder &b,
-                                               StringRef globalSym,
-                                               Type resultType) {
-  OperationState state(diagOp->getLoc(), "wasmssa.global_get");
-  state.addAttribute("global",
-                     FlatSymbolRefAttr::get(b.getContext(), globalSym));
-  state.addTypes(resultType);
-  Operation *op = b.create(state);
-  if (!op)
-    return failure();
-  return op->getResult(0);
-}
-
-static LogicalResult createWasmssaGlobalSet(Operation *diagOp, OpBuilder &b,
-                                            StringRef globalSym, Value value) {
-  OperationState state(diagOp->getLoc(), "wasmssa.global_set");
-  state.addAttribute("global",
-                     FlatSymbolRefAttr::get(b.getContext(), globalSym));
-  state.addOperands(value);
-  Operation *op = b.create(state);
-  if (!op)
-    return diagOp->emitError("failed to create wasmssa.global_set");
-  return success();
-}
-
-static FailureOr<SmallVector<Value>>
-createWasmssaCall(Operation *diagOp, OpBuilder &b, StringRef callee,
-                  TypeRange resultTypes, ValueRange operands) {
-  OperationState state(diagOp->getLoc(), "wasmssa.call");
-  state.addAttribute("callee", FlatSymbolRefAttr::get(b.getContext(), callee));
-  state.addOperands(operands);
-  state.addTypes(resultTypes);
-  Operation *op = b.create(state);
-  if (!op)
-    return failure();
-  return SmallVector<Value>(op->getResults().begin(), op->getResults().end());
-}
-
-static FailureOr<FlatSymbolRefAttr>
-ensureI32MutableGlobal(ModuleOp module, Operation *diagOp, StringRef symName,
-                       OpBuilder &moduleBuilder) {
-  if (Operation *existing = SymbolTable::lookupSymbolIn(module, symName)) {
-    if (existing->getName().getStringRef() != "wasmssa.global")
-      return diagOp->emitError("symbol @")
-             << symName << " already exists and is not wasmssa.global";
-    auto typeAttr = existing->getAttrOfType<TypeAttr>("type");
-    if (!typeAttr || !typeAttr.getValue().isInteger(32))
-      return diagOp->emitError("symbol @")
-             << symName << " has mismatched global type";
-    if (!existing->hasAttr("isMutable"))
-      return diagOp->emitError("symbol @") << symName << " must be mutable";
-    return FlatSymbolRefAttr::get(module.getContext(), symName);
-  }
-
-  auto global = wasmssa::GlobalOp::create(
-      moduleBuilder, diagOp->getLoc(), moduleBuilder.getStringAttr(symName),
-      TypeAttr::get(moduleBuilder.getI32Type()), moduleBuilder.getUnitAttr(),
-      /*exported=*/nullptr);
-
-  OpBuilder::InsertionGuard guard(moduleBuilder);
-  Block *initBlock = moduleBuilder.createBlock(&global.getInitializer());
-  OpBuilder initBuilder = OpBuilder::atBlockBegin(initBlock);
-  Value zero = createI32Const(initBuilder, diagOp->getLoc(), 0);
-  wasmssa::ReturnOp::create(initBuilder, diagOp->getLoc(), zero);
-  return FlatSymbolRefAttr::get(module.getContext(), symName);
-}
-
-static FailureOr<FlatSymbolRefAttr>
-ensureNullableContMutableGlobal(ModuleOp module, Operation *diagOp,
-                                StringRef symName, Type contNullableType,
-                                OpBuilder &moduleBuilder) {
-  if (Operation *existing = SymbolTable::lookupSymbolIn(module, symName)) {
-    if (existing->getName().getStringRef() != "wasmssa.global")
-      return diagOp->emitError("symbol @")
-             << symName << " already exists and is not wasmssa.global";
-    auto typeAttr = existing->getAttrOfType<TypeAttr>("type");
-    if (!typeAttr || typeAttr.getValue() != contNullableType)
-      return diagOp->emitError("symbol @")
-             << symName << " has mismatched continuation global type";
-    if (!existing->hasAttr("isMutable"))
-      return diagOp->emitError("symbol @") << symName << " must be mutable";
-    return FlatSymbolRefAttr::get(module.getContext(), symName);
-  }
-
-  auto global = wasmssa::GlobalOp::create(
-      moduleBuilder, diagOp->getLoc(), moduleBuilder.getStringAttr(symName),
-      TypeAttr::get(contNullableType), moduleBuilder.getUnitAttr(),
-      /*exported=*/nullptr);
-
-  OpBuilder::InsertionGuard guard(moduleBuilder);
-  Block *initBlock = moduleBuilder.createBlock(&global.getInitializer());
-  OpBuilder initBuilder = OpBuilder::atBlockBegin(initBlock);
-  FailureOr<Value> initNull =
-      createWasmssaRefNull(diagOp, initBuilder, contNullableType);
-  if (failed(initNull))
-    return failure();
-  wasmssa::ReturnOp::create(initBuilder, diagOp->getLoc(), *initNull);
-  return FlatSymbolRefAttr::get(module.getContext(), symName);
-}
-
-static FailureOr<FlatSymbolRefAttr>
-ensureCoroResumeHelper(ModuleOp module, Operation *diagOp, StringRef kind,
-                       FlatSymbolRefAttr resumeContTypeRef,
-                       ArrayRef<Type> resumeArgTypes,
-                       ArrayRef<Type> payloadTypes, FlatSymbolRefAttr tagSym,
-                       OpBuilder &moduleBuilder) {
-  Type contNullableType =
-      buildContValueTypeOrEmit(diagOp, resumeContTypeRef, /*nullable=*/true);
-  if (!contNullableType)
-    return failure();
-
-  SmallVector<Type> helperInputs;
-  helperInputs.push_back(contNullableType);
-  helperInputs.append(resumeArgTypes.begin(), resumeArgTypes.end());
-  SmallVector<Type> helperResults;
-  helperResults.push_back(moduleBuilder.getI32Type());
-  helperResults.push_back(contNullableType);
-  helperResults.append(payloadTypes.begin(), payloadTypes.end());
-  auto helperType =
-      FunctionType::get(module.getContext(), helperInputs, helperResults);
-
-  std::string helperSym = buildResumeHelperSymbolForKind(kind);
-  if (Operation *existing = SymbolTable::lookupSymbolIn(module, helperSym)) {
-    if (existing->getName().getStringRef() != "wasmssa.func")
-      return diagOp->emitError("symbol @")
-             << helperSym << " already exists and is not wasmssa.func";
-    auto existingFunc = cast<wasmssa::FuncOp>(existing);
-    if (existingFunc.getFunctionType() != helperType)
-      return diagOp->emitError("symbol @")
-             << helperSym << " has mismatched helper signature";
-    return FlatSymbolRefAttr::get(module.getContext(), helperSym);
-  }
-
-  auto helperFunc = wasmssa::FuncOp::create(moduleBuilder, diagOp->getLoc(),
-                                            helperSym, helperType);
-  Block *entry = helperFunc.addEntryBlock();
-  OpBuilder entryBuilder = OpBuilder::atBlockBegin(entry);
-
-  SmallVector<Value> helperArgs;
-  helperArgs.reserve(entry->getNumArguments());
-  for (BlockArgument argRef : entry->getArguments()) {
-    FailureOr<Value> argVal =
-        createWasmssaLocalGet(diagOp, entryBuilder, argRef);
-    if (failed(argVal))
-      return failure();
-    helperArgs.push_back(*argVal);
-  }
-  if (helperArgs.empty())
-    return diagOp->emitError("internal error: helper missing continuation arg");
-
-  Value contValue = helperArgs.front();
-  ArrayRef<Value> resumeArgs(helperArgs.begin() + 1, helperArgs.end());
-
-  Block *onSuspend = new Block();
-  for (Type payloadType : payloadTypes)
-    onSuspend->addArgument(payloadType, diagOp->getLoc());
-  onSuspend->addArgument(contNullableType, diagOp->getLoc());
-  helperFunc.getBody().push_back(onSuspend);
-
-  OperationState blockState(diagOp->getLoc(), "wasmssa.block");
-  blockState.addRegion();
-  blockState.addSuccessors(onSuspend);
-  Operation *blockOp = entryBuilder.create(blockState);
-  Region &bodyRegion = blockOp->getRegion(0);
-  Block *resumeBlock = new Block();
-  bodyRegion.push_back(resumeBlock);
-  OpBuilder resumeBuilder = OpBuilder::atBlockBegin(resumeBlock);
-
-  ArrayAttr handlers = ArrayAttr::get(
-      module.getContext(),
-      {wami::OnLabelHandlerAttr::get(module.getContext(), tagSym, 0)});
-  OperationState resumeState(diagOp->getLoc(), "wami.resume");
-  resumeState.addOperands(contValue);
-  resumeState.addOperands(resumeArgs);
-  resumeState.addAttribute("cont_type", resumeContTypeRef);
-  resumeState.addAttribute("handlers", handlers);
-  resumeState.addTypes(payloadTypes);
-  Operation *resumeOp = resumeBuilder.create(resumeState);
-
-  Value doneOne = createI32Const(resumeBuilder, diagOp->getLoc(), 1);
-  FailureOr<Value> nullCont =
-      createWamiRefNull(diagOp, resumeBuilder, contNullableType);
-  if (failed(nullCont))
-    return failure();
-
-  SmallVector<Value> completeReturn;
-  completeReturn.push_back(doneOne);
-  completeReturn.push_back(*nullCont);
-  completeReturn.append(resumeOp->getResults().begin(),
-                        resumeOp->getResults().end());
-  wasmssa::ReturnOp::create(resumeBuilder, diagOp->getLoc(), completeReturn);
-
-  OpBuilder suspendBuilder = OpBuilder::atBlockBegin(onSuspend);
-  Value doneZero = createI32Const(suspendBuilder, diagOp->getLoc(), 0);
-  SmallVector<Value> suspendReturn;
-  suspendReturn.push_back(doneZero);
-  suspendReturn.push_back(onSuspend->getArgument(payloadTypes.size()));
-  for (unsigned i = 0; i < payloadTypes.size(); ++i)
-    suspendReturn.push_back(onSuspend->getArgument(i));
-  wasmssa::ReturnOp::create(suspendBuilder, diagOp->getLoc(), suspendReturn);
-
-  return FlatSymbolRefAttr::get(module.getContext(), helperSym);
 }
 
 } // namespace
@@ -745,665 +337,731 @@ public:
 // CoroToWAMI Pass
 //===----------------------------------------------------------------------===//
 
+/// Value of a runtime slot's state global.
+enum class SlotState : int32_t { Empty = 0, Ready = 1, Done = 2, Canceled = 3 };
+
+/// Storage for the coroutine created by one coro.spawn call site.
+struct RuntimeSlot {
+  int64_t handleId = 0;
+  FlatSymbolRefAttr srcContType;
+  FlatSymbolRefAttr resumeContType;
+  FlatSymbolRefAttr stateGlobal;
+  FlatSymbolRefAttr contGlobal;
+  SmallVector<Type> resumeArgTypes;
+  SmallVector<Type> payloadTypes;
+
+  Type getNullableContType() const {
+    return wami::ContType::get(resumeContType.getContext(), resumeContType,
+                               /*nullable=*/true);
+  }
+};
+
+struct KindRuntime {
+  SmallVector<RuntimeSlot, 1> slots;
+  FlatSymbolRefAttr tagSym;
+  FlatSymbolRefAttr helperSym;
+
+  /// The resume signature and continuation type shared by all slots.
+  const RuntimeSlot &signature() const { return slots.front(); }
+};
+
+static Value createI32Const(OpBuilder &b, Location loc, int32_t value) {
+  return wasmssa::ConstOp::create(b, loc, b.getI32IntegerAttr(value));
+}
+
+static Value createSlotStateConst(OpBuilder &b, Location loc, SlotState state) {
+  return createI32Const(b, loc, static_cast<int32_t>(state));
+}
+
+static Value createHandleConst(OpBuilder &b, Location loc,
+                               const RuntimeSlot &slot) {
+  return wasmssa::ConstOp::create(b, loc, b.getI64IntegerAttr(slot.handleId));
+}
+
+static Value emitHandleMatches(OpBuilder &b, Location loc, Value handle,
+                               const RuntimeSlot &slot) {
+  return wasmssa::EqOp::create(b, loc, b.getI32Type(), handle,
+                               createHandleConst(b, loc, slot));
+}
+
+static Value loadSlotState(OpBuilder &b, Location loc,
+                           const RuntimeSlot &slot) {
+  return wasmssa::GlobalGetOp::create(b, loc, b.getI32Type(), slot.stateGlobal);
+}
+
+static Value loadSlotCont(OpBuilder &b, Location loc, const RuntimeSlot &slot) {
+  return wasmssa::GlobalGetOp::create(b, loc, slot.getNullableContType(),
+                                      slot.contGlobal);
+}
+
+static Value createSelect(OpBuilder &b, Location loc, Value trueValue,
+                          Value falseValue, Value condition) {
+  return wami::SelectOp::create(b, loc, trueValue.getType(), trueValue,
+                                falseValue, condition);
+}
+
+/// Returns the op defining @symName, or a null op if the symbol is free. Fails
+/// if the symbol is defined by another kind of op.
+template <typename OpT>
+static FailureOr<OpT> lookupExistingSymbol(ModuleOp module, Operation *diagOp,
+                                           StringRef symName) {
+  Operation *existing = SymbolTable::lookupSymbolIn(module, symName);
+  if (existing && !isa<OpT>(existing))
+    return diagOp->emitError("symbol @")
+           << symName << " already exists and is not "
+           << OpT::getOperationName();
+  return dyn_cast_if_present<OpT>(existing);
+}
+
+static FailureOr<FlatSymbolRefAttr>
+ensureWamiTypeFunc(ModuleOp module, Operation *diagOp, StringRef symName,
+                   FunctionType type, OpBuilder &moduleBuilder) {
+  auto existing =
+      lookupExistingSymbol<wami::TypeFuncOp>(module, diagOp, symName);
+  if (failed(existing))
+    return failure();
+  if (!*existing)
+    wami::TypeFuncOp::create(moduleBuilder, diagOp->getLoc(), symName, type);
+  else if (existing->getType() != type)
+    return diagOp->emitError("symbol @")
+           << symName << " has mismatched wami.type.func signature";
+  return FlatSymbolRefAttr::get(module.getContext(), symName);
+}
+
+static FailureOr<FlatSymbolRefAttr>
+ensureWamiTypeCont(ModuleOp module, Operation *diagOp, StringRef symName,
+                   FlatSymbolRefAttr funcTypeRef, OpBuilder &moduleBuilder) {
+  auto existing =
+      lookupExistingSymbol<wami::TypeContOp>(module, diagOp, symName);
+  if (failed(existing))
+    return failure();
+  if (!*existing)
+    wami::TypeContOp::create(moduleBuilder, diagOp->getLoc(), symName,
+                             funcTypeRef.getValue());
+  else if (existing->getFuncTypeAttr() != funcTypeRef)
+    return diagOp->emitError("symbol @")
+           << symName << " has mismatched wami.type.cont func_type";
+  return FlatSymbolRefAttr::get(module.getContext(), symName);
+}
+
+static FailureOr<FlatSymbolRefAttr>
+ensureWamiTag(ModuleOp module, Operation *diagOp, StringRef symName,
+              FunctionType tagType, OpBuilder &moduleBuilder) {
+  auto existing = lookupExistingSymbol<wami::TagOp>(module, diagOp, symName);
+  if (failed(existing))
+    return failure();
+  if (!*existing)
+    wami::TagOp::create(moduleBuilder, diagOp->getLoc(), symName, tagType,
+                        /*export_name=*/nullptr);
+  else if (existing->getType() != tagType)
+    return diagOp->emitError("symbol @")
+           << symName << " has mismatched wami.tag signature";
+  return FlatSymbolRefAttr::get(module.getContext(), symName);
+}
+
+/// Ensures the continuation type of `implType` with its first `boundPrefix`
+/// inputs already bound.
+static FailureOr<FlatSymbolRefAttr>
+ensureContTypeForBoundPrefix(ModuleOp module, Operation *diagOp, StringRef kind,
+                             FunctionType implType, unsigned boundPrefix,
+                             OpBuilder &moduleBuilder) {
+  assert(boundPrefix <= implType.getNumInputs() &&
+         "bound argument count exceeds implementation arity");
+  auto unboundFuncType = FunctionType::get(
+      module.getContext(), implType.getInputs().drop_front(boundPrefix),
+      implType.getResults());
+  std::string symSuffix =
+      (sanitizeSymbolPiece(kind) + "_b" + Twine(boundPrefix)).str();
+  FailureOr<FlatSymbolRefAttr> funcTypeRef = ensureWamiTypeFunc(
+      module, diagOp, "coro_ft_" + symSuffix, unboundFuncType, moduleBuilder);
+  if (failed(funcTypeRef))
+    return failure();
+  return ensureWamiTypeCont(module, diagOp, "coro_ct_" + symSuffix,
+                            *funcTypeRef, moduleBuilder);
+}
+
+static LogicalResult checkExistingMutableGlobal(wasmssa::GlobalOp existing,
+                                                Operation *diagOp,
+                                                bool typeMatches,
+                                                StringRef typeDescription) {
+  if (!typeMatches)
+    return diagOp->emitError("symbol @")
+           << existing.getSymName() << " has mismatched " << typeDescription;
+  if (!existing.getIsMutable())
+    return diagOp->emitError("symbol @")
+           << existing.getSymName() << " must be mutable";
+  return success();
+}
+
+/// Creates mutable global @symName and returns a builder for its initializer.
+static OpBuilder createMutableGlobal(OpBuilder &moduleBuilder, Location loc,
+                                     StringRef symName, Type type) {
+  auto global = wasmssa::GlobalOp::create(moduleBuilder, loc, symName, type,
+                                          /*isMutable=*/true);
+  return OpBuilder::atBlockBegin(&global.getInitializer().emplaceBlock());
+}
+
+static FailureOr<FlatSymbolRefAttr>
+ensureSlotStateGlobal(ModuleOp module, Operation *diagOp, StringRef symName,
+                      OpBuilder &moduleBuilder) {
+  auto existing =
+      lookupExistingSymbol<wasmssa::GlobalOp>(module, diagOp, symName);
+  if (failed(existing))
+    return failure();
+  Location loc = diagOp->getLoc();
+  if (!*existing) {
+    OpBuilder init = createMutableGlobal(moduleBuilder, loc, symName,
+                                         moduleBuilder.getI32Type());
+    wasmssa::ReturnOp::create(
+        init, loc, createSlotStateConst(init, loc, SlotState::Empty));
+  } else if (failed(checkExistingMutableGlobal(
+                 *existing, diagOp, existing->getType().isInteger(32),
+                 "global type"))) {
+    return failure();
+  }
+  return FlatSymbolRefAttr::get(module.getContext(), symName);
+}
+
+static FailureOr<FlatSymbolRefAttr>
+ensureSlotContGlobal(ModuleOp module, Operation *diagOp, StringRef symName,
+                     Type contNullableType, OpBuilder &moduleBuilder) {
+  auto existing =
+      lookupExistingSymbol<wasmssa::GlobalOp>(module, diagOp, symName);
+  if (failed(existing))
+    return failure();
+  Location loc = diagOp->getLoc();
+  if (!*existing) {
+    OpBuilder init =
+        createMutableGlobal(moduleBuilder, loc, symName, contNullableType);
+    Value nullCont = wasmssa::RefNullOp::create(init, loc, contNullableType);
+    wasmssa::ReturnOp::create(init, loc, nullCont);
+  } else if (failed(checkExistingMutableGlobal(
+                 *existing, diagOp, existing->getType() == contNullableType,
+                 "continuation global type"))) {
+    return failure();
+  }
+  return FlatSymbolRefAttr::get(module.getContext(), symName);
+}
+
+/// Ensures `coro.rt.resume.<kind>(cont, resume args...) -> (done, next cont,
+/// payloads...)`, which resumes `cont` until it yields or returns.
+static FailureOr<FlatSymbolRefAttr>
+ensureCoroResumeHelper(ModuleOp module, Operation *diagOp, StringRef kind,
+                       const RuntimeSlot &signature, FlatSymbolRefAttr tagSym,
+                       OpBuilder &moduleBuilder) {
+  MLIRContext *ctx = module.getContext();
+  Location loc = diagOp->getLoc();
+  ArrayRef<Type> payloadTypes = signature.payloadTypes;
+  Type contNullableType = signature.getNullableContType();
+
+  SmallVector<Type> helperInputs{contNullableType};
+  llvm::append_range(helperInputs, signature.resumeArgTypes);
+  SmallVector<Type> helperResults{moduleBuilder.getI32Type(), contNullableType};
+  llvm::append_range(helperResults, payloadTypes);
+  auto helperType = FunctionType::get(ctx, helperInputs, helperResults);
+
+  std::string helperSym = "coro.rt.resume." + sanitizeSymbolPiece(kind);
+  auto existing =
+      lookupExistingSymbol<wasmssa::FuncOp>(module, diagOp, helperSym);
+  if (failed(existing))
+    return failure();
+  if (*existing) {
+    if (existing->getFunctionType() != helperType)
+      return diagOp->emitError("symbol @")
+             << helperSym << " has mismatched helper signature";
+    return FlatSymbolRefAttr::get(ctx, helperSym);
+  }
+
+  auto helperFunc =
+      wasmssa::FuncOp::create(moduleBuilder, loc, helperSym, helperType);
+  Block *entry = helperFunc.addEntryBlock();
+  OpBuilder entryBuilder = OpBuilder::atBlockBegin(entry);
+  SmallVector<Value> helperArgs;
+  for (BlockArgument argRef : entry->getArguments())
+    helperArgs.push_back(
+        wasmssa::LocalGetOp::create(entryBuilder, loc, argRef));
+
+  Block *onSuspend = &helperFunc.getBody().emplaceBlock();
+  for (Type payloadType : payloadTypes)
+    onSuspend->addArgument(payloadType, loc);
+  onSuspend->addArgument(contNullableType, loc);
+
+  auto blockOp =
+      wasmssa::BlockOp::create(entryBuilder, loc, ValueRange(), onSuspend);
+  OpBuilder resumeBuilder =
+      OpBuilder::atBlockBegin(&blockOp.getBody().emplaceBlock());
+  ArrayAttr handlers =
+      ArrayAttr::get(ctx, {wami::OnLabelHandlerAttr::get(ctx, tagSym, 0)});
+  auto resumeOp = wami::ResumeOp::create(
+      resumeBuilder, loc, payloadTypes, helperArgs.front(),
+      ArrayRef<Value>(helperArgs).drop_front(), signature.resumeContType,
+      handlers);
+  Value done = createI32Const(resumeBuilder, loc, 1);
+  Value nullCont =
+      wami::RefNullOp::create(resumeBuilder, loc, contNullableType);
+  SmallVector<Value> completeReturn{done, nullCont};
+  llvm::append_range(completeReturn, resumeOp->getResults());
+  wasmssa::ReturnOp::create(resumeBuilder, loc, completeReturn);
+
+  OpBuilder suspendBuilder = OpBuilder::atBlockBegin(onSuspend);
+  Value notDone = createI32Const(suspendBuilder, loc, 0);
+  SmallVector<Value> suspendReturn{notDone, onSuspend->getArguments().back()};
+  llvm::append_range(suspendReturn, onSuspend->getArguments().drop_back());
+  wasmssa::ReturnOp::create(suspendBuilder, loc, suspendReturn);
+
+  return FlatSymbolRefAttr::get(ctx, helperSym);
+}
+
+/// Calls the kind's resume helper on `cont` with the resume arguments of
+/// `callOp`. The results are (done, next cont, payloads...).
+static wasmssa::FuncCallOp emitResumeHelperCall(OpBuilder &b,
+                                                wasmssa::FuncCallOp callOp,
+                                                const KindRuntime &runtime,
+                                                Value cont) {
+  SmallVector<Value> operands{cont};
+  llvm::append_range(operands, llvm::drop_begin(callOp.getOperands()));
+  SmallVector<Type> resultTypes{b.getI32Type(), cont.getType()};
+  llvm::append_range(resultTypes, runtime.signature().payloadTypes);
+  return wasmssa::FuncCallOp::create(b, callOp.getLoc(), resultTypes,
+                                     runtime.helperSym, operands);
+}
+
+static void replaceResumeResults(wasmssa::FuncCallOp callOp,
+                                 wasmssa::FuncCallOp helperCall) {
+  callOp.getResult(0).replaceAllUsesWith(callOp.getOperand(0));
+  callOp.getResult(1).replaceAllUsesWith(helperCall.getResult(0));
+  for (unsigned i = 2, e = callOp.getNumResults(); i < e; ++i)
+    callOp.getResult(i).replaceAllUsesWith(helperCall.getResult(i));
+}
+
+/// Avoids reference-typed select materialization so runtimes without
+/// ref-select support can execute coroutines that have a single spawn site.
+static void lowerResumeSingleSlot(wasmssa::FuncCallOp callOp,
+                                  const KindRuntime &runtime) {
+  OpBuilder b(callOp);
+  Location loc = callOp.getLoc();
+  const RuntimeSlot &slot = runtime.slots.front();
+  Value oldCont = loadSlotCont(b, loc, slot);
+  // This load is dead; it is kept so that the emitted module stays the same.
+  loadSlotState(b, loc, slot);
+  wasmssa::FuncCallOp helperCall =
+      emitResumeHelperCall(b, callOp, runtime, oldCont);
+  Value ready = createSlotStateConst(b, loc, SlotState::Ready);
+  Value doneState = createSlotStateConst(b, loc, SlotState::Done);
+  Value resumedState =
+      createSelect(b, loc, doneState, ready, helperCall.getResult(0));
+  wasmssa::GlobalSetOp::create(b, loc, slot.stateGlobal, resumedState);
+  wasmssa::GlobalSetOp::create(b, loc, slot.contGlobal,
+                               helperCall.getResult(1));
+  replaceResumeResults(callOp, helperCall);
+}
+
+/// Stops after selecting the slot if `selectOnly` is set.
+static void lowerResumeMultiSlot(wasmssa::FuncCallOp callOp,
+                                 const KindRuntime &runtime, bool selectOnly) {
+  OpBuilder b(callOp);
+  Location loc = callOp.getLoc();
+  ArrayRef<RuntimeSlot> slots = runtime.slots;
+  Value nullCont = wami::RefNullOp::create(
+      b, loc, runtime.signature().getNullableContType());
+
+  SmallVector<Value> matches;
+  for (const RuntimeSlot &slot : slots)
+    matches.push_back(emitHandleMatches(b, loc, callOp.getOperand(0), slot));
+
+  Value selectedCont = nullCont;
+  Value selectedState = createSlotStateConst(b, loc, SlotState::Empty);
+  for (auto [slot, match] : llvm::zip_equal(slots, matches)) {
+    Value candidateCont = loadSlotCont(b, loc, slot);
+    Value candidateState = loadSlotState(b, loc, slot);
+    selectedCont = createSelect(b, loc, candidateCont, selectedCont, match);
+    selectedState = createSelect(b, loc, candidateState, selectedState, match);
+  }
+  if (selectOnly)
+    return;
+
+  Value ready = createSlotStateConst(b, loc, SlotState::Ready);
+  Value isReady =
+      wasmssa::EqOp::create(b, loc, b.getI32Type(), selectedState, ready);
+  Value safeCont = createSelect(b, loc, selectedCont, nullCont, isReady);
+  wasmssa::FuncCallOp helperCall =
+      emitResumeHelperCall(b, callOp, runtime, safeCont);
+  Value doneState = createSlotStateConst(b, loc, SlotState::Done);
+  Value resumedState =
+      createSelect(b, loc, doneState, ready, helperCall.getResult(0));
+
+  for (auto [slot, match] : llvm::zip_equal(slots, matches)) {
+    Value oldState = loadSlotState(b, loc, slot);
+    Value oldCont = loadSlotCont(b, loc, slot);
+    Value stateWhenReady =
+        createSelect(b, loc, resumedState, oldState, isReady);
+    Value contWhenReady =
+        createSelect(b, loc, helperCall.getResult(1), oldCont, isReady);
+    Value finalState = createSelect(b, loc, stateWhenReady, oldState, match);
+    Value finalCont = createSelect(b, loc, contWhenReady, oldCont, match);
+    wasmssa::GlobalSetOp::create(b, loc, slot.stateGlobal, finalState);
+    wasmssa::GlobalSetOp::create(b, loc, slot.contGlobal, finalCont);
+  }
+  replaceResumeResults(callOp, helperCall);
+}
+
+static Type parseWamiTypeOrEmit(Operation *at, const Twine &typeText) {
+  std::string text = typeText.str();
+  Type parsed = mlir::parseType(text, at->getContext());
+  if (!parsed)
+    at->emitError("failed to parse generated WAMI type: ") << text;
+  return parsed;
+}
+
+/// Lowers the coro intrinsic calls of one module onto per-spawn-site runtime
+/// slots and per-kind WAMI stack-switching symbols.
+class CoroWAMILowering {
+public:
+  explicit CoroWAMILowering(ModuleOp module)
+      : module(module), moduleBuilder(module.getContext()) {
+    moduleBuilder.setInsertionPointToStart(module.getBody());
+  }
+
+  LogicalResult allocateRuntimeSlot(wasmssa::FuncCallOp spawnOp,
+                                    StringRef kind);
+  LogicalResult materializeKindRuntime(StringRef kind, KindRuntime &runtime);
+  void lowerIntrinsicCall(wasmssa::FuncCallOp callOp,
+                          const CoroIntrinsicRef &intrinsic);
+
+  ModuleOp module;
+  OpBuilder moduleBuilder;
+  llvm::StringMap<wasmssa::FuncOp> implFuncs;
+  llvm::StringMap<KindRuntime> runtimeByKind;
+  /// Once a call failed to lower, the module is going to be discarded: later
+  /// calls are still checked, but multi-slot resume and is_done lowering stop
+  /// midway. Where they stop determines the SSA names printed in the notes of
+  /// later diagnostics.
+  bool anyLoweringFailed = false;
+
+private:
+  KindRuntime *lookupKindRuntimeOrEmit(wasmssa::FuncCallOp callOp,
+                                       StringRef kind);
+  LogicalResult lowerSpawn(wasmssa::FuncCallOp callOp, StringRef kind);
+  LogicalResult lowerResume(wasmssa::FuncCallOp callOp, StringRef kind);
+  LogicalResult lowerYield(wasmssa::FuncCallOp callOp, StringRef kind);
+  LogicalResult lowerCancel(wasmssa::FuncCallOp callOp, StringRef kind);
+  LogicalResult lowerIsDone(wasmssa::FuncCallOp callOp, StringRef kind);
+
+  llvm::DenseMap<Operation *, unsigned> slotIndexBySpawn;
+  int64_t nextHandleId = 1;
+};
+
+LogicalResult CoroWAMILowering::allocateRuntimeSlot(wasmssa::FuncCallOp spawnOp,
+                                                    StringRef kind) {
+  if (spawnOp.getNumResults() != 1 ||
+      !spawnOp.getResult(0).getType().isInteger(64))
+    return spawnOp.emitError("coro.spawn.* must return a single i64 handle");
+
+  auto implIt = implFuncs.find(kind);
+  if (implIt == implFuncs.end())
+    return spawnOp.emitError("missing implementation symbol @")
+           << buildImplSymbolForKind(kind);
+
+  FunctionType implType = implIt->second.getFunctionType();
+  unsigned boundCount = spawnOp.getNumOperands();
+  if (boundCount > implType.getNumInputs())
+    return spawnOp.emitError(
+        "spawn argument count exceeds implementation input arity");
+
+  FailureOr<FlatSymbolRefAttr> srcContType = ensureContTypeForBoundPrefix(
+      module, spawnOp, kind, implType, /*boundPrefix=*/0, moduleBuilder);
+  if (failed(srcContType))
+    return failure();
+  FailureOr<FlatSymbolRefAttr> resumeContType = ensureContTypeForBoundPrefix(
+      module, spawnOp, kind, implType, boundCount, moduleBuilder);
+  if (failed(resumeContType))
+    return failure();
+
+  RuntimeSlot slot;
+  slot.handleId = nextHandleId++;
+  slot.srcContType = *srcContType;
+  slot.resumeContType = *resumeContType;
+  llvm::append_range(slot.resumeArgTypes,
+                     implType.getInputs().drop_front(boundCount));
+  llvm::append_range(slot.payloadTypes, implType.getResults());
+
+  std::string slotStem =
+      ("coro_slot_" + sanitizeSymbolPiece(kind) + "_" + Twine(slot.handleId))
+          .str();
+  FailureOr<FlatSymbolRefAttr> stateGlobal = ensureSlotStateGlobal(
+      module, spawnOp, slotStem + "_state", moduleBuilder);
+  if (failed(stateGlobal))
+    return failure();
+  FailureOr<FlatSymbolRefAttr> contGlobal =
+      ensureSlotContGlobal(module, spawnOp, slotStem + "_cont",
+                           slot.getNullableContType(), moduleBuilder);
+  if (failed(contGlobal))
+    return failure();
+  slot.stateGlobal = *stateGlobal;
+  slot.contGlobal = *contGlobal;
+
+  SmallVectorImpl<RuntimeSlot> &slots = runtimeByKind[kind].slots;
+  slotIndexBySpawn[spawnOp] = slots.size();
+  slots.push_back(std::move(slot));
+  return success();
+}
+
+LogicalResult CoroWAMILowering::materializeKindRuntime(StringRef kind,
+                                                       KindRuntime &runtime) {
+  assert(!runtime.slots.empty() &&
+         "kind runtime exists only for spawned kinds");
+  const RuntimeSlot &signature = runtime.signature();
+  for (const RuntimeSlot &slot : runtime.slots) {
+    if (slot.resumeArgTypes != signature.resumeArgTypes ||
+        slot.payloadTypes != signature.payloadTypes ||
+        slot.resumeContType != signature.resumeContType)
+      return module.emitError("inconsistent runtime slot signatures for kind '")
+             << kind << "'";
+  }
+
+  auto tagType = FunctionType::get(module.getContext(), signature.payloadTypes,
+                                   signature.resumeArgTypes);
+  FailureOr<FlatSymbolRefAttr> tagSym =
+      ensureWamiTag(module, module, "coro_tag_" + sanitizeSymbolPiece(kind),
+                    tagType, moduleBuilder);
+  if (failed(tagSym))
+    return failure();
+  FailureOr<FlatSymbolRefAttr> helperSym = ensureCoroResumeHelper(
+      module, module, kind, signature, *tagSym, moduleBuilder);
+  if (failed(helperSym))
+    return failure();
+  runtime.tagSym = *tagSym;
+  runtime.helperSym = *helperSym;
+  return success();
+}
+
+KindRuntime *
+CoroWAMILowering::lookupKindRuntimeOrEmit(wasmssa::FuncCallOp callOp,
+                                          StringRef kind) {
+  auto it = runtimeByKind.find(kind);
+  if (it != runtimeByKind.end())
+    return &it->second;
+  callOp.emitError("missing runtime state for kind '") << kind << "'";
+  return nullptr;
+}
+
+LogicalResult CoroWAMILowering::lowerSpawn(wasmssa::FuncCallOp callOp,
+                                           StringRef kind) {
+  assert(slotIndexBySpawn.contains(callOp) && "spawn has no runtime slot");
+  const RuntimeSlot &slot =
+      runtimeByKind.find(kind)->second.slots[slotIndexBySpawn.lookup(callOp)];
+  MLIRContext *ctx = module.getContext();
+  std::string implSym = buildImplSymbolForKind(kind);
+  Type funcrefType =
+      parseWamiTypeOrEmit(callOp, "!wami.funcref<@" + implSym + ">");
+  if (!funcrefType)
+    return failure();
+
+  OpBuilder b(callOp);
+  Location loc = callOp.getLoc();
+  Value funcRef = wami::RefFuncOp::create(b, loc, funcrefType, implSym);
+  Value cont = wami::ContNewOp::create(
+      b, loc, wami::ContType::get(ctx, slot.srcContType, /*nullable=*/false),
+      funcRef, slot.srcContType);
+  if (callOp.getNumOperands() > 0)
+    cont = wami::ContBindOp::create(
+        b, loc,
+        wami::ContType::get(ctx, slot.resumeContType, /*nullable=*/false), cont,
+        callOp.getOperands(), slot.srcContType, slot.resumeContType);
+
+  Value ready = createSlotStateConst(b, loc, SlotState::Ready);
+  wasmssa::GlobalSetOp::create(b, loc, slot.contGlobal, cont);
+  wasmssa::GlobalSetOp::create(b, loc, slot.stateGlobal, ready);
+  callOp.getResult(0).replaceAllUsesWith(createHandleConst(b, loc, slot));
+  return success();
+}
+
+LogicalResult CoroWAMILowering::lowerResume(wasmssa::FuncCallOp callOp,
+                                            StringRef kind) {
+  if (callOp.getNumOperands() < 1)
+    return callOp.emitError("coro.resume.* requires a handle operand");
+  if (!callOp.getOperand(0).getType().isInteger(64))
+    return callOp.emitError("coro.resume.* handle operand must be i64");
+  if (callOp.getNumResults() < 2 ||
+      !callOp.getResult(0).getType().isInteger(64) ||
+      !callOp.getResult(1).getType().isInteger(32))
+    return callOp.emitError("coro.resume.* lowered signature must be "
+                            "(i64, i32, payload...)");
+
+  KindRuntime *runtime = lookupKindRuntimeOrEmit(callOp, kind);
+  if (!runtime)
+    return failure();
+  const RuntimeSlot &signature = runtime->signature();
+  if (!llvm::equal(llvm::drop_begin(callOp.getOperandTypes()),
+                   signature.resumeArgTypes))
+    return callOp.emitError(
+        "resume argument types do not match continuation type");
+  if (!llvm::equal(llvm::drop_begin(callOp.getResultTypes(), 2),
+                   signature.payloadTypes))
+    return callOp.emitError(
+        "resume payload result types do not match implementation");
+
+  if (runtime->slots.size() == 1)
+    lowerResumeSingleSlot(callOp, *runtime);
+  else
+    lowerResumeMultiSlot(callOp, *runtime, /*selectOnly=*/anyLoweringFailed);
+  return success();
+}
+
+LogicalResult CoroWAMILowering::lowerYield(wasmssa::FuncCallOp callOp,
+                                           StringRef kind) {
+  auto runtimeIt = runtimeByKind.find(kind);
+  if (runtimeIt == runtimeByKind.end())
+    return callOp.emitError("missing runtime kind info for coro.yield.")
+           << kind;
+  const KindRuntime &runtime = runtimeIt->second;
+  if (!llvm::equal(callOp.getOperandTypes(), runtime.signature().payloadTypes))
+    return callOp.emitError(
+        "yield payload types must match resume payload types");
+  if (!llvm::equal(callOp.getResultTypes(), runtime.signature().resumeArgTypes))
+    return callOp.emitError(
+        "yield result types must match resume argument types");
+
+  OpBuilder b(callOp);
+  auto suspendOp =
+      wami::SuspendOp::create(b, callOp.getLoc(), callOp.getResultTypes(),
+                              runtime.tagSym, callOp.getOperands());
+  callOp.replaceAllUsesWith(suspendOp->getResults());
+  return success();
+}
+
+LogicalResult CoroWAMILowering::lowerCancel(wasmssa::FuncCallOp callOp,
+                                            StringRef kind) {
+  if (callOp.getNumOperands() != 1 ||
+      !callOp.getOperand(0).getType().isInteger(64) ||
+      callOp.getNumResults() != 0)
+    return callOp.emitError("coro.cancel.* must have type (i64) -> ()");
+  KindRuntime *runtime = lookupKindRuntimeOrEmit(callOp, kind);
+  if (!runtime)
+    return failure();
+
+  OpBuilder b(callOp);
+  Location loc = callOp.getLoc();
+  Value nullCont = wami::RefNullOp::create(
+      b, loc, runtime->signature().getNullableContType());
+  Value canceled = createSlotStateConst(b, loc, SlotState::Canceled);
+  for (const RuntimeSlot &slot : runtime->slots) {
+    Value match = emitHandleMatches(b, loc, callOp.getOperand(0), slot);
+    Value oldState = loadSlotState(b, loc, slot);
+    Value oldCont = loadSlotCont(b, loc, slot);
+    Value newState = createSelect(b, loc, canceled, oldState, match);
+    Value newCont = createSelect(b, loc, nullCont, oldCont, match);
+    wasmssa::GlobalSetOp::create(b, loc, slot.stateGlobal, newState);
+    wasmssa::GlobalSetOp::create(b, loc, slot.contGlobal, newCont);
+  }
+  return success();
+}
+
+LogicalResult CoroWAMILowering::lowerIsDone(wasmssa::FuncCallOp callOp,
+                                            StringRef kind) {
+  if (callOp.getNumOperands() != 1 ||
+      !callOp.getOperand(0).getType().isInteger(64) ||
+      callOp.getNumResults() != 1 ||
+      !callOp.getResult(0).getType().isInteger(32))
+    return callOp.emitError(
+        "coro.is_done.* lowered signature must be (i64) -> i32");
+  KindRuntime *runtime = lookupKindRuntimeOrEmit(callOp, kind);
+  if (!runtime)
+    return failure();
+
+  OpBuilder b(callOp);
+  Location loc = callOp.getLoc();
+  Value selectedState = createSlotStateConst(b, loc, SlotState::Empty);
+  for (const RuntimeSlot &slot : runtime->slots) {
+    Value match = emitHandleMatches(b, loc, callOp.getOperand(0), slot);
+    selectedState =
+        createSelect(b, loc, loadSlotState(b, loc, slot), selectedState, match);
+  }
+  if (anyLoweringFailed)
+    return success();
+  Value ready = createSlotStateConst(b, loc, SlotState::Ready);
+  Value isReady =
+      wasmssa::EqOp::create(b, loc, b.getI32Type(), selectedState, ready);
+  Value done = wasmssa::EqzOp::create(b, loc, b.getI32Type(), isReady);
+  callOp.getResult(0).replaceAllUsesWith(done);
+  return success();
+}
+
+void CoroWAMILowering::lowerIntrinsicCall(wasmssa::FuncCallOp callOp,
+                                          const CoroIntrinsicRef &intrinsic) {
+  LogicalResult result = success();
+  switch (intrinsic.op) {
+  case CoroIntrinsicOp::Spawn:
+    result = lowerSpawn(callOp, intrinsic.kind);
+    break;
+  case CoroIntrinsicOp::Resume:
+    result = lowerResume(callOp, intrinsic.kind);
+    break;
+  case CoroIntrinsicOp::Yield:
+    result = lowerYield(callOp, intrinsic.kind);
+    break;
+  case CoroIntrinsicOp::Cancel:
+    result = lowerCancel(callOp, intrinsic.kind);
+    break;
+  case CoroIntrinsicOp::IsDone:
+    result = lowerIsDone(callOp, intrinsic.kind);
+    break;
+  }
+  anyLoweringFailed |= failed(result);
+}
+
+static void eraseUnusedCoroImports(ModuleOp module) {
+  llvm::StringSet<> usedCallees;
+  module.walk([&](wasmssa::FuncCallOp callOp) {
+    usedCallees.insert(callOp.getCallee());
+  });
+  for (wasmssa::FuncImportOp importOp :
+       llvm::make_early_inc_range(module.getOps<wasmssa::FuncImportOp>())) {
+    if (importOp.getSymName().starts_with("coro.") &&
+        !usedCallees.contains(importOp.getSymName()))
+      importOp.erase();
+  }
+}
+
 class CoroToWAMI : public impl::CoroToWAMIBase<CoroToWAMI> {
 public:
   using impl::CoroToWAMIBase<CoroToWAMI>::CoroToWAMIBase;
 
   void runOnOperation() final {
     ModuleOp module = getOperation();
-    MLIRContext *ctx = module.getContext();
-
-    llvm::StringMap<wasmssa::FuncOp> implFuncs;
+    CoroWAMILowering lowering(module);
     for (wasmssa::FuncOp funcOp : module.getOps<wasmssa::FuncOp>()) {
       if (auto kind = getCoroImplKind(funcOp.getSymName()))
-        implFuncs[*kind] = funcOp;
+        lowering.implFuncs[*kind] = funcOp;
     }
-
-    if (implFuncs.empty())
+    if (lowering.implFuncs.empty())
       return;
 
-    OpBuilder moduleBuilder(ctx);
-    moduleBuilder.setInsertionPointToStart(module.getBody());
-
-    bool passFailed = false;
-    int64_t nextHandleId = 1;
-    llvm::StringMap<SmallVector<RuntimeSlot, 1>> slotsByKind;
-    llvm::DenseMap<Operation *, int64_t> spawnHandleByOp;
-    llvm::StringMap<KindRuntimeInfo> kindInfo;
-    SmallVector<wasmssa::FuncCallOp> calls;
-    SmallVector<Operation *> eraseLater;
-
-    module.walk([&](wasmssa::FuncCallOp callOp) { calls.push_back(callOp); });
-
-    // First phase: discover spawn callsites module-wide and allocate runtime
-    // slots backed by mutable globals.
-    for (wasmssa::FuncCallOp callOp : calls) {
-      if (!callOp || !callOp->getBlock())
-        continue;
-
-      auto intrinsic = getCalledCoroIntrinsic(callOp);
-      if (!intrinsic || intrinsic->op != CoroIntrinsicOp::Spawn)
-        continue;
-
-      if (callOp.getNumResults() != 1 ||
-          !callOp.getResult(0).getType().isInteger(64)) {
-        callOp.emitError("coro.spawn.* must return a single i64 handle");
-        passFailed = true;
-        break;
-      }
-
-      auto implIt = implFuncs.find(intrinsic->kind);
-      if (implIt == implFuncs.end()) {
-        callOp.emitError("missing implementation symbol @")
-            << buildImplSymbolForKind(intrinsic->kind);
-        passFailed = true;
-        break;
-      }
-
-      wasmssa::FuncOp implFunc = implIt->second;
-      FunctionType implType = implFunc.getFunctionType();
-      unsigned boundCount = callOp.getNumOperands();
-      if (boundCount > implType.getNumInputs()) {
-        callOp.emitError(
-            "spawn argument count exceeds implementation input arity");
-        passFailed = true;
-        break;
-      }
-
-      FailureOr<FlatSymbolRefAttr> srcContRef = ensureContTypeForBoundPrefix(
-          module, callOp, intrinsic->kind, implType, 0, moduleBuilder);
-      if (failed(srcContRef)) {
-        passFailed = true;
-        break;
-      }
-
-      FlatSymbolRefAttr resumeContRef = *srcContRef;
-      if (boundCount > 0) {
-        FailureOr<FlatSymbolRefAttr> dstContRef =
-            ensureContTypeForBoundPrefix(module, callOp, intrinsic->kind,
-                                         implType, boundCount, moduleBuilder);
-        if (failed(dstContRef)) {
-          passFailed = true;
-          break;
-        }
-        resumeContRef = *dstContRef;
-      }
-
-      RuntimeSlot slot;
-      slot.handleId = nextHandleId++;
-      slot.srcContType = *srcContRef;
-      slot.resumeContType = resumeContRef;
-      slot.kind = intrinsic->kind;
-      slot.implSym = buildImplSymbolForKind(intrinsic->kind);
-      slot.expectedResumeArgs.append(implType.getInputs().begin() + boundCount,
-                                     implType.getInputs().end());
-      slot.expectedResumePayloads.append(implType.getResults().begin(),
-                                         implType.getResults().end());
-
-      Type contNullableType =
-          buildContValueTypeOrEmit(callOp, resumeContRef, /*nullable=*/true);
-      if (!contNullableType) {
-        passFailed = true;
-        break;
-      }
-
-      std::string slotStem =
-          ("coro_slot_" + sanitizeSymbolPiece(intrinsic->kind) + "_" +
-           Twine(slot.handleId))
-              .str();
-      FailureOr<FlatSymbolRefAttr> stateGlobal = ensureI32MutableGlobal(
-          module, callOp, slotStem + "_state", moduleBuilder);
-      if (failed(stateGlobal)) {
-        passFailed = true;
-        break;
-      }
-      FailureOr<FlatSymbolRefAttr> contGlobal = ensureNullableContMutableGlobal(
-          module, callOp, slotStem + "_cont", contNullableType, moduleBuilder);
-      if (failed(contGlobal)) {
-        passFailed = true;
-        break;
-      }
-      slot.stateGlobal = *stateGlobal;
-      slot.contGlobal = *contGlobal;
-
-      spawnHandleByOp[callOp.getOperation()] = slot.handleId;
-      slotsByKind[intrinsic->kind].push_back(slot);
-    }
-
-    if (passFailed) {
-      signalPassFailure();
-      return;
-    }
-
-    // Second phase: materialize per-kind runtime symbols (yield tag + helper).
-    for (auto &entry : slotsByKind) {
-      StringRef kind = entry.getKey();
-      SmallVector<RuntimeSlot, 1> &slots = entry.getValue();
-      if (slots.empty())
-        continue;
-
-      RuntimeSlot &canonical = slots.front();
-      for (RuntimeSlot &slot : slots) {
-        if (!llvm::equal(slot.expectedResumeArgs,
-                         canonical.expectedResumeArgs) ||
-            !llvm::equal(slot.expectedResumePayloads,
-                         canonical.expectedResumePayloads) ||
-            slot.resumeContType != canonical.resumeContType) {
-          module.emitError("inconsistent runtime slot signatures for kind '")
-              << kind << "'";
-          signalPassFailure();
-          return;
-        }
-      }
-
-      KindRuntimeInfo info;
-      info.resumeContType = canonical.resumeContType;
-      info.resumeArgTypes.assign(canonical.expectedResumeArgs.begin(),
-                                 canonical.expectedResumeArgs.end());
-      info.payloadTypes.assign(canonical.expectedResumePayloads.begin(),
-                               canonical.expectedResumePayloads.end());
-
-      auto tagType =
-          FunctionType::get(ctx, info.payloadTypes, info.resumeArgTypes);
-      std::string tagSym = "coro_tag_" + sanitizeSymbolPiece(kind);
-      FailureOr<FlatSymbolRefAttr> tagRef =
-          ensureWamiTag(module, module, tagSym, tagType, moduleBuilder);
-      if (failed(tagRef)) {
-        signalPassFailure();
-        return;
-      }
-      info.tagSym = *tagRef;
-
-      FailureOr<FlatSymbolRefAttr> helperRef = ensureCoroResumeHelper(
-          module, module, kind, info.resumeContType, info.resumeArgTypes,
-          info.payloadTypes, info.tagSym, moduleBuilder);
-      if (failed(helperRef)) {
-        signalPassFailure();
-        return;
-      }
-      info.helperSym = *helperRef;
-      kindInfo[kind] = info;
-    }
-
-    auto findSlotByHandle = [&](StringRef kind,
-                                int64_t handleId) -> RuntimeSlot * {
-      auto it = slotsByKind.find(kind);
-      if (it == slotsByKind.end())
-        return nullptr;
-      for (RuntimeSlot &slot : it->second) {
-        if (slot.handleId == handleId)
-          return &slot;
-      }
-      return nullptr;
-    };
-
-    // Third phase: rewrite intrinsic callsites.
-    for (wasmssa::FuncCallOp callOp : calls) {
-      if (!callOp || !callOp->getBlock())
-        continue;
-
-      auto intrinsic = getCalledCoroIntrinsic(callOp);
-      if (!intrinsic)
-        continue;
-
-      OpBuilder b(callOp);
-      switch (intrinsic->op) {
-      case CoroIntrinsicOp::Spawn: {
-        auto handleIt = spawnHandleByOp.find(callOp.getOperation());
-        if (handleIt == spawnHandleByOp.end()) {
-          callOp.emitError("internal error: missing runtime slot for spawn");
-          passFailed = true;
-          break;
-        }
-
-        RuntimeSlot *slot = findSlotByHandle(intrinsic->kind, handleIt->second);
-        if (!slot) {
-          callOp.emitError("internal error: failed to resolve runtime slot");
-          passFailed = true;
-          break;
-        }
-
-        Type funcrefType = parseWamiTypeOrEmit(
-            callOp, ("!wami.funcref<@" + slot->implSym + ">"));
-        Type srcContType = buildContValueTypeOrEmit(callOp, slot->srcContType,
-                                                    /*nullable=*/false);
-        Type dstContType = buildContValueTypeOrEmit(
-            callOp, slot->resumeContType, /*nullable=*/false);
-        if (!funcrefType || !srcContType || !dstContType) {
-          passFailed = true;
-          break;
-        }
-
-        OperationState refFuncState(callOp.getLoc(), "wami.ref.func");
-        refFuncState.addAttribute(
-            "func", FlatSymbolRefAttr::get(b.getContext(), slot->implSym));
-        refFuncState.addTypes(funcrefType);
-        Operation *refFuncOp = b.create(refFuncState);
-
-        OperationState contNewState(callOp.getLoc(), "wami.cont.new");
-        contNewState.addOperands(refFuncOp->getResult(0));
-        contNewState.addAttribute("cont_type", slot->srcContType);
-        contNewState.addTypes(srcContType);
-        Operation *contValueOp = b.create(contNewState);
-        Value contValue = contValueOp->getResult(0);
-
-        if (callOp.getNumOperands() > 0) {
-          SmallVector<Value> bindOperands;
-          bindOperands.push_back(contValue);
-          bindOperands.append(callOp.getOperands().begin(),
-                              callOp.getOperands().end());
-          OperationState bindState(callOp.getLoc(), "wami.cont.bind");
-          bindState.addOperands(bindOperands);
-          bindState.addAttribute("src_cont_type", slot->srcContType);
-          bindState.addAttribute("dst_cont_type", slot->resumeContType);
-          bindState.addTypes(dstContType);
-          Operation *bindOp = b.create(bindState);
-          contValue = bindOp->getResult(0);
-        }
-
-        Value ready = createI32Const(b, callOp.getLoc(), 1);
-        if (failed(createWasmssaGlobalSet(
-                callOp, b, slot->contGlobal.getValue(), contValue)) ||
-            failed(createWasmssaGlobalSet(
-                callOp, b, slot->stateGlobal.getValue(), ready))) {
-          passFailed = true;
-          break;
-        }
-
-        Value handleConst = createI64Const(b, callOp.getLoc(), slot->handleId);
-        callOp.getResult(0).replaceAllUsesWith(handleConst);
-        eraseLater.push_back(callOp);
-        continue;
-      }
-      case CoroIntrinsicOp::Resume: {
-        if (callOp.getNumOperands() < 1) {
-          callOp.emitError("coro.resume.* requires a handle operand");
-          passFailed = true;
-          break;
-        }
-        if (!callOp.getOperand(0).getType().isInteger(64)) {
-          callOp.emitError("coro.resume.* handle operand must be i64");
-          passFailed = true;
-          break;
-        }
-        if (callOp.getNumResults() < 2 ||
-            !callOp.getResult(0).getType().isInteger(64) ||
-            !callOp.getResult(1).getType().isInteger(32)) {
-          callOp.emitError("coro.resume.* lowered signature must be "
-                           "(i64, i32, payload...)");
-          passFailed = true;
-          break;
-        }
-
-        auto slotIt = slotsByKind.find(intrinsic->kind);
-        auto infoIt = kindInfo.find(intrinsic->kind);
-        if (slotIt == slotsByKind.end() || slotIt->second.empty() ||
-            infoIt == kindInfo.end()) {
-          callOp.emitError("missing runtime state for kind '")
-              << intrinsic->kind << "'";
-          passFailed = true;
-          break;
-        }
-        SmallVector<RuntimeSlot, 1> &slots = slotIt->second;
-        KindRuntimeInfo &info = infoIt->second;
-
-        SmallVector<Type> resumeArgTypes(callOp.getOperandTypes().begin() + 1,
-                                         callOp.getOperandTypes().end());
-        if (!llvm::equal(resumeArgTypes, info.resumeArgTypes)) {
-          callOp.emitError(
-              "resume argument types do not match continuation type");
-          passFailed = true;
-          break;
-        }
-
-        SmallVector<Type> payloadTypes(callOp.getResultTypes().begin() + 2,
-                                       callOp.getResultTypes().end());
-        if (!llvm::equal(payloadTypes, info.payloadTypes)) {
-          callOp.emitError(
-              "resume payload result types do not match implementation");
-          passFailed = true;
-          break;
-        }
-
-        Type contNullableType = buildContValueTypeOrEmit(
-            callOp, info.resumeContType, /*nullable=*/true);
-        if (!contNullableType) {
-          passFailed = true;
-          break;
-        }
-
-        // Fast path for the common single-slot case. Avoid reference-typed
-        // select materialization so runtimes without ref-select support can
-        // execute lowered coroutines.
-        if (slots.size() == 1) {
-          RuntimeSlot &slot = slots.front();
-          FailureOr<Value> oldCont = createWasmssaGlobalGet(
-              callOp, b, slot.contGlobal.getValue(), contNullableType);
-          FailureOr<Value> oldState = createWasmssaGlobalGet(
-              callOp, b, slot.stateGlobal.getValue(), b.getI32Type());
-          if (failed(oldCont) || failed(oldState)) {
-            passFailed = true;
-            break;
-          }
-
-          SmallVector<Value> helperOperands;
-          helperOperands.push_back(*oldCont);
-          helperOperands.append(callOp.getOperands().begin() + 1,
-                                callOp.getOperands().end());
-
-          SmallVector<Type> helperResultTypes;
-          helperResultTypes.push_back(b.getI32Type());
-          helperResultTypes.push_back(contNullableType);
-          helperResultTypes.append(info.payloadTypes.begin(),
-                                   info.payloadTypes.end());
-          FailureOr<SmallVector<Value>> helperResults =
-              createWasmssaCall(callOp, b, info.helperSym.getValue(),
-                                helperResultTypes, helperOperands);
-          if (failed(helperResults)) {
-            passFailed = true;
-            break;
-          }
-
-          Value doneI32 = (*helperResults)[0];
-          Value nextCont = (*helperResults)[1];
-          Value ready = createI32Const(b, callOp.getLoc(), 1);
-          Value doneState = createI32Const(b, callOp.getLoc(), 2);
-          Value resumedState =
-              createWamiSelect(b, callOp.getLoc(), doneState, ready, doneI32);
-
-          if (failed(createWasmssaGlobalSet(
-                  callOp, b, slot.stateGlobal.getValue(), resumedState)) ||
-              failed(createWasmssaGlobalSet(
-                  callOp, b, slot.contGlobal.getValue(), nextCont))) {
-            passFailed = true;
-            break;
-          }
-
-          callOp.getResult(0).replaceAllUsesWith(callOp.getOperand(0));
-          callOp.getResult(1).replaceAllUsesWith(doneI32);
-          for (auto [idx, payload] :
-               llvm::enumerate(ArrayRef<Value>(*helperResults).drop_front(2))) {
-            callOp.getResult(idx + 2).replaceAllUsesWith(payload);
-          }
-          eraseLater.push_back(callOp);
-          continue;
-        }
-
-        FailureOr<Value> nullCont =
-            createWamiRefNull(callOp, b, contNullableType);
-        if (failed(nullCont)) {
-          passFailed = true;
-          break;
-        }
-
-        SmallVector<Value> matches;
-        matches.reserve(slots.size());
-        for (const RuntimeSlot &slot : slots) {
-          Value handleConst = createI64Const(b, callOp.getLoc(), slot.handleId);
-          matches.push_back(createWasmssaEq(b, callOp.getLoc(),
-                                            callOp.getOperand(0), handleConst));
-        }
-
-        Value selectedCont = *nullCont;
-        Value selectedState = createI32Const(b, callOp.getLoc(), 0);
-        for (unsigned i = 0; i < slots.size(); ++i) {
-          FailureOr<Value> candidateCont = createWasmssaGlobalGet(
-              callOp, b, slots[i].contGlobal.getValue(), contNullableType);
-          FailureOr<Value> candidateState = createWasmssaGlobalGet(
-              callOp, b, slots[i].stateGlobal.getValue(), b.getI32Type());
-          if (failed(candidateCont) || failed(candidateState)) {
-            passFailed = true;
-            break;
-          }
-          selectedCont = createWamiSelect(b, callOp.getLoc(), *candidateCont,
-                                          selectedCont, matches[i]);
-          selectedState = createWamiSelect(b, callOp.getLoc(), *candidateState,
-                                           selectedState, matches[i]);
-        }
-        if (passFailed)
-          break;
-
-        Value ready = createI32Const(b, callOp.getLoc(), 1);
-        Value isReady =
-            createWasmssaEq(b, callOp.getLoc(), selectedState, ready);
-        Value safeCont = createWamiSelect(b, callOp.getLoc(), selectedCont,
-                                          *nullCont, isReady);
-
-        SmallVector<Value> helperOperands;
-        helperOperands.push_back(safeCont);
-        helperOperands.append(callOp.getOperands().begin() + 1,
-                              callOp.getOperands().end());
-
-        SmallVector<Type> helperResultTypes;
-        helperResultTypes.push_back(b.getI32Type());
-        helperResultTypes.push_back(contNullableType);
-        helperResultTypes.append(info.payloadTypes.begin(),
-                                 info.payloadTypes.end());
-        FailureOr<SmallVector<Value>> helperResults =
-            createWasmssaCall(callOp, b, info.helperSym.getValue(),
-                              helperResultTypes, helperOperands);
-        if (failed(helperResults)) {
-          passFailed = true;
-          break;
-        }
-        Value doneI32 = (*helperResults)[0];
-        Value nextCont = (*helperResults)[1];
-
-        Value doneState = createI32Const(b, callOp.getLoc(), 2);
-        Value resumedState =
-            createWamiSelect(b, callOp.getLoc(), doneState, ready, doneI32);
-
-        for (unsigned i = 0; i < slots.size(); ++i) {
-          FailureOr<Value> oldState = createWasmssaGlobalGet(
-              callOp, b, slots[i].stateGlobal.getValue(), b.getI32Type());
-          FailureOr<Value> oldCont = createWasmssaGlobalGet(
-              callOp, b, slots[i].contGlobal.getValue(), contNullableType);
-          if (failed(oldState) || failed(oldCont)) {
-            passFailed = true;
-            break;
-          }
-
-          Value stateWhenReady = createWamiSelect(
-              b, callOp.getLoc(), resumedState, *oldState, isReady);
-          Value contWhenReady =
-              createWamiSelect(b, callOp.getLoc(), nextCont, *oldCont, isReady);
-          Value finalState = createWamiSelect(
-              b, callOp.getLoc(), stateWhenReady, *oldState, matches[i]);
-          Value finalCont = createWamiSelect(b, callOp.getLoc(), contWhenReady,
-                                             *oldCont, matches[i]);
-
-          if (failed(createWasmssaGlobalSet(
-                  callOp, b, slots[i].stateGlobal.getValue(), finalState)) ||
-              failed(createWasmssaGlobalSet(
-                  callOp, b, slots[i].contGlobal.getValue(), finalCont))) {
-            passFailed = true;
-            break;
-          }
-        }
-        if (passFailed)
-          break;
-
-        callOp.getResult(0).replaceAllUsesWith(callOp.getOperand(0));
-        callOp.getResult(1).replaceAllUsesWith(doneI32);
-        for (auto [idx, payload] :
-             llvm::enumerate(ArrayRef<Value>(*helperResults).drop_front(2))) {
-          callOp.getResult(idx + 2).replaceAllUsesWith(payload);
-        }
-        eraseLater.push_back(callOp);
-        continue;
-      }
-      case CoroIntrinsicOp::Yield: {
-        auto infoIt = kindInfo.find(intrinsic->kind);
-        if (infoIt == kindInfo.end()) {
-          callOp.emitError("missing runtime kind info for coro.yield.")
-              << intrinsic->kind;
-          passFailed = true;
-          break;
-        }
-        KindRuntimeInfo &info = infoIt->second;
-
-        if (!llvm::equal(callOp.getOperandTypes(), info.payloadTypes)) {
-          callOp.emitError(
-              "yield payload types must match resume payload types");
-          passFailed = true;
-          break;
-        }
-        if (!llvm::equal(callOp.getResultTypes(), info.resumeArgTypes)) {
-          callOp.emitError(
-              "yield result types must match resume argument types");
-          passFailed = true;
-          break;
-        }
-
-        OperationState suspendState(callOp.getLoc(), "wami.suspend");
-        suspendState.addOperands(callOp.getOperands());
-        suspendState.addAttribute("tag", info.tagSym);
-        suspendState.addTypes(callOp.getResultTypes());
-        Operation *suspendOp = b.create(suspendState);
-        callOp.replaceAllUsesWith(suspendOp->getResults());
-        eraseLater.push_back(callOp);
-        continue;
-      }
-      case CoroIntrinsicOp::Cancel: {
-        if (callOp.getNumOperands() != 1 ||
-            !callOp.getOperand(0).getType().isInteger(64) ||
-            callOp.getNumResults() != 0) {
-          callOp.emitError("coro.cancel.* must have type (i64) -> ()");
-          passFailed = true;
-          break;
-        }
-
-        auto slotIt = slotsByKind.find(intrinsic->kind);
-        auto infoIt = kindInfo.find(intrinsic->kind);
-        if (slotIt == slotsByKind.end() || slotIt->second.empty() ||
-            infoIt == kindInfo.end()) {
-          callOp.emitError("missing runtime state for kind '")
-              << intrinsic->kind << "'";
-          passFailed = true;
-          break;
-        }
-        SmallVector<RuntimeSlot, 1> &slots = slotIt->second;
-        KindRuntimeInfo &info = infoIt->second;
-
-        Type contNullableType = buildContValueTypeOrEmit(
-            callOp, info.resumeContType, /*nullable=*/true);
-        if (!contNullableType) {
-          passFailed = true;
-          break;
-        }
-        FailureOr<Value> nullCont =
-            createWamiRefNull(callOp, b, contNullableType);
-        if (failed(nullCont)) {
-          passFailed = true;
-          break;
-        }
-
-        Value canceled = createI32Const(b, callOp.getLoc(), 3);
-        for (RuntimeSlot &slot : slots) {
-          Value handleConst = createI64Const(b, callOp.getLoc(), slot.handleId);
-          Value match = createWasmssaEq(b, callOp.getLoc(),
-                                        callOp.getOperand(0), handleConst);
-
-          FailureOr<Value> oldState = createWasmssaGlobalGet(
-              callOp, b, slot.stateGlobal.getValue(), b.getI32Type());
-          FailureOr<Value> oldCont = createWasmssaGlobalGet(
-              callOp, b, slot.contGlobal.getValue(), contNullableType);
-          if (failed(oldState) || failed(oldCont)) {
-            passFailed = true;
-            break;
-          }
-
-          Value newState =
-              createWamiSelect(b, callOp.getLoc(), canceled, *oldState, match);
-          Value newCont =
-              createWamiSelect(b, callOp.getLoc(), *nullCont, *oldCont, match);
-          if (failed(createWasmssaGlobalSet(
-                  callOp, b, slot.stateGlobal.getValue(), newState)) ||
-              failed(createWasmssaGlobalSet(
-                  callOp, b, slot.contGlobal.getValue(), newCont))) {
-            passFailed = true;
-            break;
-          }
-        }
-        if (passFailed)
-          break;
-        eraseLater.push_back(callOp);
-        continue;
-      }
-      case CoroIntrinsicOp::IsDone: {
-        if (callOp.getNumOperands() != 1 ||
-            !callOp.getOperand(0).getType().isInteger(64) ||
-            callOp.getNumResults() != 1 ||
-            !callOp.getResult(0).getType().isInteger(32)) {
-          callOp.emitError(
-              "coro.is_done.* lowered signature must be (i64) -> i32");
-          passFailed = true;
-          break;
-        }
-
-        auto slotIt = slotsByKind.find(intrinsic->kind);
-        if (slotIt == slotsByKind.end() || slotIt->second.empty()) {
-          callOp.emitError("missing runtime state for kind '")
-              << intrinsic->kind << "'";
-          passFailed = true;
-          break;
-        }
-        SmallVector<RuntimeSlot, 1> &slots = slotIt->second;
-
-        Value selectedState = createI32Const(b, callOp.getLoc(), 0);
-        for (RuntimeSlot &slot : slots) {
-          Value handleConst = createI64Const(b, callOp.getLoc(), slot.handleId);
-          Value match = createWasmssaEq(b, callOp.getLoc(),
-                                        callOp.getOperand(0), handleConst);
-          FailureOr<Value> state = createWasmssaGlobalGet(
-              callOp, b, slot.stateGlobal.getValue(), b.getI32Type());
-          if (failed(state)) {
-            passFailed = true;
-            break;
-          }
-          selectedState = createWamiSelect(b, callOp.getLoc(), *state,
-                                           selectedState, match);
-        }
-        if (passFailed)
-          break;
-
-        Value ready = createI32Const(b, callOp.getLoc(), 1);
-        Value isReady =
-            createWasmssaEq(b, callOp.getLoc(), selectedState, ready);
-        Value done = createWasmssaEqz(b, callOp.getLoc(), isReady);
-        callOp.getResult(0).replaceAllUsesWith(done);
-        eraseLater.push_back(callOp);
-        continue;
-      }
-      }
-    }
-
-    if (passFailed) {
-      signalPassFailure();
-      return;
-    }
-
-    for (Operation *op : eraseLater) {
-      if (op && op->getBlock())
-        op->erase();
-    }
-
-    llvm::StringSet<> usedCallees;
+    SmallVector<std::pair<wasmssa::FuncCallOp, CoroIntrinsicRef>>
+        intrinsicCalls;
     module.walk([&](wasmssa::FuncCallOp callOp) {
-      if (FlatSymbolRefAttr callee = callOp.getCalleeAttr())
-        usedCallees.insert(callee.getValue());
+      if (auto intrinsic = getCalledCoroIntrinsic(callOp))
+        intrinsicCalls.emplace_back(callOp, *intrinsic);
     });
 
-    SmallVector<wasmssa::FuncImportOp> importsToErase;
-    for (wasmssa::FuncImportOp importOp :
-         module.getOps<wasmssa::FuncImportOp>()) {
-      if (!importOp.getSymName().starts_with("coro."))
-        continue;
-      if (!usedCallees.contains(importOp.getSymName()))
-        importsToErase.push_back(importOp);
+    for (auto [callOp, intrinsic] : intrinsicCalls) {
+      if (intrinsic.op == CoroIntrinsicOp::Spawn &&
+          failed(lowering.allocateRuntimeSlot(callOp, intrinsic.kind)))
+        return signalPassFailure();
     }
-    for (wasmssa::FuncImportOp importOp : importsToErase)
-      importOp.erase();
+    for (auto &[kind, runtime] : lowering.runtimeByKind) {
+      if (failed(lowering.materializeKindRuntime(kind, runtime)))
+        return signalPassFailure();
+    }
+
+    for (auto [callOp, intrinsic] : intrinsicCalls)
+      lowering.lowerIntrinsicCall(callOp, intrinsic);
+    if (lowering.anyLoweringFailed)
+      return signalPassFailure();
+
+    for (auto [callOp, intrinsic] : intrinsicCalls)
+      callOp.erase();
+    eraseUnusedCoroImports(module);
   }
 };
 
