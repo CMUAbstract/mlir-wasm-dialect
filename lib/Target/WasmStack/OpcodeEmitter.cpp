@@ -495,7 +495,14 @@ std::optional<LogicalResult> OpcodeEmitter::tryEmitCallOp(Operation *op) {
     emitTypeIndex(indexSpace.getTypeIndex(
                       IndexSpace::FuncSig::get(callIndirectOp.getCalleeType())),
                   /*isSigned=*/false);
-    writer.writeByte(wc::DefaultTableIndex);
+    if (!tracker) {
+      writer.writeByte(wc::DefaultTableIndex);
+      return success();
+    }
+    tracker->addCodeRelocation(wc::RelocType::R_WASM_TABLE_NUMBER_LEB,
+                               writer.size(),
+                               indexSpace.getSyntheticTableSymbolIndex());
+    writer.writeFixedULEB128(wc::DefaultTableIndex);
     return success();
   }
   return std::nullopt;
