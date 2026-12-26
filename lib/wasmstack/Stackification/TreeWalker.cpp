@@ -147,20 +147,6 @@ static bool mustMaterializeOnDemand(Operation *op, unsigned operandIdx,
   });
 }
 
-/// Swaps the operands of a binary commutative `op` so that operand 1 no
-/// longer has to be materialized on demand. Returns whether it did.
-static bool maybeCommuteForOrdering(Operation *op, unsigned operandIdx) {
-  if (operandIdx != 1 || op->getNumOperands() != 2 ||
-      !op->hasTrait<OpTrait::IsCommutative>() ||
-      op->getOperand(0) == op->getOperand(1))
-    return false;
-
-  Value lhs = op->getOperand(0);
-  op->setOperand(0, op->getOperand(1));
-  op->setOperand(1, lhs);
-  return true;
-}
-
 /// Values crossing a region boundary through structured control flow are read
 /// from locals instead of relying on long-lived stack values.
 static bool requiresLocalBackedOperands(Operation *op) {
@@ -248,10 +234,6 @@ void TreeWalker::processOperation(Operation *op) {
   // ends up closer to `op` and is pushed last: the stack order is
   // [lhs, rhs] with rhs on top.
   for (unsigned i = 0; i < op->getNumOperands(); ++i) {
-    bool onDemand = mustMaterializeOnDemand(op, i, stackifiedOps);
-    if (onDemand && maybeCommuteForOrdering(op, i))
-      onDemand = mustMaterializeOnDemand(op, i, stackifiedOps);
-
     Value operand = op->getOperand(i);
     Operation *defOp = operand.getDefiningOp();
 
@@ -260,7 +242,8 @@ void TreeWalker::processOperation(Operation *op) {
     // reference names a local and never is a stack value.
     bool isBlockArgument = !defOp;
     if (isBlockArgument || isa<wasmssa::LocalRefType>(operand.getType()) ||
-        requiresLocalBackedOperands(op) || onDemand) {
+        requiresLocalBackedOperands(op) ||
+        mustMaterializeOnDemand(op, i, stackifiedOps)) {
       plan.requireLocal(operand);
       continue;
     }
