@@ -33,7 +33,7 @@ class _Outputs:
     """Names the files of one compilation after the output base."""
 
     base: Path
-    intermediates: dict[Path, str] = field(default_factory=dict)
+    _intermediates: dict[Path, str] = field(default_factory=dict, init=False)
 
     def __post_init__(self) -> None:
         if not self.base.name:
@@ -44,8 +44,16 @@ class _Outputs:
 
     def intermediate(self, suffix: str, description: str) -> Path:
         path = self._path(suffix)
-        self.intermediates[path] = description
+        self._intermediates[path] = description
         return path
+
+    def remove_intermediates(self) -> None:
+        for path in self._intermediates:
+            path.unlink()
+        self._intermediates.clear()
+
+    def described_intermediates(self) -> list[tuple[Path, str]]:
+        return list(self._intermediates.items())
 
     @property
     def wasm(self) -> Path:
@@ -270,12 +278,10 @@ def compile_mlir(
 
     if clean:
         logger.info("Cleaning up intermediate files...")
-        for path in outputs.intermediates:
-            path.unlink()
-        outputs.intermediates.clear()
+        outputs.remove_intermediates()
 
     logger.info("Produced files:")
-    for path, description in outputs.intermediates.items():
+    for path, description in outputs.described_intermediates():
         logger.info("  - %s (%s)", path, description)
     logger.info("  - %s (Final WebAssembly output)", outputs.wasm)
     return outputs.wasm
