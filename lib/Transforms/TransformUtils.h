@@ -9,7 +9,9 @@
 #ifndef LIB_TRANSFORMS_TRANSFORMUTILS_H
 #define LIB_TRANSFORMS_TRANSFORMUTILS_H
 
+#include "mlir/Analysis/AliasAnalysis.h"
 #include "mlir/Dialect/Arith/IR/Arith.h"
+#include "mlir/Dialect/MemRef/IR/MemRef.h"
 #include "mlir/IR/BuiltinOps.h"
 #include "mlir/IR/PatternMatch.h"
 
@@ -60,6 +62,23 @@ inline Value getDistributiveCastOperand(Value v) {
     if (cast.getNumOperands() == 1)
       return cast.getOperand(0);
   return {};
+}
+
+inline bool isFromAlloc(Value memref) {
+  return isa_and_nonnull<memref::AllocOp, memref::AllocaOp>(
+      memref.getDefiningOp());
+}
+
+/// Asks `aliasAnalysis` except about globals, whose allocations it does not
+/// know.
+inline bool mayAlias(AliasAnalysis &aliasAnalysis, Value a, Value b) {
+  auto aGlobal = a.getDefiningOp<memref::GetGlobalOp>();
+  auto bGlobal = b.getDefiningOp<memref::GetGlobalOp>();
+  if (aGlobal && bGlobal)
+    return aGlobal.getNameAttr() == bGlobal.getNameAttr();
+  if ((aGlobal && isFromAlloc(b)) || (bGlobal && isFromAlloc(a)))
+    return false;
+  return !aliasAnalysis.alias(a, b).isNo();
 }
 
 /// Returns true if `value` is `source` or is computed from it through

@@ -292,3 +292,42 @@ func.func @nested_promoted_through_both(%arg0: index, %c: i32) {
   }
   return
 }
+
+//===----------------------------------------------------------------------===//
+// Test 14: Different globals and allocations do not alias, the same global does
+//===----------------------------------------------------------------------===//
+
+memref.global "private" @g : memref<200xi32>
+memref.global "private" @h : memref<200xi32>
+
+// CHECK-LABEL: func.func @globals
+// CHECK:         %[[G:.*]] = memref.get_global @g
+// CHECK:         affine.for {{.*}} iter_args
+// CHECK:         affine.for {{.*}} iter_args
+// CHECK:         affine.for %{{[^ ]*}} = 0 to 100 {
+// CHECK:           affine.store %{{.*}}, %[[G]]
+func.func @globals(%arg0: index) {
+  %g = memref.get_global @g : memref<200xi32>
+  %same_g = memref.get_global @g : memref<200xi32>
+  %h = memref.get_global @h : memref<200xi32>
+  %alloc = memref.alloc() : memref<200xi32>
+  affine.for %i = 0 to 100 {
+    %v = affine.load %g[%arg0] : memref<200xi32>
+    %x = affine.load %h[%i] : memref<200xi32>
+    %new = arith.addi %v, %x : i32
+    affine.store %new, %g[%arg0] : memref<200xi32>
+  }
+  affine.for %i = 0 to 100 {
+    %v = affine.load %alloc[%arg0] : memref<200xi32>
+    %x = affine.load %h[%i] : memref<200xi32>
+    %new = arith.addi %v, %x : i32
+    affine.store %new, %alloc[%arg0] : memref<200xi32>
+  }
+  affine.for %i = 0 to 100 {
+    %v = affine.load %g[%arg0] : memref<200xi32>
+    %x = affine.load %same_g[%i] : memref<200xi32>
+    %new = arith.addi %v, %x : i32
+    affine.store %new, %g[%arg0] : memref<200xi32>
+  }
+  return
+}

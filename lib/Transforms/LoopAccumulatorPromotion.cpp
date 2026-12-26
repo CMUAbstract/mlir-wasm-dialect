@@ -30,7 +30,6 @@
 #include "TransformUtils.h"
 #include "Transforms/TransformsPasses.h"
 
-#include "mlir/Analysis/AliasAnalysis.h"
 #include "mlir/Dialect/Arith/IR/Arith.h"
 #include "mlir/Dialect/MemRef/IR/MemRef.h"
 #include "mlir/Dialect/SCF/IR/SCF.h"
@@ -77,12 +76,6 @@ static Value findPrecedingStoreValue(Operation *beforeOp, Value memref,
   return nullptr;
 }
 
-/// A function argument or any other non-allocation source could alias.
-static bool isFromAlloc(Value memref) {
-  return isa_and_nonnull<memref::AllocOp, memref::AllocaOp>(
-      memref.getDefiningOp());
-}
-
 /// Ops that do not declare their effects (func.call, nested loops) are assumed
 /// to access memory unless they are recursively effect-free. Allocating or
 /// freeing does not interfere with a promoted location.
@@ -117,12 +110,12 @@ static SmallVector<Candidate> collectCandidates(scf::ForOp forOp,
   }
 
   auto mayAliasOtherMemref = [&](Value memref) {
-    auto mayAlias = [&](const auto &entry) {
+    auto mayAliasEntry = [&](const auto &entry) {
       return entry.first != memref &&
-             !aliasAnalysis.alias(entry.first, memref).isNo();
+             mayAlias(aliasAnalysis, entry.first, memref);
     };
-    return llvm::any_of(loadsByMemref, mayAlias) ||
-           llvm::any_of(storesByMemref, mayAlias);
+    return llvm::any_of(loadsByMemref, mayAliasEntry) ||
+           llvm::any_of(storesByMemref, mayAliasEntry);
   };
 
   SmallVector<Candidate> candidates;
