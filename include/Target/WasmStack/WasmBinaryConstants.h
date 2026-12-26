@@ -43,7 +43,6 @@ enum class ValType : uint8_t {
   ContRef = 0x68,
 };
 
-// Composite reference type constructors.
 namespace RefType {
 enum : uint8_t {
   RefNull = 0x63,
@@ -53,7 +52,6 @@ enum : uint8_t {
 
 enum : uint8_t { BlockTypeVoid = 0x40 };
 
-// Type constructors
 enum : uint8_t { FuncTypeTag = 0x60, ContTypeTag = 0x5D };
 
 enum : uint8_t { TagAttributeException = 0x00 };
@@ -70,7 +68,6 @@ enum : uint8_t { DefaultMemoryIndex = 0x00, DefaultTableIndex = 0x00 };
 // Prefix of an entry in the "target_features" section
 enum : uint8_t { FeatureUsed = '+' };
 
-// Handler kinds in the handler table of resume instructions
 namespace HandlerKind {
 enum : uint8_t {
   OnLabel = 0x00,
@@ -106,7 +103,6 @@ enum class LimitKind : uint8_t {
 
 namespace Opcode {
 enum : uint8_t {
-  // Control flow
   Unreachable = 0x00,
   Nop = 0x01,
   Block = 0x02,
@@ -121,19 +117,16 @@ enum : uint8_t {
   Call = 0x10,
   CallIndirect = 0x11,
 
-  // Parametric
   Drop = 0x1A,
   Select = 0x1B,
   SelectTyped = 0x1C,
 
-  // Variable access
   LocalGet = 0x20,
   LocalSet = 0x21,
   LocalTee = 0x22,
   GlobalGet = 0x23,
   GlobalSet = 0x24,
 
-  // Memory - loads
   I32Load = 0x28,
   I64Load = 0x29,
   F32Load = 0x2A,
@@ -149,7 +142,6 @@ enum : uint8_t {
   I64Load32S = 0x34,
   I64Load32U = 0x35,
 
-  // Memory - stores
   I32Store = 0x36,
   I64Store = 0x37,
   F32Store = 0x38,
@@ -160,17 +152,14 @@ enum : uint8_t {
   I64Store16 = 0x3D,
   I64Store32 = 0x3E,
 
-  // Memory size/grow
   MemorySize = 0x3F,
   MemoryGrow = 0x40,
 
-  // Constants
   I32Const = 0x41,
   I64Const = 0x42,
   F32Const = 0x43,
   F64Const = 0x44,
 
-  // i32 comparison
   I32Eqz = 0x45,
   I32Eq = 0x46,
   I32Ne = 0x47,
@@ -183,7 +172,6 @@ enum : uint8_t {
   I32GeS = 0x4E,
   I32GeU = 0x4F,
 
-  // i64 comparison
   I64Eqz = 0x50,
   I64Eq = 0x51,
   I64Ne = 0x52,
@@ -196,7 +184,6 @@ enum : uint8_t {
   I64GeS = 0x59,
   I64GeU = 0x5A,
 
-  // f32 comparison
   F32Eq = 0x5B,
   F32Ne = 0x5C,
   F32Lt = 0x5D,
@@ -204,7 +191,6 @@ enum : uint8_t {
   F32Le = 0x5F,
   F32Ge = 0x60,
 
-  // f64 comparison
   F64Eq = 0x61,
   F64Ne = 0x62,
   F64Lt = 0x63,
@@ -212,7 +198,6 @@ enum : uint8_t {
   F64Le = 0x65,
   F64Ge = 0x66,
 
-  // i32 arithmetic
   I32Clz = 0x67,
   I32Ctz = 0x68,
   I32Popcnt = 0x69,
@@ -232,7 +217,6 @@ enum : uint8_t {
   I32Rotl = 0x77,
   I32Rotr = 0x78,
 
-  // i64 arithmetic
   I64Clz = 0x79,
   I64Ctz = 0x7A,
   I64Popcnt = 0x7B,
@@ -252,7 +236,6 @@ enum : uint8_t {
   I64Rotl = 0x89,
   I64Rotr = 0x8A,
 
-  // f32 arithmetic
   F32Abs = 0x8B,
   F32Neg = 0x8C,
   F32Ceil = 0x8D,
@@ -268,7 +251,6 @@ enum : uint8_t {
   F32Max = 0x97,
   F32Copysign = 0x98,
 
-  // f64 arithmetic
   F64Abs = 0x99,
   F64Neg = 0x9A,
   F64Ceil = 0x9B,
@@ -284,7 +266,6 @@ enum : uint8_t {
   F64Max = 0xA5,
   F64Copysign = 0xA6,
 
-  // Conversions
   I32WrapI64 = 0xA7,
   I32TruncF32S = 0xA8,
   I32TruncF32U = 0xA9,
@@ -311,11 +292,10 @@ enum : uint8_t {
   F32ReinterpretI32 = 0xBE,
   F64ReinterpretI64 = 0xBF,
 
-  // Reference types
   RefNull = 0xD0,
   RefFunc = 0xD2,
 
-  // Saturating truncation (0xFC prefix)
+  // The saturating truncations are sub-opcodes that follow MiscPrefix.
   MiscPrefix = 0xFC,
   I32TruncSatF32S = 0x00,
   I32TruncSatF32U = 0x01,
@@ -326,7 +306,6 @@ enum : uint8_t {
   I64TruncSatF64S = 0x06,
   I64TruncSatF64U = 0x07,
 
-  // Stack switching / typed continuations
   ContNew = 0xE0,
   ContBind = 0xE1,
   Suspend = 0xE2,
@@ -337,7 +316,6 @@ enum : uint8_t {
 };
 } // namespace Opcode
 
-// Relocation types (used in "reloc.*" custom sections)
 enum class RelocType : uint8_t {
   R_WASM_FUNCTION_INDEX_LEB = 0,
   R_WASM_TABLE_INDEX_SLEB = 1,
@@ -347,7 +325,6 @@ enum class RelocType : uint8_t {
   R_WASM_GLOBAL_INDEX_LEB = 7,
 };
 
-// Symbol table kinds (in linking section WASM_SYMBOL_TABLE subsection)
 enum class SymtabKind : uint8_t {
   Function = 0,
   Data = 1,

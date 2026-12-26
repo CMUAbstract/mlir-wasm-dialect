@@ -15,7 +15,6 @@
 
 namespace mlir::wasmstack {
 
-/// A single relocation entry for a wasm object file.
 struct RelocationEntry {
   wasm::RelocType type;
   uint32_t offset; // within the contents of the relocated section
