@@ -178,10 +178,10 @@ void IndexSpace::buildSymbolTable(ModuleOp module) {
   // symbol, so they are not entered in `symbolIndexMap`.
   for (auto [segmentIndex, data] : llvm::enumerate(body.getOps<DataOp>())) {
     SymbolInfo symbol{wasm::SymtabKind::Data,
-                      dataSegmentSymbolName(segmentIndex), /*elementIndex=*/0,
-                      wasm::WASM_SYMBOL_BINDING_LOCAL};
+                      (".data." + Twine(segmentIndex)).str(),
+                      /*elementIndex=*/0, wasm::WASM_SYMBOL_BINDING_LOCAL};
     symbol.dataSegment = segmentIndex;
-    symbol.dataSize = data.getData().size();
+    symbol.dataSize = data.getSizeInBytes();
     // For a global index relocation against a data symbol, the linker creates
     // a global that holds the address it gave to the data.
     symbolIndexMap[data.getBaseGlobal().value()] = symbols.size();

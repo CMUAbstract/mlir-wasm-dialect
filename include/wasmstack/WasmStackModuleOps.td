@@ -126,18 +126,26 @@ def WasmStack_DataOp : WasmStack_Op<"data"> {
     The optional base global holds the address of the segment. In relocatable
     output the linker places the segment, so code must take the address from
     the base global.
+
+    A segment with a size reserves that many bytes. Those that the data does
+    not cover are zero.
   }];
 
   let arguments = (ins
     FlatSymbolRefAttr:$memory,
     I32Attr:$offset,
     StrAttr:$data,
+    OptionalAttr<I32Attr>:$size,
     OptionalAttr<FlatSymbolRefAttr>:$base_global
   );
 
-  let assemblyFormat = "$memory `offset` `=` $offset $data (`base` $base_global^)? attr-dict";
+  let assemblyFormat = "$memory `offset` `=` $offset $data (`size` `=` $size^)? (`base` $base_global^)? attr-dict";
 
   let hasVerifier = 1;
+
+  let extraClassDeclaration = [{
+    uint32_t getSizeInBytes() { return getSize().value_or(getData().size()); }
+  }];
 }
 
 #endif // WASMSTACK_MODULE_OPS

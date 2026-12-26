@@ -335,7 +335,9 @@ static FailureOr<uint32_t> emitCodeSection(SectionSink &sink,
   return sink.writeSection(wc::SectionId::Code, section);
 }
 
-static void emitDataSection(SectionSink &sink, wasmstack::ModuleOp module) {
+/// Memory starts out zeroed, so only linkers need to see trailing zeros.
+static void emitDataSection(SectionSink &sink, wasmstack::ModuleOp module,
+                            bool relocatable) {
   auto segments = moduleOps<DataOp>(module);
   if (segments.empty())
     return;
@@ -347,7 +349,10 @@ static void emitDataSection(SectionSink &sink, wasmstack::ModuleOp module) {
     section.writeByte(wc::Opcode::I32Const);
     section.writeSLEB128(static_cast<int32_t>(segment.getOffset()));
     section.writeByte(wc::Opcode::End);
-    section.writeString(segment.getData());
+    std::string data = segment.getData().str();
+    if (relocatable)
+      data.resize(segment.getSizeInBytes());
+    section.writeString(data);
   }
   sink.writeSection(wc::SectionId::Data, section);
 }
@@ -400,7 +405,9 @@ static void emitLinkingSection(SectionSink &sink, const IndexSpace &indexSpace,
     BinaryWriter segmentInfo;
     segmentInfo.writeULEB128(llvm::range_size(segments));
     for (auto [segmentIndex, segment] : llvm::enumerate(segments)) {
-      segmentInfo.writeString(IndexSpace::dataSegmentSymbolName(segmentIndex));
+      // Linkers do not store the contents of .bss segments.
+      StringRef prefix = segment.getData().empty() ? ".bss." : ".data.";
+      segmentInfo.writeString((prefix + Twine(segmentIndex)).str());
       segmentInfo.writeULEB128(
           std::min(llvm::countr_zero(segment.getOffset()), maxLog2Align));
       segmentInfo.writeULEB128(0); // flags
@@ -518,7 +525,7 @@ LogicalResult mlir::wasmstack::emitWasmBinary(Operation *op,
       emitCodeSection(sink, indexSpace, module, tracker);
   if (failed(codeSectionIndex))
     return failure();
-  emitDataSection(sink, module);
+  emitDataSection(sink, module, relocatable);
 
   if (relocatable) {
     emitLinkingSection(sink, indexSpace, module, hasSyntheticTable);
