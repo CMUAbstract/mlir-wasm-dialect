@@ -60,20 +60,4 @@ std::string buildImplSymbolForKind(StringRef kind) {
   return (implSymbolPrefix + kind).str();
 }
 
-std::string sanitizeSymbolPiece(StringRef raw) {
-  std::string out;
-  out.reserve(raw.size());
-  for (char c : raw) {
-    if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-        (c >= '0' && c <= '9') || c == '_') {
-      out.push_back(c);
-    } else {
-      out.push_back('_');
-    }
-  }
-  if (out.empty())
-    out = "anon";
-  return out;
-}
-
 } // namespace mlir::coro

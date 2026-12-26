@@ -163,8 +163,7 @@ ensureContTypeForBoundPrefix(ModuleOp module, Operation *diagOp, StringRef kind,
   auto unboundFuncType = FunctionType::get(
       module.getContext(), implType.getInputs().drop_front(boundPrefix),
       implType.getResults());
-  std::string symSuffix =
-      (sanitizeSymbolPiece(kind) + "_b" + Twine(boundPrefix)).str();
+  std::string symSuffix = (kind + "_b" + Twine(boundPrefix)).str();
   FailureOr<FlatSymbolRefAttr> funcTypeRef = ensureWamiTypeFunc(
       module, diagOp, "coro_ft_" + symSuffix, unboundFuncType, moduleBuilder);
   if (failed(funcTypeRef))
@@ -253,7 +252,7 @@ ensureCoroResumeHelper(ModuleOp module, StringRef kind,
   llvm::append_range(helperResults, payloadTypes);
   auto helperType = FunctionType::get(ctx, helperInputs, helperResults);
 
-  std::string helperSym = "coro.rt.resume." + sanitizeSymbolPiece(kind);
+  std::string helperSym = ("coro.rt.resume." + kind).str();
   auto existing =
       lookupExistingSymbol<wasmssa::FuncOp>(module, module, helperSym);
   if (failed(existing))
@@ -503,8 +502,7 @@ LogicalResult CoroWAMILowering::allocateRuntimeSlot(wasmssa::FuncCallOp spawnOp,
   llvm::append_range(slot.payloadTypes, implType.getResults());
 
   std::string slotStem =
-      ("coro_slot_" + sanitizeSymbolPiece(kind) + "_" + Twine(slot.handleId))
-          .str();
+      ("coro_slot_" + kind + "_" + Twine(slot.handleId)).str();
   FailureOr<FlatSymbolRefAttr> stateGlobal = ensureSlotStateGlobal(
       module, spawnOp, slotStem + "_state", moduleBuilder);
   if (failed(stateGlobal))
@@ -538,8 +536,8 @@ LogicalResult CoroWAMILowering::materializeKindRuntime(StringRef kind,
 
   auto tagType = FunctionType::get(module.getContext(), signature.payloadTypes,
                                    signature.resumeArgTypes);
-  FailureOr<FlatSymbolRefAttr> tagSym = ensureWamiTag(
-      module, "coro_tag_" + sanitizeSymbolPiece(kind), tagType, moduleBuilder);
+  FailureOr<FlatSymbolRefAttr> tagSym =
+      ensureWamiTag(module, ("coro_tag_" + kind).str(), tagType, moduleBuilder);
   if (failed(tagSym))
     return failure();
   FailureOr<FlatSymbolRefAttr> helperSym =

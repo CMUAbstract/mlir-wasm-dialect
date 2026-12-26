@@ -67,9 +67,7 @@ struct CoroLLVMKindInfo {
 
   /// Returns the symbol of the helper implementing `coro.<op>.<kind>`.
   std::string getHelperSymbol(CoroIntrinsicOp op) const {
-    return ("coro.rt.llvm." + getCoroIntrinsicOpName(op) + "." +
-            sanitizeSymbolPiece(kind))
-        .str();
+    return ("coro.rt.llvm." + getCoroIntrinsicOpName(op) + "." + kind).str();
   }
 };
 
