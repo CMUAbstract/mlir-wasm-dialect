@@ -68,3 +68,38 @@ module {
     return %r : i32
   }
 }
+
+// -----
+
+// expected-error @+1 {{coroutine implementation @coro.impl.no_payload result types do not match coro.resume.no_payload}}
+module {
+  func.func private @coro.spawn.no_payload() -> i64
+  func.func private @coro.resume.no_payload(%h: i64) -> (i64, i1)
+  func.func @coro.impl.no_payload() -> i32 {
+    %c = arith.constant 1 : i32
+    return %c : i32
+  }
+
+  func.func @main() {
+    %h = func.call @coro.spawn.no_payload() : () -> i64
+    %h2, %done = func.call @coro.resume.no_payload(%h) : (i64) -> (i64, i1)
+    return
+  }
+}
+
+// -----
+
+// expected-error @+1 {{coroutine implementation @coro.impl.no_args input types must equal spawn args + resume args for kind 'no_args'}}
+module {
+  func.func private @coro.spawn.no_args() -> i64
+  func.func private @coro.resume.no_args(%h: i64) -> (i64, i1)
+  func.func @coro.impl.no_args(%x: i32) {
+    return
+  }
+
+  func.func @main() {
+    %h = func.call @coro.spawn.no_args() : () -> i64
+    %h2, %done = func.call @coro.resume.no_args(%h) : (i64) -> (i64, i1)
+    return
+  }
+}
