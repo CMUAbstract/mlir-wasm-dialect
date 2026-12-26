@@ -265,3 +265,30 @@ func.func @different_terms(%n: index, %base1: i32, %base2: i32) {
   }
   return
 }
+
+//===----------------------------------------------------------------------===//
+// Constants wider than 64 bits
+//===----------------------------------------------------------------------===//
+
+// CHECK-LABEL: func.func @i128_constants
+// CHECK-SAME:    (%{{.*}}: index, %[[BASE:.*]]: i128)
+// CHECK:         scf.for
+// CHECK:           %[[C1:.*]] = arith.constant 18446744073709551616 : i128
+// CHECK:           %[[R1:.*]] = arith.addi %[[BASE]], %[[C1]] : i128
+// CHECK:           %[[C2:.*]] = arith.constant 36893488147419103232 : i128
+// CHECK:           %[[R2:.*]] = arith.addi %[[BASE]], %[[C2]] : i128
+// CHECK:           call @use_i128(%[[R1]])
+// CHECK:           call @use_i128(%[[R2]])
+func.func private @use_i128(i128) -> ()
+func.func @i128_constants(%n: index, %base: i128) {
+  %c0 = arith.constant 0 : index
+  %c1 = arith.constant 1 : index
+  %big = arith.constant 18446744073709551616 : i128
+  scf.for %i = %c0 to %n step %c1 {
+    %r1 = arith.addi %base, %big : i128
+    %r2 = arith.addi %r1, %big : i128
+    func.call @use_i128(%r1) : (i128) -> ()
+    func.call @use_i128(%r2) : (i128) -> ()
+  }
+  return
+}
