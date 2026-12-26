@@ -128,11 +128,16 @@ jobs:
       - name: Run tests
         run: cmake --build build --target check-wasm
 
-      - name: Upload compile_commands.json
+      # clang-tidy runs in a separate job without a build tree, so it needs the
+      # TableGen-generated headers next to compile_commands.json. Both paths
+      # share the build/ root, which is where the artifact is extracted.
+      - name: Upload clang-tidy inputs
         uses: actions/upload-artifact@v7
         with:
-          name: compile-commands
-          path: build/compile_commands.json
+          name: clang-tidy-inputs
+          path: |
+            build/compile_commands.json
+            build/include/**/*.inc
           retention-days: 1
 
       # Package the freshly built tools into a small CI-only image for
@@ -179,10 +184,10 @@ jobs:
           name: llvm-install
           path: ${{ env.LLVM_INSTALL_DIR }}
 
-      - name: Download compile_commands.json
+      - name: Download clang-tidy inputs
         uses: actions/download-artifact@v8
         with:
-          name: compile-commands
+          name: clang-tidy-inputs
           path: build/
 
       - name: Install clang-tidy
@@ -190,11 +195,16 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y clang-tidy-19
 
+      # Only translation units are passed: headers have no entry in
+      # compile_commands.json and are reported through HeaderFilterRegex.
+      # Warnings never fail this step (WarningsAsErrors is empty), but a
+      # compile error does, so a job that cannot parse the code is visible.
       - name: Run clang-tidy
         run: |
-          find lib include wasm-opt wasm-emit \
-            -name '*.cpp' -o -name '*.h' \
-            | xargs clang-tidy-19 -p build/ \
+          set -o pipefail
+          find lib wasm-opt wasm-emit -name '*.cpp' -print0 \
+            | sort -z \
+            | xargs -0 clang-tidy-19 -p build/ \
             2>&1 | tee clang-tidy-results.txt
 
       - name: Upload clang-tidy results

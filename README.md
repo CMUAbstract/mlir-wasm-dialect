@@ -86,15 +86,16 @@ each commit. To check all files manually:
 pre-commit run --all-files
 ```
 
-To run clang-tidy locally (requires a build with `compile_commands.json`):
+To run clang-tidy locally (requires a build with `compile_commands.json` and
+the TableGen-generated headers, so build before running it):
 
 ```sh
 cmake -G Ninja -S . -B build \
   -DMLIR_DIR=$PREFIX/lib/cmake/mlir \
   -DLLVM_EXTERNAL_LIT=$BUILD_DIR/bin/llvm-lit \
   -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
-find lib include wasm-opt wasm-emit -name '*.cpp' -o -name '*.h' \
-  | xargs clang-tidy -p build/
+cmake --build build
+find lib wasm-opt wasm-emit -name '*.cpp' | xargs clang-tidy -p build/
 ```
 
 ## Tool Prerequisites
