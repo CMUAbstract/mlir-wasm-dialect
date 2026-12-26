@@ -459,6 +459,19 @@ static void emitTargetFeaturesSection(SectionSink &sink) {
   sink.writeCustomSection("target_features", section);
 }
 
+/// Linkers cannot parse continuation types, and they patch indices in the code
+/// and data sections only.
+static LogicalResult verifyLinkable(wasmstack::ModuleOp module) {
+  for (TypeContOp cont : moduleOps<TypeContOp>(module))
+    return cont.emitOpError(
+        "continuation types are not supported in relocatable output");
+  for (GlobalOp global : moduleOps<GlobalOp>(module))
+    for (Operation &op : global.getInit().front())
+      if (isa<GlobalGetOp, RefFuncOp>(op))
+        return op.emitOpError("cannot be relocated in a global initializer");
+  return success();
+}
+
 LogicalResult mlir::wasmstack::emitWasmBinary(Operation *op,
                                               llvm::raw_ostream &output,
                                               bool relocatable) {
@@ -478,6 +491,9 @@ LogicalResult mlir::wasmstack::emitWasmBinary(Operation *op,
              << nestedModules.size();
     module = nestedModules.front();
   }
+
+  if (relocatable && failed(verifyLinkable(module)))
+    return failure();
 
   IndexSpace indexSpace;
   indexSpace.analyze(module);
