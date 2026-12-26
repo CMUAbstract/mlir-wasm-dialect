@@ -167,3 +167,29 @@ func.func @test_nested_if_in_for(%n: index, %cond: i1) -> i32 {
   }
   return %result : i32
 }
+
+// The loop runs in the type of its induction variable.
+// CHECK-LABEL: func.func @test_for_i64
+// CHECK-NOT: arith.trunci
+// CHECK: wasmssa.lt_si %{{.*}} %{{.*}} : i64 -> i32
+// CHECK: wasmssa.loop
+// CHECK: wasmssa.add %{{.*}} %{{.*}} : i64
+// CHECK: wasmssa.lt_si %{{.*}} %{{.*}} : i64 -> i32
+func.func @test_for_i64(%lb: i64, %ub: i64, %step: i64) -> i64 {
+  %zero = arith.constant 0 : i64
+  %sum = scf.for %i = %lb to %ub step %step iter_args(%acc = %zero) -> (i64) : i64 {
+    %next = arith.addi %acc, %i : i64
+    scf.yield %next : i64
+  }
+  return %sum : i64
+}
+
+// CHECK-LABEL: func.func @test_for_unsigned
+// CHECK: wasmssa.lt_ui
+// CHECK: wasmssa.loop
+// CHECK: wasmssa.lt_ui
+func.func @test_for_unsigned(%lb: i32, %ub: i32, %step: i32) {
+  scf.for unsigned %i = %lb to %ub step %step : i32 {
+  }
+  return
+}
