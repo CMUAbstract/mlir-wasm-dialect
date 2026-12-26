@@ -58,7 +58,10 @@ enum : uint8_t { TagAttributeException = 0x00 };
 
 // The only element segment form emitted: declarative, with an element kind
 // and a vector of function indices.
-enum : uint8_t { ElemSegmentDeclarativeFuncIndices = 0x03 };
+enum : uint8_t {
+  ElemSegmentActiveFuncIndices = 0x02,
+  ElemSegmentDeclarativeFuncIndices = 0x03,
+};
 enum : uint8_t { ElemKindFuncRef = 0x00 };
 
 enum : uint8_t { DataSegmentActiveMemory0 = 0x00 };
@@ -322,7 +325,6 @@ enum class RelocType : uint8_t {
   R_WASM_TYPE_INDEX_LEB = 6,
   R_WASM_GLOBAL_INDEX_LEB = 7,
   R_WASM_TAG_INDEX_LEB = 10,
-  R_WASM_TABLE_NUMBER_LEB = 20,
 };
 
 enum class SymtabKind : uint8_t {

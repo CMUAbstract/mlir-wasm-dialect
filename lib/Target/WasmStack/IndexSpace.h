@@ -23,8 +23,8 @@ namespace mlir::wasmstack {
 class ModuleOp;
 
 /// Assigns WebAssembly index-space indices to module elements.
-/// Type indices are de-duplicated; function, global, memory and tag indices
-/// are assigned in declaration order, imported functions first.
+/// Type indices are de-duplicated; function, table, global, memory and tag
+/// indices are assigned in declaration order, imported functions first.
 class IndexSpace {
 public:
   /// A function signature for de-duplication in the type section.
@@ -75,6 +75,9 @@ public:
   uint32_t getFuncIndex(StringRef name) const {
     return registered(tryGetFuncIndex(name));
   }
+  std::optional<uint32_t> tryGetTableIndex(StringRef name) const {
+    return lookup(tableIndexMap, name);
+  }
   std::optional<uint32_t> tryGetGlobalIndex(StringRef name) const {
     return lookup(globalIndexMap, name);
   }
@@ -93,8 +96,6 @@ public:
   uint32_t getSymbolIndex(StringRef name) const {
     return registered(lookup(symbolIndexMap, name));
   }
-  /// The symbol of the synthetic table follows those of `getSymbols`.
-  uint32_t getSyntheticTableSymbolIndex() const { return symbols.size(); }
   /// Type index of a declared `wasmstack.type.cont`.
   std::optional<uint32_t> tryGetContTypeIndex(StringRef name) const {
     return lookup(contTypeIndexMap, name);
@@ -143,6 +144,7 @@ private:
   uint32_t recGroupEnd = 0;
 
   llvm::StringMap<uint32_t> funcIndexMap;
+  llvm::StringMap<uint32_t> tableIndexMap;
   llvm::StringMap<uint32_t> globalIndexMap;
   llvm::StringMap<uint32_t> memoryIndexMap;
   llvm::StringMap<uint32_t> tagIndexMap;
