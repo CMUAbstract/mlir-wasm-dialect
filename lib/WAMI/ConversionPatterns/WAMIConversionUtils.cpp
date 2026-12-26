@@ -17,6 +17,12 @@
 
 namespace mlir::wami {
 
+IntegerAttr getArithConstantIntegerAttr(Value v) {
+  if (auto constOp = v.getDefiningOp<arith::ConstantOp>())
+    return dyn_cast<IntegerAttr>(constOp.getValue());
+  return {};
+}
+
 Value ensureI32Condition(Value cond, Location loc,
                          ConversionPatternRewriter &rewriter) {
   return normalizeToType(cond, rewriter.getI32Type(), loc, rewriter);

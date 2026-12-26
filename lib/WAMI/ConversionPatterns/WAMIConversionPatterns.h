@@ -1,21 +1,15 @@
-//===- WAMIConvertMemref.h - MemRef to WasmSSA/WAMI patterns ----*- C++ -*-===//
+//===- WAMIConversionPatterns.h - Pattern entry points ----------*- C++ -*-===//
 //
 // This file is licensed under the Apache License v2.0 with LLVM Exceptions.
 // See https://llvm.org/LICENSE.txt for license information.
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 //
 //===----------------------------------------------------------------------===//
-//
-// This file declares conversion patterns from MemRef dialect to the upstream
-// WasmSSA dialect and WAMI dialect for memory operations.
-//
-//===----------------------------------------------------------------------===//
 
-#ifndef LIB_WAMI_CONVERSIONPATTERNS_WAMICONVERTMEMREF_H
-#define LIB_WAMI_CONVERSIONPATTERNS_WAMICONVERTMEMREF_H
+#ifndef LIB_WAMI_CONVERSIONPATTERNS_WAMICONVERSIONPATTERNS_H
+#define LIB_WAMI_CONVERSIONPATTERNS_WAMICONVERSIONPATTERNS_H
 
 #include "mlir/IR/BuiltinOps.h"
-#include "mlir/IR/PatternMatch.h"
 #include "mlir/Transforms/DialectConversion.h"
 #include "llvm/ADT/StringMap.h"
 
@@ -35,10 +29,18 @@ private:
   llvm::StringMap<uint32_t> baseAddresses;
 };
 
+void populateWAMIConvertArithPatterns(TypeConverter &typeConverter,
+                                      RewritePatternSet &patterns);
+void populateWAMIConvertFuncPatterns(TypeConverter &typeConverter,
+                                     RewritePatternSet &patterns);
+void populateWAMIConvertMathPatterns(TypeConverter &typeConverter,
+                                     RewritePatternSet &patterns);
+void populateWAMIConvertScfPatterns(TypeConverter &typeConverter,
+                                    RewritePatternSet &patterns);
 void populateWAMIConvertMemrefPatterns(
     TypeConverter &typeConverter, RewritePatternSet &patterns,
     const WAMIBaseAddressAnalysis &baseAddressAnalysis);
 
 } // namespace mlir::wami
 
-#endif // LIB_WAMI_CONVERSIONPATTERNS_WAMICONVERTMEMREF_H
+#endif // LIB_WAMI_CONVERSIONPATTERNS_WAMICONVERSIONPATTERNS_H

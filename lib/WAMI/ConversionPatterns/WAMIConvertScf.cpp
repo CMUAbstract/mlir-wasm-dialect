@@ -11,7 +11,7 @@
 //
 //===----------------------------------------------------------------------===//
 
-#include "WAMIConvertScf.h"
+#include "WAMIConversionPatterns.h"
 #include "WAMIConversionUtils.h"
 
 #include "mlir/Dialect/Arith/IR/Arith.h"
@@ -24,17 +24,9 @@ namespace mlir::wami {
 /// Check if lb < ub can be proven for constant bounds, meaning the loop body
 /// always executes at least once (no guard needed, tail-controlled is safe).
 static bool hasPositiveTripCount(scf::ForOp forOp) {
-  auto lbConst = forOp.getLowerBound().getDefiningOp<arith::ConstantOp>();
-  auto ubConst = forOp.getUpperBound().getDefiningOp<arith::ConstantOp>();
-  if (!lbConst || !ubConst)
-    return false;
-
-  auto lbAttr = dyn_cast<IntegerAttr>(lbConst.getValue());
-  auto ubAttr = dyn_cast<IntegerAttr>(ubConst.getValue());
-  if (!lbAttr || !ubAttr)
-    return false;
-
-  return lbAttr.getValue().slt(ubAttr.getValue());
+  IntegerAttr lb = getArithConstantIntegerAttr(forOp.getLowerBound());
+  IntegerAttr ub = getArithConstantIntegerAttr(forOp.getUpperBound());
+  return lb && ub && lb.getValue().slt(ub.getValue());
 }
 
 /// Splits the insertion block at the insertion point and returns the

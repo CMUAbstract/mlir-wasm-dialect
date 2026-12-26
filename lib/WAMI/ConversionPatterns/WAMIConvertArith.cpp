@@ -11,7 +11,7 @@
 //
 //===----------------------------------------------------------------------===//
 
-#include "WAMIConvertArith.h"
+#include "WAMIConversionPatterns.h"
 #include "WAMIConversionUtils.h"
 
 #include "WAMI/WAMIOps.h"

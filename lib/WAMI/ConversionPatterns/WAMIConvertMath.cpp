@@ -11,7 +11,7 @@
 //
 //===----------------------------------------------------------------------===//
 
-#include "WAMIConvertMath.h"
+#include "WAMIConversionPatterns.h"
 
 #include "mlir/Dialect/Math/IR/Math.h"
 #include "mlir/Dialect/WasmSSA/IR/WasmSSA.h"

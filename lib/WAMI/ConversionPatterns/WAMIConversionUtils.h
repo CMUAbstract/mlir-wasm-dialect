@@ -20,7 +20,9 @@ namespace mlir::wami {
 /// The module that functions are imported from unless specified otherwise.
 inline constexpr StringLiteral kDefaultImportModule = "env";
 
-/// Normalizes \p cond to i32 for WebAssembly condition consumers.
+/// Returns the value of `v` if it is an integer arith.constant, and a null
+/// attribute otherwise.
+IntegerAttr getArithConstantIntegerAttr(Value v);
 Value ensureI32Condition(Value cond, Location loc,
                          ConversionPatternRewriter &rewriter);
 

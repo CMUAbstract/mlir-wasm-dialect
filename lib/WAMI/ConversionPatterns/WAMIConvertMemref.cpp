@@ -11,7 +11,7 @@
 //
 //===----------------------------------------------------------------------===//
 
-#include "WAMIConvertMemref.h"
+#include "WAMIConversionPatterns.h"
 #include "WAMIConversionUtils.h"
 
 #include "WAMI/WAMIOps.h"
@@ -85,13 +85,9 @@ static std::optional<int64_t> getConstantIndexValue(Value index) {
   if (auto castOp = index.getDefiningOp<UnrealizedConversionCastOp>();
       castOp && castOp.getNumOperands() == 1)
     index = castOp.getOperand(0);
-  auto constOp = index.getDefiningOp<arith::ConstantOp>();
-  if (!constOp)
-    return std::nullopt;
-  auto intAttr = dyn_cast<IntegerAttr>(constOp.getValue());
-  if (!intAttr)
-    return std::nullopt;
-  return intAttr.getValue().getSExtValue();
+  if (IntegerAttr attr = getArithConstantIntegerAttr(index))
+    return attr.getValue().getSExtValue();
+  return std::nullopt;
 }
 
 /// Computes the i32 linear-memory address of the element of \p memRefType at

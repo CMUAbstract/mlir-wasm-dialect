@@ -12,11 +12,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "WAMI/WAMIPasses.h"
-#include "ConversionPatterns/WAMIConvertArith.h"
-#include "ConversionPatterns/WAMIConvertFunc.h"
-#include "ConversionPatterns/WAMIConvertMath.h"
-#include "ConversionPatterns/WAMIConvertMemref.h"
-#include "ConversionPatterns/WAMIConvertScf.h"
+#include "ConversionPatterns/WAMIConversionPatterns.h"
 #include "WAMI/WAMIDialect.h"
 #include "WAMI/WAMIOps.h"
 #include "WAMITypeConverter.h"
