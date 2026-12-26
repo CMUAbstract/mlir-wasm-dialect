@@ -17,5 +17,6 @@ include "wasmstack/WasmStackMemoryOps.td"
 include "wasmstack/WasmStackParametricOps.td"
 include "wasmstack/WasmStackConversionOps.td"
 include "wasmstack/WasmStackContinuationOps.td"
+include "wasmstack/WasmStackLinkingOps.td"
 
 #endif // WASMSTACK_OPS

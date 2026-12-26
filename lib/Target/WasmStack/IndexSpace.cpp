@@ -97,12 +97,21 @@ void IndexSpace::analyze(ModuleOp module) {
   for (FuncOp func : body.getOps<FuncOp>())
     registerFunction(func.getSymName(), func.getFuncType());
 
-  for (TagOp tag : body.getOps<TagOp>()) {
-    internSignature(FuncSig::get(tag.getType()));
-    assignNextIndex(tagIndexMap, tag.getSymName());
-  }
+  auto registerTag = [&](StringRef name, FunctionType type) {
+    internSignature(FuncSig::get(type));
+    assignNextIndex(tagIndexMap, name);
+  };
+  for (TagImportOp import : body.getOps<TagImportOp>())
+    registerTag(import.getSymName(), import.getType());
+  for (TagOp tag : body.getOps<TagOp>())
+    registerTag(tag.getSymName(), tag.getType());
+
+  for (TableImportOp import : body.getOps<TableImportOp>())
+    assignNextIndex(tableIndexMap, import.getSymName());
   for (TableOp table : body.getOps<TableOp>())
     assignNextIndex(tableIndexMap, table.getSymName());
+  for (GlobalImportOp import : body.getOps<GlobalImportOp>())
+    assignNextIndex(globalIndexMap, import.getSymName());
   for (GlobalOp global : body.getOps<GlobalOp>())
     assignNextIndex(globalIndexMap, global.getSymName());
   for (MemoryOp memory : body.getOps<MemoryOp>())
@@ -151,47 +160,137 @@ std::optional<uint32_t> IndexSpace::tryGetTypeIndex(const FuncSig &sig) const {
   return it - types.begin();
 }
 
-void IndexSpace::buildSymbolTable(ModuleOp module) {
+/// An import has the name of its entry in the import section, and linkers
+/// report an error when nothing defines it. With an explicit name, linkers
+/// instead leave an undefined symbol to the host.
+template <typename ImportOpT>
+static uint32_t undefinedSymbolFlags(ImportOpT import) {
+  bool isNamedByImportEntry = import.getModuleName() == "env" &&
+                              import.getImportName() == import.getSymName();
+  uint32_t flags = wasm::WASM_SYMBOL_UNDEFINED;
+  if (!isNamedByImportEntry)
+    flags |= wasm::WASM_SYMBOL_EXPLICIT_NAME;
+  return flags;
+}
+
+template <typename OpT> static uint32_t bindingFlags(OpT op) {
+  if (op.getLocal())
+    return wasm::WASM_SYMBOL_BINDING_LOCAL;
+  if (op.getWeak())
+    return wasm::WASM_SYMBOL_BINDING_WEAK;
+  return 0;
+}
+
+template <typename OpT> static uint32_t weakFlag(OpT import) {
+  return import.getWeak() ? uint32_t(wasm::WASM_SYMBOL_BINDING_WEAK) : 0;
+}
+
+template <typename OpT> static uint32_t retainFlag(OpT op) {
+  return op.getRetain() ? uint32_t(wasm::WASM_SYMBOL_NO_STRIP) : 0;
+}
+
+template <typename OpT> static uint32_t exportedFlag(OpT op) {
+  return op.getExportName() ? uint32_t(wasm::WASM_SYMBOL_EXPORTED) : 0;
+}
+
+DenseMap<Operation *, IndexSpace::DataLocation>
+IndexSpace::locateData(ArrayRef<DataSegment> segments) {
+  DenseMap<Operation *, DataLocation> locations;
+  for (auto [segmentIndex, segment] : llvm::enumerate(segments)) {
+    uint32_t index = segmentIndex;
+    if (segment.fixedData)
+      locations[segment.fixedData] = {index, /*offset=*/0};
+    for (const PlacedDataObject &placed : segment.objects)
+      locations[placed.object] = {index, placed.offset};
+  }
+  return locations;
+}
+
+void IndexSpace::buildSymbolTable(ModuleOp module,
+                                  ArrayRef<DataSegment> segments) {
   assert(symbols.empty() && "buildSymbolTable() must run once");
   Block &body = module.getBody().front();
-  auto addSymbol = [&](SymbolInfo symbol) {
-    symbolIndexMap[symbol.name] = symbols.size();
-    symbols.push_back(std::move(symbol));
-  };
-  auto exportedFlag = [](auto op) -> uint32_t {
-    return op.getExportName() ? uint32_t(wasm::WASM_SYMBOL_EXPORTED) : 0;
-  };
+  addIndexedElementSymbols(body);
+  addDataSymbols(body, segments);
+}
 
+void IndexSpace::addSymbol(SymbolInfo symbol) {
+  symbolIndexMap[symbol.name] = symbols.size();
+  symbols.push_back(std::move(symbol));
+}
+
+void IndexSpace::addIndexedElementSymbols(Block &body) {
   for (FuncImportOp import : body.getOps<FuncImportOp>())
     addSymbol({wasm::SymtabKind::Function, import.getSymName().str(),
                getFuncIndex(import.getSymName()),
-               wasm::WASM_SYMBOL_UNDEFINED | wasm::WASM_SYMBOL_EXPLICIT_NAME});
+               undefinedSymbolFlags(import) | weakFlag(import)});
   for (FuncOp func : body.getOps<FuncOp>())
     addSymbol({wasm::SymtabKind::Function, func.getSymName().str(),
-               getFuncIndex(func.getSymName()), exportedFlag(func)});
+               getFuncIndex(func.getSymName()),
+               bindingFlags(func) | retainFlag(func) | exportedFlag(func)});
+  for (GlobalImportOp import : body.getOps<GlobalImportOp>())
+    addSymbol({wasm::SymtabKind::Global, import.getSymName().str(),
+               getGlobalIndex(import.getSymName()),
+               undefinedSymbolFlags(import)});
   for (GlobalOp global : body.getOps<GlobalOp>())
     addSymbol({wasm::SymtabKind::Global, global.getSymName().str(),
                getGlobalIndex(global.getSymName()), exportedFlag(global)});
+  for (TagImportOp import : body.getOps<TagImportOp>())
+    addSymbol({wasm::SymtabKind::Tag, import.getSymName().str(),
+               getTagIndex(import.getSymName()), undefinedSymbolFlags(import)});
+  // Tags that are not exported stay local, so that equally named tags of two
+  // objects do not clash.
   for (TagOp tag : body.getOps<TagOp>())
     addSymbol({wasm::SymtabKind::Tag, tag.getSymName().str(),
-               getTagIndex(tag.getSymName()), exportedFlag(tag)});
+               getTagIndex(tag.getSymName()),
+               tag.getExportName()
+                   ? exportedFlag(tag)
+                   : uint32_t(wasm::WASM_SYMBOL_BINDING_LOCAL)});
+}
 
-  // Segment names are made up here and may equal the name of a declared
-  // symbol, so they are not entered in `symbolIndexMap`.
-  for (auto [segmentIndex, data] : llvm::enumerate(body.getOps<DataOp>())) {
-    SymbolInfo symbol{wasm::SymtabKind::Data,
-                      (".data." + Twine(segmentIndex)).str(),
-                      /*elementIndex=*/0, wasm::WASM_SYMBOL_BINDING_LOCAL};
-    symbol.dataSegment = segmentIndex;
-    symbol.dataSize = data.getSizeInBytes();
-    // For a global index relocation against a data symbol, the linker creates
-    // a global that holds the address it gave to the data. Nothing then refers
-    // to the base global itself, whose name other objects may also use.
-    uint32_t &baseSymbolIndex = symbolIndexMap[data.getBaseGlobal().value()];
-    symbols[baseSymbolIndex].flags |= wasm::WASM_SYMBOL_BINDING_LOCAL;
-    baseSymbolIndex = symbols.size();
-    symbols.push_back(std::move(symbol));
-  }
+/// Segment names are made up by the emitter and may equal the name of a
+/// declared symbol, so they are not entered in `symbolIndexMap`.
+void IndexSpace::addFixedDataSymbol(DataOp data, uint32_t segmentIndex) {
+  SymbolInfo symbol{wasm::SymtabKind::Data,
+                    (".data." + Twine(segmentIndex)).str(),
+                    /*elementIndex=*/0, wasm::WASM_SYMBOL_BINDING_LOCAL};
+  symbol.dataSegment = segmentIndex;
+  symbol.dataSize = data.getSizeInBytes();
+  // For a global index relocation against a data symbol, the linker creates
+  // a global that holds the address it gave to the data. Nothing then refers
+  // to the base global itself, whose name other objects may also use.
+  uint32_t &baseSymbolIndex = symbolIndexMap[data.getBaseGlobal().value()];
+  symbols[baseSymbolIndex].flags |= wasm::WASM_SYMBOL_BINDING_LOCAL;
+  baseSymbolIndex = symbols.size();
+  symbols.push_back(std::move(symbol));
+}
+
+void IndexSpace::addDataObjectSymbol(DataObjectOp object,
+                                     DataLocation location) {
+  SymbolInfo symbol{wasm::SymtabKind::Data, object.getSymName().str(),
+                    /*elementIndex=*/0,
+                    bindingFlags(object) | retainFlag(object)};
+  symbol.dataSegment = location.segment;
+  symbol.dataOffset = location.offset;
+  symbol.dataSize = object.getSize();
+  addSymbol(std::move(symbol));
+}
+
+void IndexSpace::addDataSymbols(Block &body, ArrayRef<DataSegment> segments) {
+  DenseMap<Operation *, DataLocation> locations = locateData(segments);
+  for (Operation &op : body)
+    llvm::TypeSwitch<Operation *>(&op)
+        .Case([&](DataOp data) {
+          addFixedDataSymbol(data, locations.at(data).segment);
+        })
+        .Case([&](DataObjectOp object) {
+          addDataObjectSymbol(object, locations.at(object));
+        })
+        .Case([&](DataImportOp import) {
+          addSymbol({wasm::SymtabKind::Data, import.getSymName().str(),
+                     /*elementIndex=*/0,
+                     wasm::WASM_SYMBOL_UNDEFINED | weakFlag(import)});
+        });
 }
 
 } // namespace mlir::wasmstack

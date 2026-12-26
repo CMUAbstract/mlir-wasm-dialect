@@ -139,4 +139,23 @@ def WasmStack_MemoryGrowOp
   let assemblyFormat = "attr-dict";
 }
 
+class WasmStack_BulkMemoryOp<string mnemonic>
+    : WasmStack_FixedEffectOp<mnemonic, [StackI32, StackI32, StackI32], []> {
+  let assemblyFormat = "attr-dict";
+}
+
+def WasmStack_MemoryCopyOp : WasmStack_BulkMemoryOp<"memory.copy"> {
+  let summary = "Copy a possibly overlapping memory range";
+  let description = [{
+    Pops the byte count, the source address and the destination address.
+  }];
+}
+
+def WasmStack_MemoryFillOp : WasmStack_BulkMemoryOp<"memory.fill"> {
+  let summary = "Fill a memory range with a byte";
+  let description = [{
+    Pops the byte count, the fill value and the destination address.
+  }];
+}
+
 #endif // WASMSTACK_MEMORY_OPS

@@ -73,8 +73,14 @@ public:
   /// segment.
   void writeString(StringRef str) {
     writeULEB128(str.size());
+    writeRawString(str);
+  }
+
+  void writeRawString(StringRef str) {
     writeBytes(reinterpret_cast<const uint8_t *>(str.data()), str.size());
   }
+
+  void writeZeros(size_t count) { buffer.append(count, 0); }
 
   void append(const BinaryWriter &other) {
     writeBytes(other.buffer.data(), other.buffer.size());

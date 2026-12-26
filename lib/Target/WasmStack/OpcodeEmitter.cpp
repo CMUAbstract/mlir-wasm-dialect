@@ -38,6 +38,7 @@ private:
   };
 
   std::optional<uint32_t> resolveLabelDepth(StringRef label) const;
+  uint32_t offsetInBody() const { return writer.size(); }
 
   LogicalResult emitOps(Block &block);
   LogicalResult emitOperation(Operation *op);
@@ -52,6 +53,7 @@ private:
   std::optional<LogicalResult> tryEmitControlFlowOp(Operation *op);
   std::optional<LogicalResult> tryEmitCallOp(Operation *op);
   std::optional<LogicalResult> tryEmitStackSwitchingOp(Operation *op);
+  std::optional<LogicalResult> tryEmitLinkingOp(Operation *op);
 
   LogicalResult emitBlockHeader(Operation *op, uint8_t opcode,
                                 ArrayAttr paramTypes, ArrayAttr resultTypes);
@@ -63,6 +65,12 @@ private:
                                   StringRef qualifier = "");
   LogicalResult emitTagIndex(Operation *op, FlatSymbolRefAttr tag);
   LogicalResult emitHandlerTable(Operation *op, ArrayAttr handlers);
+
+  /// Emits `i32.const` with an immediate that the linker replaces with the
+  /// address or table index of `symbol`.
+  LogicalResult emitLinkedI32Const(Operation *op, wasm::RelocType type,
+                                   wasm::SymtabKind symbolKind,
+                                   StringRef symbol, int32_t addend);
 
   void emitSymbolIndex(wasm::RelocType type, uint32_t index, StringRef symbol);
   void emitTypeIndex(uint32_t typeIdx, bool isSigned);
@@ -91,8 +99,8 @@ void OpcodeEmitter::emitSymbolIndex(wc::RelocType type, uint32_t index,
     writer.writeULEB128(index);
     return;
   }
-  tracker->addCodeRelocation(type, writer.size(),
-                             indexSpace.getSymbolIndex(symbol));
+  tracker->addCodeRelocation(
+      {type, offsetInBody(), indexSpace.getSymbolIndex(symbol)});
   writer.writeFixedULEB128(index);
 }
 
@@ -105,8 +113,8 @@ void OpcodeEmitter::emitTypeIndex(uint32_t typeIdx, bool isSigned) {
       writer.writeULEB128(typeIdx);
     return;
   }
-  tracker->addCodeRelocation(wc::RelocType::R_WASM_TYPE_INDEX_LEB,
-                             writer.size(), typeIdx);
+  tracker->addCodeRelocation(
+      {wc::RelocType::R_WASM_TYPE_INDEX_LEB, offsetInBody(), typeIdx});
   if (isSigned)
     writer.writeFixedSLEB128(static_cast<int32_t>(typeIdx));
   else
@@ -136,7 +144,8 @@ LogicalResult OpcodeEmitter::emitOperation(Operation *op) {
         &OpcodeEmitter::tryEmitTypedNumericOp, &OpcodeEmitter::tryEmitSelectOp,
         &OpcodeEmitter::tryEmitFixedOpcodeOp,
         &OpcodeEmitter::tryEmitControlFlowOp,
-        &OpcodeEmitter::tryEmitStackSwitchingOp, &OpcodeEmitter::tryEmitCallOp})
+        &OpcodeEmitter::tryEmitStackSwitchingOp, &OpcodeEmitter::tryEmitCallOp,
+        &OpcodeEmitter::tryEmitLinkingOp})
     if (std::optional<LogicalResult> result = (this->*tryEmit)(op))
       return *result;
   return op->emitError("unsupported operation in binary emitter: ")
@@ -410,6 +419,19 @@ OpcodeEmitter::tryEmitFixedOpcodeOp(Operation *op) {
     writer.writeByte(wc::DefaultMemoryIndex);
     return success();
   }
+  if (isa<MemoryCopyOp>(op)) {
+    writer.writeByte(MiscPrefix);
+    writer.writeByte(MemoryCopy);
+    writer.writeByte(wc::DefaultMemoryIndex); // destination
+    writer.writeByte(wc::DefaultMemoryIndex); // source
+    return success();
+  }
+  if (isa<MemoryFillOp>(op)) {
+    writer.writeByte(MiscPrefix);
+    writer.writeByte(MemoryFill);
+    writer.writeByte(wc::DefaultMemoryIndex);
+    return success();
+  }
   return std::nullopt;
 }
 
@@ -620,6 +642,39 @@ OpcodeEmitter::tryEmitStackSwitchingOp(Operation *op) {
       return failure();
     return emitTagIndex(op, switchOp.getTagAttr());
   }
+  return std::nullopt;
+}
+
+LogicalResult OpcodeEmitter::emitLinkedI32Const(Operation *op,
+                                                wc::RelocType type,
+                                                wc::SymtabKind symbolKind,
+                                                StringRef symbol,
+                                                int32_t addend) {
+  if (!tracker)
+    return op->emitOpError("address of '")
+           << symbol
+           << "' is only known to the linker and requires relocatable emission";
+  std::optional<uint32_t> symbolIdx =
+      indexSpace.tryGetSymbolIndex(symbol, symbolKind);
+  if (!symbolIdx)
+    return op->emitOpError("unresolved ")
+           << (symbolKind == wc::SymtabKind::Data ? "data" : "function")
+           << " symbol '" << symbol << "'";
+  writer.writeByte(wc::Opcode::I32Const);
+  tracker->addCodeRelocation({type, offsetInBody(), *symbolIdx, addend});
+  writer.writeFixedSLEB128(0);
+  return success();
+}
+
+std::optional<LogicalResult> OpcodeEmitter::tryEmitLinkingOp(Operation *op) {
+  if (auto dataAddress = dyn_cast<DataAddressOp>(op))
+    return emitLinkedI32Const(op, wc::RelocType::R_WASM_MEMORY_ADDR_SLEB,
+                              wc::SymtabKind::Data, dataAddress.getSymbol(),
+                              dataAddress.getSignedAddend());
+  if (auto tableIndex = dyn_cast<TableIndexOp>(op))
+    return emitLinkedI32Const(op, wc::RelocType::R_WASM_TABLE_INDEX_SLEB,
+                              wc::SymtabKind::Function,
+                              tableIndex.getFunction(), /*addend=*/0);
   return std::nullopt;
 }
 

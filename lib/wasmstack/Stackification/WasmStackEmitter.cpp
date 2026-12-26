@@ -153,7 +153,8 @@ LogicalResult WasmStackEmitter::emitFunction(wasmssa::FuncOp srcFunc) {
                                 toWasmStackFunctionType(builder.getContext(),
                                                         srcType.getInputs(),
                                                         srcType.getResults()),
-                                exportName);
+                                exportName, /*local=*/false, /*weak=*/false,
+                                /*retain=*/false, /*init_priority=*/nullptr);
   builder.setInsertionPointToStart(&dstFunc.getBody().emplaceBlock());
 
   for (unsigned localIdx :

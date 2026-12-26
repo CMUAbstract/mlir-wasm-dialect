@@ -36,4 +36,27 @@ def WasmStack_OnSwitchHandlerAttr
   let assemblyFormat = "`<` `tag` `=` $tag `>`";
 }
 
+def WasmStack_AddressRelocAttr
+    : WasmStack_Attr<"AddressReloc", "address_reloc"> {
+  let summary = "4-byte slot of a data object holding a data symbol address";
+  let parameters = (ins
+    "uint32_t":$offset,
+    "::mlir::FlatSymbolRefAttr":$symbol,
+    DefaultValuedParameter<"int32_t", "0">:$addend
+  );
+  let assemblyFormat =
+      "`<` `offset` `=` $offset `,` `symbol` `=` $symbol "
+      "(`,` `addend` `=` $addend^)? `>`";
+}
+
+def WasmStack_FunctionRelocAttr
+    : WasmStack_Attr<"FunctionReloc", "function_reloc"> {
+  let summary = "4-byte slot of a data object holding a function pointer";
+  let parameters = (ins
+    "uint32_t":$offset,
+    "::mlir::FlatSymbolRefAttr":$symbol
+  );
+  let assemblyFormat = "`<` `offset` `=` $offset `,` `symbol` `=` $symbol `>`";
+}
+
 #endif // WASMSTACK_ATTRS

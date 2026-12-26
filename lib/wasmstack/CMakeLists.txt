@@ -3,6 +3,7 @@ add_mlir_dialect_library(
   WasmStackDialect.cpp
   WasmStackTypes.cpp
   WasmStackOps.cpp
+  WasmStackLinkingOps.cpp
   WasmStackPasses.cpp
   Stackification/LocalAllocator.cpp
   Stackification/NumericConversions.cpp
