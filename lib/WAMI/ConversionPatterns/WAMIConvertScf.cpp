@@ -20,7 +20,20 @@ namespace mlir::wami {
 static bool hasPositiveTripCount(scf::ForOp forOp) {
   IntegerAttr lb = getArithConstantIntegerAttr(forOp.getLowerBound());
   IntegerAttr ub = getArithConstantIntegerAttr(forOp.getUpperBound());
-  return lb && ub && lb.getValue().slt(ub.getValue());
+  if (!lb || !ub)
+    return false;
+  return forOp.getUnsignedCmp() ? lb.getValue().ult(ub.getValue())
+                                : lb.getValue().slt(ub.getValue());
+}
+
+/// Returns the i32 result of comparing the induction variable `lhs` of `forOp`
+/// with its upper bound.
+static Value createIsBelowBound(scf::ForOp forOp, Value lhs, Value upperBound,
+                                ConversionPatternRewriter &rewriter) {
+  Location loc = forOp.getLoc();
+  if (forOp.getUnsignedCmp())
+    return wasmssa::LtUIOp::create(rewriter, loc, lhs, upperBound);
+  return wasmssa::LtSIOp::create(rewriter, loc, lhs, upperBound);
 }
 
 /// Splits the insertion block at the insertion point and returns the
@@ -164,17 +177,23 @@ struct ForOpLowering : public OpConversionPattern<scf::ForOp> {
   matchAndRewrite(scf::ForOp op, OpAdaptor adaptor,
                   ConversionPatternRewriter &rewriter) const override {
     Location loc = op.getLoc();
-    Type i32Type = rewriter.getI32Type();
     LoopOperands loop;
     if (failed(getTypeConverter()->convertTypes(op.getResultTypes(),
                                                 loop.resultTypes)))
       return rewriter.notifyMatchFailure(op, "unsupported result type");
 
+    Type inductionType =
+        getTypeConverter()->convertType(op.getInductionVar().getType());
+    if (!inductionType)
+      return rewriter.notifyMatchFailure(op,
+                                         "unsupported induction variable type");
+
     loop.lowerBound =
-        normalizeToType(adaptor.getLowerBound(), i32Type, loc, rewriter);
+        normalizeToType(adaptor.getLowerBound(), inductionType, loc, rewriter);
     loop.upperBound =
-        normalizeToType(adaptor.getUpperBound(), i32Type, loc, rewriter);
-    loop.step = normalizeToType(adaptor.getStep(), i32Type, loc, rewriter);
+        normalizeToType(adaptor.getUpperBound(), inductionType, loc, rewriter);
+    loop.step =
+        normalizeToType(adaptor.getStep(), inductionType, loc, rewriter);
     loop.initArgs = normalizeOperandsToTypes(adaptor.getInitArgs(),
                                              loop.resultTypes, loc, rewriter);
 
@@ -185,8 +204,8 @@ struct ForOpLowering : public OpConversionPattern<scf::ForOp> {
       return success();
     }
 
-    Value loopExecutes = wasmssa::LtSIOp::create(rewriter, loc, loop.lowerBound,
-                                                 loop.upperBound);
+    Value loopExecutes =
+        createIsBelowBound(op, loop.lowerBound, loop.upperBound, rewriter);
     Block *afterIfBlock = splitBlockForResults(rewriter, loop.resultTypes, loc);
     auto ifOp = wasmssa::IfOp::create(rewriter, loc, loopExecutes,
                                       /*inputs=*/ValueRange{}, afterIfBlock);
@@ -236,7 +255,7 @@ private:
     Value nextInduction =
         wasmssa::AddOp::create(rewriter, loc, inductionVar, loop.step);
     Value continueCond =
-        wasmssa::LtSIOp::create(rewriter, loc, nextInduction, loop.upperBound);
+        createIsBelowBound(op, nextInduction, loop.upperBound, rewriter);
     SmallVector<Value> continueValues{nextInduction};
     llvm::append_range(continueValues, yielded);
 
