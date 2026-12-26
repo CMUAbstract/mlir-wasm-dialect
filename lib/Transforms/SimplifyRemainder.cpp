@@ -6,10 +6,10 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include "IndexRangeAnalysis.h"
 #include "TransformUtils.h"
 #include "Transforms/TransformsPasses.h"
 
-#include "mlir/Analysis/DataFlow/IntegerRangeAnalysis.h"
 #include "mlir/Analysis/DataFlow/Utils.h"
 #include "mlir/Dialect/Arith/IR/Arith.h"
 #include "mlir/IR/BuiltinOps.h"
@@ -79,7 +79,7 @@ struct SimplifyRemainder final
     // Dead-code analysis plus sparse constant propagation: the range analysis
     // relies on both to resolve constant loop bounds.
     dataflow::loadBaselineAnalyses(solver);
-    solver.load<dataflow::IntegerRangeAnalysis>();
+    solver.load<IndexRangeAnalysis>();
     if (failed(solver.initializeAndRun(getOperation())))
       return signalPassFailure();
 
