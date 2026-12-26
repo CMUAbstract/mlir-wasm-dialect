@@ -1,0 +1,55 @@
+// RUN: wasm-opt %s --split-input-file --convert-cir-to-core | FileCheck %s
+
+!s32i = !cir.int<s, 32>
+module attributes {dlti.dl_spec = #dlti.dl_spec<!cir.ptr<!cir.void> = #cir.ptr_spec<size = 32, abi = 32, preferred = 32, index = 32>>} {
+// CHECK-LABEL: func.func @main(%{{.*}}: i32) -> i32 {
+cir.func @main(%argc: !s32i) -> !s32i {
+  cir.return %argc : !s32i
+}
+// CHECK:      func.func @__main_argc_argv(%[[ARGC:.*]]: i32, %{{.*}}: i32) -> i32 {
+// CHECK-NEXT:   %[[STATUS:.*]] = call @main(%[[ARGC]]) : (i32) -> i32
+// CHECK-NEXT:   return %[[STATUS]] : i32
+}
+
+// -----
+
+module attributes {dlti.dl_spec = #dlti.dl_spec<!cir.ptr<!cir.void> = #cir.ptr_spec<size = 32, abi = 32, preferred = 32, index = 32>>} {
+// CHECK-LABEL: func.func @main() {
+cir.func @main() {
+  cir.return
+}
+// CHECK:      func.func @__main_void() -> i32 {
+// CHECK-NEXT:   call @main() : () -> ()
+// CHECK-NEXT:   %[[STATUS:.*]] = arith.constant 0 : i32
+// CHECK-NEXT:   return %[[STATUS]] : i32
+}
+
+// -----
+
+!s32i = !cir.int<s, 32>
+!argv = !cir.ptr<!cir.ptr<!cir.int<s, 8>>>
+module attributes {dlti.dl_spec = #dlti.dl_spec<!cir.ptr<!cir.void> = #cir.ptr_spec<size = 32, abi = 32, preferred = 32, index = 32>>} {
+// CHECK-LABEL: func.func @main(%{{.*}}: i32, %{{.*}}: i32, %{{.*}}: i32) -> i32 {
+cir.func @main(%argc: !s32i, %argv: !argv, %envp: !argv) -> !s32i {
+  cir.return %argc : !s32i
+}
+// CHECK:      func.func @__main_argc_argv(%[[ARGC:.*]]: i32, %[[ARGV:.*]]: i32) -> i32 {
+// CHECK-NEXT:   %[[ADDRESS:.*]] = wami.symbol_address @environ : i32
+// CHECK-NEXT:   %[[ENVP:.*]] = wami.load %[[ADDRESS]] : i32
+// CHECK-NEXT:   %[[STATUS:.*]] = call @main(%[[ARGC]], %[[ARGV]], %[[ENVP]]) : (i32, i32, i32) -> i32
+// CHECK-NEXT:   return %[[STATUS]] : i32
+// CHECK:      wami.global private @environ external
+}
+
+// -----
+
+// The usual signatures need no adapter.
+!s32i = !cir.int<s, 32>
+module attributes {dlti.dl_spec = #dlti.dl_spec<!cir.ptr<!cir.void> = #cir.ptr_spec<size = 32, abi = 32, preferred = 32, index = 32>>} {
+// CHECK-LABEL: func.func @__main_void() -> i32 {
+// CHECK-NOT:   func.func
+cir.func @main() -> !s32i {
+  %0 = cir.const #cir.int<0> : !s32i
+  cir.return %0 : !s32i
+}
+}
