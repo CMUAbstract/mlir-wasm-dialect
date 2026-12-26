@@ -8,6 +8,27 @@ func.func @f16_param(%a: f16) {
 // -----
 
 // expected-error @+1 {{failed to legalize operation 'func.func'}}
+func.func @vector_param(%a: vector<4xi32>) {
+  return
+}
+
+// -----
+
+// expected-error @+1 {{failed to legalize operation 'func.func'}}
+func.func @unranked_memref_param(%a: memref<*xi32>) {
+  return
+}
+
+// -----
+
+// expected-error @+1 {{failed to legalize operation 'func.func'}}
+func.func @function_param(%a: () -> ()) {
+  return
+}
+
+// -----
+
+// expected-error @+1 {{failed to legalize operation 'func.func'}}
 func.func private @f16_result() -> f16
 
 // -----
