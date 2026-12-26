@@ -135,6 +135,9 @@ static void trySimplify(affine::AffineIfOp ifOp) {
     if (isa<affine::AffineForOp>(op))
       domainOps.push_back(op);
     else if (auto enclosingIf = dyn_cast<affine::AffineIfOp>(op)) {
+      // The condition does not hold in the else region.
+      if (!enclosingIf.getThenRegion().isAncestor(ifOp->getParentRegion()))
+        continue;
       // Semi-affine sets cannot be flattened (getIndexSet asserts on them);
       // skipping one only over-approximates the domain, which stays sound.
       if (llvm::all_of(enclosingIf.getIntegerSet().getConstraints(),
