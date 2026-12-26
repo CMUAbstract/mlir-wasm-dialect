@@ -1,6 +1,7 @@
 # ruff: noqa: F821
 # -*- Python -*-
 
+import glob
 import os
 import shutil
 import sys
@@ -44,6 +45,7 @@ llvm_config.with_system_environment(
         "WIZARD_ENGINE_DIR",
         "WIZARD_WIZENG_BIN",
         "WIZARD_WIZENG_OPTS",
+        "WASI_SDK_PATH",
     ]
 )
 
@@ -150,3 +152,60 @@ llvm_config.with_environment(
     ],
     append_path=True,
 )
+
+# Optional C-backend execution tests: relocatable objects emitted by wasm-emit
+# are linked against wasi-libc and run under Node's WASI runtime. Enabled when
+# a wasi-sdk (WASI_SDK_PATH, default /opt/wasi-sdk), node and wabt are present.
+wasi_sdk_path = os.environ.get("WASI_SDK_PATH", "/opt/wasi-sdk")
+wasi_sdk_ld = os.path.join(wasi_sdk_path, "bin", "wasm-ld")
+wasi_libdir = os.path.join(wasi_sdk_path, "share", "wasi-sysroot", "lib", "wasm32-wasi")
+wasi_crt1 = os.path.join(wasi_libdir, "crt1-command.o")
+wasi_builtins = sorted(
+    glob.glob(
+        os.path.join(
+            wasi_sdk_path,
+            "lib",
+            "clang",
+            "*",
+            "lib",
+            "wasi",
+            "libclang_rt.builtins-wasm32.a",
+        )
+    )
+)
+wasi_node = shutil.which("node")
+wasi_runner = os.path.join(
+    config.wasm_src_root, "toolchain", "wasi-executor", "run_wasi.mjs"
+)
+if (
+    os.path.isfile(wasi_sdk_ld)
+    and os.path.isfile(wasi_crt1)
+    and wasi_builtins
+    and wasi_node
+    and os.path.isfile(wasi_runner)
+    and "wabt" in config.available_features
+):
+    config.available_features.add("wasi_exec")
+    config.substitutions.append(
+        (
+            "%wasi_link",
+            (
+                f"{wasi_sdk_ld} -m wasm32 -L{wasi_libdir} {wasi_crt1} -lc "
+                f"{wasi_builtins[-1]} --stack-first -z stack-size=8388608"
+            ),
+        )
+    )
+    config.substitutions.append(("%run_wasi", f"{wasi_node} {wasi_runner}"))
+    config.substitutions.append(
+        (
+            "%expect_exit",
+            f"{sys.executable} "
+            + os.path.join(
+                config.wasm_src_root,
+                "test",
+                "integration",
+                "c-backend",
+                "expect_exit.py",
+            ),
+        )
+    )
