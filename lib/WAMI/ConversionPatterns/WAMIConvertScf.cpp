@@ -12,7 +12,6 @@
 #include "mlir/Dialect/Arith/IR/Arith.h"
 #include "mlir/Dialect/SCF/IR/SCF.h"
 #include "mlir/Dialect/WasmSSA/IR/WasmSSA.h"
-#include "llvm/ADT/SmallVectorExtras.h"
 
 namespace mlir::wami {
 
@@ -38,17 +37,28 @@ static Block *splitBlockForResults(ConversionPatternRewriter &rewriter,
   return continuation;
 }
 
-/// Moves the body of `source`, which ends in scf.yield, to the end of the
-/// insertion block and returns the yielded values normalized to `types`.
-static SmallVector<Value>
-moveBodyAndNormalizeYielded(Block *source, ArrayRef<Type> types, Location loc,
-                            ConversionPatternRewriter &rewriter) {
+/// Moves the ops of `source` except its terminator to the end of the insertion
+/// block, with `argReplacements` in place of the block arguments.
+static void moveBody(Block *source, ValueRange argReplacements,
+                     ConversionPatternRewriter &rewriter) {
+  for (auto [arg, replacement] :
+       llvm::zip_equal(source->getArguments(), argReplacements))
+    rewriter.replaceAllUsesWith(arg, replacement);
   Block *dest = rewriter.getInsertionBlock();
-  auto yieldOp = cast<scf::YieldOp>(source->getTerminator());
-  SmallVector<Value> yielded(yieldOp.getOperands());
   for (Operation &bodyOp :
        llvm::make_early_inc_range(source->without_terminator()))
     rewriter.moveOpBefore(&bodyOp, dest, dest->end());
+}
+
+/// Moves the body of `source`, which ends in scf.yield, to the end of the
+/// insertion block and returns the yielded values normalized to `types`.
+static SmallVector<Value>
+moveBodyAndNormalizeYielded(Block *source, ValueRange argReplacements,
+                            ArrayRef<Type> types, Location loc,
+                            ConversionPatternRewriter &rewriter) {
+  moveBody(source, argReplacements, rewriter);
+  auto yieldOp = cast<scf::YieldOp>(source->getTerminator());
+  SmallVector<Value> yielded(yieldOp.getOperands());
   rewriter.eraseOp(yieldOp);
   return normalizeOperandsToTypes(yielded, types, loc, rewriter);
 }
@@ -101,13 +111,15 @@ struct IfOpLowering : public OpConversionPattern<scf::IfOp> {
     rewriter.setInsertionPointToEnd(ifOp.createIfBlock());
     wasmssa::BlockReturnOp::create(
         rewriter, loc,
-        moveBodyAndNormalizeYielded(&op.getThenRegion().front(), resultTypes,
-                                    loc, rewriter));
+        moveBodyAndNormalizeYielded(&op.getThenRegion().front(),
+                                    /*argReplacements=*/{}, resultTypes, loc,
+                                    rewriter));
 
     rewriter.setInsertionPointToEnd(ifOp.createElseBlock());
     SmallVector<Value> elseYielded;
     if (!op.getElseRegion().empty())
       elseYielded = moveBodyAndNormalizeYielded(&op.getElseRegion().front(),
+                                                /*argReplacements=*/{},
                                                 resultTypes, loc, rewriter);
     wasmssa::BlockReturnOp::create(rewriter, loc, elseYielded);
 
@@ -217,12 +229,9 @@ private:
     Block *loopBody = rewriter.getInsertionBlock();
 
     Value inductionVar = loopBody->getArgument(0);
-    rewriter.replaceAllUsesWith(op.getInductionVar(), inductionVar);
-    for (auto [oldArg, newArg] : llvm::zip(
-             op.getRegionIterArgs(), loopBody->getArguments().drop_front()))
-      rewriter.replaceAllUsesWith(oldArg, newArg);
-    SmallVector<Value> yielded = moveBodyAndNormalizeYielded(
-        op.getBody(), loop.resultTypes, loc, rewriter);
+    SmallVector<Value> yielded =
+        moveBodyAndNormalizeYielded(op.getBody(), loopBody->getArguments(),
+                                    loop.resultTypes, loc, rewriter);
 
     Value nextInduction =
         wasmssa::AddOp::create(rewriter, loc, inductionVar, loop.step);
@@ -275,21 +284,13 @@ struct WhileOpLowering : public OpConversionPattern<scf::WhileOp> {
                                                /*numNonResultArgs=*/0);
     Block *loopBody = rewriter.getInsertionBlock();
 
-    IRMapping beforeMapping;
-    beforeMapping.map(op.getBefore().getArguments(), loopBody->getArguments());
-    Block &conditionBlock = op.getBefore().front();
-    for (Operation &beforeOp : conditionBlock.without_terminator())
-      rewriter.clone(beforeOp, beforeMapping);
-
-    auto conditionOp = cast<scf::ConditionOp>(conditionBlock.getTerminator());
-    Value cond = ensureI32Condition(
-        beforeMapping.lookupOrDefault(conditionOp.getCondition()), loc,
-        rewriter);
+    Block *beforeBody = op.getBeforeBody();
+    moveBody(beforeBody, loopBody->getArguments(), rewriter);
+    auto conditionOp = cast<scf::ConditionOp>(beforeBody->getTerminator());
+    Value cond = ensureI32Condition(conditionOp.getCondition(), loc, rewriter);
     SmallVector<Value> condArgs = normalizeOperandsToTypes(
-        llvm::map_to_vector(
-            conditionOp.getArgs(),
-            [&](Value v) { return beforeMapping.lookupOrDefault(v); }),
-        resultTypes, loc, rewriter);
+        conditionOp.getArgs(), resultTypes, loc, rewriter);
+    rewriter.eraseOp(conditionOp);
 
     Block *bodyBlock = rewriter.createBlock(&loopOp.getBody());
     rewriter.setInsertionPointToEnd(loopBody);
@@ -298,20 +299,10 @@ struct WhileOpLowering : public OpConversionPattern<scf::WhileOp> {
                                 /*exitLevel=*/1, condArgs, bodyBlock);
 
     rewriter.setInsertionPointToEnd(bodyBlock);
-    IRMapping afterMapping;
-    afterMapping.map(op.getAfter().getArguments(), condArgs);
-    Block &whileBody = op.getAfter().front();
-    for (Operation &afterOp : whileBody.without_terminator())
-      rewriter.clone(afterOp, afterMapping);
-
-    auto yieldOp = cast<scf::YieldOp>(whileBody.getTerminator());
     wasmssa::BlockReturnOp::create(
         rewriter, loc,
-        normalizeOperandsToTypes(
-            llvm::map_to_vector(
-                yieldOp.getOperands(),
-                [&](Value v) { return afterMapping.lookupOrDefault(v); }),
-            beforeTypes, loc, rewriter));
+        moveBodyAndNormalizeYielded(op.getAfterBody(), condArgs, beforeTypes,
+                                    loc, rewriter));
 
     rewriter.replaceOp(op, afterBlock->getArguments());
     return success();

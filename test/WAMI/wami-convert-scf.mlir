@@ -120,6 +120,27 @@ func.func @test_while_simple(%init: i32, %limit: i32) -> i32 {
   return %result : i32
 }
 
+// The loop value changes type under conversion.
+// CHECK-LABEL: func.func @test_while_index
+func.func @test_while_index(%init: index, %limit: index) -> index {
+  %c1 = arith.constant 1 : index
+  // CHECK: wasmssa.loop(%{{.*}}) : i32
+  // CHECK-NEXT: ^bb0(%[[ARG:.*]]: i32):
+  // CHECK: wasmssa.lt_si %[[ARG]] %{{.*}} : i32 -> i32
+  // CHECK: wasmssa.branch_if %{{.*}} to level 1 with args(%[[ARG]] : i32)
+  %result = scf.while (%arg = %init) : (index) -> index {
+    %cond = arith.cmpi slt, %arg, %limit : index
+    scf.condition(%cond) %arg : index
+  } do {
+  ^bb0(%val: index):
+    // CHECK: %[[NEXT:.*]] = wasmssa.add %[[ARG]] %{{.*}} : i32
+    // CHECK-NEXT: wasmssa.block_return %[[NEXT]] : i32
+    %next = arith.addi %val, %c1 : index
+    scf.yield %next : index
+  }
+  return %result : index
+}
+
 //===----------------------------------------------------------------------===//
 // Nested control flow tests
 //===----------------------------------------------------------------------===//
