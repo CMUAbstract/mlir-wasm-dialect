@@ -23,21 +23,18 @@ namespace mlir::transforms {
 #define GEN_PASS_DEF_SCFLOOPUNROLL
 #include "Transforms/TransformsPasses.h.inc"
 
-class ScfLoopUnroll : public impl::ScfLoopUnrollBase<ScfLoopUnroll> {
-public:
-  using impl::ScfLoopUnrollBase<ScfLoopUnroll>::ScfLoopUnrollBase;
+namespace {
+struct ScfLoopUnroll final : impl::ScfLoopUnrollBase<ScfLoopUnroll> {
+  using ScfLoopUnrollBase::ScfLoopUnrollBase;
 
-  void runOnOperation() final {
+  void runOnOperation() override {
     if (unrollFactor <= 1)
       return;
 
-    auto module = getOperation();
-
-    // Collect only innermost ForOps (those whose body contains no nested
-    // scf.for). Unrolling outer loops causes massive code bloat with minimal
-    // benefit since outer loop overhead is negligible relative to inner work.
+    // Unrolling outer loops causes massive code bloat with minimal benefit
+    // since outer loop overhead is negligible relative to inner work.
     SmallVector<scf::ForOp> innermostOps;
-    module.walk([&](scf::ForOp forOp) {
+    getOperation()->walk([&](scf::ForOp forOp) {
       bool hasNestedFor = false;
       forOp.getBody()->walk([&](scf::ForOp) { hasNestedFor = true; });
       if (!hasNestedFor)
@@ -48,5 +45,6 @@ public:
       (void)loopUnrollByFactor(forOp, unrollFactor);
   }
 };
+} // namespace
 
 } // namespace mlir::transforms

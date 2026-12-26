@@ -25,99 +25,88 @@ namespace mlir::transforms {
 #define GEN_PASS_DEF_SIMPLIFYREMAINDER
 #include "Transforms/TransformsPasses.h.inc"
 
-class SimplifyRemainder
-    : public impl::SimplifyRemainderBase<SimplifyRemainder> {
-public:
-  using impl::SimplifyRemainderBase<SimplifyRemainder>::SimplifyRemainderBase;
+static void simplifyRemainder(Operation *op, DataFlowSolver &solver,
+                              IRRewriter &rewriter) {
+  Value lhs = op->getOperand(0);
+  Value rhs = op->getOperand(1);
+  IntegerAttr divisorAttr = getArithConstantIntegerAttr(rhs);
+  if (!divisorAttr)
+    return;
+  const APInt &divisor = divisorAttr.getValue();
+  // Existing constant folds handle rem x, 1.
+  if (divisor.isOne())
+    return;
 
-  void runOnOperation() final {
-    auto module = getOperation();
+  bool isSigned = isa<arith::RemSIOp>(op);
+  rewriter.setInsertionPoint(op);
+  Location loc = op->getLoc();
 
+  if (divisor.isPowerOf2()) {
+    if (isSigned && failed(dataflow::staticallyNonNegative(solver, lhs)))
+      return;
+    Value maskConst = arith::ConstantOp::create(
+        rewriter, loc,
+        rewriter.getIntegerAttr(op->getResult(0).getType(), divisor - 1));
+    rewriter.replaceOp(
+        op, arith::AndIOp::create(rewriter, loc, lhs, maskConst).getResult());
+    return;
+  }
+
+  if (!isSigned)
+    return;
+
+  auto *rangeState =
+      solver.lookupState<dataflow::IntegerValueRangeLattice>(lhs);
+  if (!rangeState || rangeState->getValue().isUninitialized())
+    return;
+  const auto &range = rangeState->getValue().getValue();
+  int64_t smin = range.smin().getSExtValue();
+  int64_t smax = range.smax().getSExtValue();
+  int64_t n = divisor.getSExtValue();
+  // A non-negative lhs has the same signed and unsigned remainder.
+  if (n <= 0 || smin < 0)
+    return;
+
+  if (smax < n) {
+    rewriter.replaceOp(op, lhs);
+  } else if (smax < 2 * n) {
+    // One conditional subtraction brings lhs into [0, n).
+    auto cmp = arith::CmpIOp::create(rewriter, loc, arith::CmpIPredicate::slt,
+                                     lhs, rhs);
+    auto sub = arith::SubIOp::create(rewriter, loc, lhs, rhs);
+    rewriter.replaceOp(
+        op, arith::SelectOp::create(rewriter, loc, cmp, lhs, sub).getResult());
+  } else {
+    rewriter.replaceOp(
+        op, arith::RemUIOp::create(rewriter, loc, lhs, rhs).getResult());
+  }
+}
+
+namespace {
+struct SimplifyRemainder final
+    : impl::SimplifyRemainderBase<SimplifyRemainder> {
+  using SimplifyRemainderBase::SimplifyRemainderBase;
+
+  void runOnOperation() override {
     DataFlowSolver solver;
     // Dead-code analysis plus sparse constant propagation: the range analysis
     // relies on both to resolve constant loop bounds.
     dataflow::loadBaselineAnalyses(solver);
     solver.load<dataflow::IntegerRangeAnalysis>();
-    if (failed(solver.initializeAndRun(module)))
+    if (failed(solver.initializeAndRun(getOperation())))
       return signalPassFailure();
 
-    IRRewriter rewriter(module.getContext());
-
-    // Collect candidates first to avoid invalidating the walk.
-    SmallVector<Operation *> candidates;
-    module.walk([&](Operation *op) {
+    SmallVector<Operation *> remOps;
+    getOperation()->walk([&](Operation *op) {
       if (isa<arith::RemUIOp, arith::RemSIOp>(op))
-        candidates.push_back(op);
+        remOps.push_back(op);
     });
 
-    for (auto *op : candidates) {
-      Value rhs = op->getOperand(1);
-      IntegerAttr intAttr = getArithConstantIntegerAttr(rhs);
-      if (!intAttr)
-        continue;
-
-      APInt divisor = intAttr.getValue();
-      // Leave rem x, 1 for existing constant folds.
-      if (divisor.isOne())
-        continue;
-
-      Value lhs = op->getOperand(0);
-      rewriter.setInsertionPoint(op);
-      Location loc = op->getLoc();
-      Type type = op->getResult(0).getType();
-
-      // Case 1: Power-of-2 AND (remui always, remsi when non-negative).
-      if (divisor.isPowerOf2()) {
-        if (isa<arith::RemSIOp>(op)) {
-          if (failed(dataflow::staticallyNonNegative(solver, lhs)))
-            continue;
-        }
-        auto mask = divisor - 1;
-        Value maskConst = arith::ConstantOp::create(
-            rewriter, loc, rewriter.getIntegerAttr(type, mask));
-        Value andResult = arith::AndIOp::create(rewriter, loc, lhs, maskConst);
-        rewriter.replaceAllUsesWith(op->getResult(0), andResult);
-        rewriter.eraseOp(op);
-        continue;
-      }
-
-      // Remaining cases only apply to remsi with non-power-of-2 divisors.
-      if (!isa<arith::RemSIOp>(op))
-        continue;
-
-      // Query the full signed range of LHS.
-      auto *rangeState =
-          solver.lookupState<dataflow::IntegerValueRangeLattice>(lhs);
-      if (!rangeState || rangeState->getValue().isUninitialized())
-        continue;
-      const auto &range = rangeState->getValue().getValue();
-      int64_t smin = range.smin().getSExtValue();
-      int64_t smax = range.smax().getSExtValue();
-      int64_t n = intAttr.getValue().getSExtValue();
-
-      if (n <= 0)
-        continue;
-
-      if (smin >= 0 && smax < n) {
-        // Case 2: Eliminate — rem is a no-op.
-        rewriter.replaceAllUsesWith(op->getResult(0), lhs);
-        rewriter.eraseOp(op);
-      } else if (smin >= 0 && smax < 2 * n) {
-        // Case 3: Select — conditional subtraction.
-        auto cmp = arith::CmpIOp::create(rewriter, loc,
-                                         arith::CmpIPredicate::slt, lhs, rhs);
-        auto sub = arith::SubIOp::create(rewriter, loc, lhs, rhs);
-        auto sel = arith::SelectOp::create(rewriter, loc, cmp, lhs, sub);
-        rewriter.replaceAllUsesWith(op->getResult(0), sel.getResult());
-        rewriter.eraseOp(op);
-      } else if (smin >= 0) {
-        // Case 4: Signed → unsigned.
-        auto remui = arith::RemUIOp::create(rewriter, loc, lhs, rhs);
-        rewriter.replaceAllUsesWith(op->getResult(0), remui.getResult());
-        rewriter.eraseOp(op);
-      }
-    }
+    IRRewriter rewriter(&getContext());
+    for (Operation *op : remOps)
+      simplifyRemainder(op, solver, rewriter);
   }
 };
+} // namespace
 
 } // namespace mlir::transforms

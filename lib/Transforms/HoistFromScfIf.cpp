@@ -38,64 +38,43 @@ namespace mlir::transforms {
 #define GEN_PASS_DEF_HOISTFROMSCFIF
 #include "Transforms/TransformsPasses.h.inc"
 
-class HoistFromScfIf : public impl::HoistFromScfIfBase<HoistFromScfIf> {
-public:
-  using impl::HoistFromScfIfBase<HoistFromScfIf>::HoistFromScfIfBase;
+/// Hoist pure operations with externally-defined operands out of a region.
+///
+/// Operations are processed in forward order. When an early op (e.g.
+/// arith.constant) is hoisted, it leaves the region. Subsequent ops that
+/// depended on it (e.g. arith.muli) then see their operand as external,
+/// making them hoistable too. The chain unravels in a single forward scan.
+static void hoistFromRegion(Region &region, Operation *insertBefore) {
+  if (region.empty())
+    return;
 
-  void runOnOperation() final {
-    auto module = getOperation();
-
-    // Collect all IfOps. walk() uses post-order (innermost first), which is
-    // exactly the order we want: hoist from inner scf.if first so that ops
-    // land in the outer region, then hoist from outer scf.if to move them
-    // further out.
-    SmallVector<scf::IfOp> ifOps;
-    module.walk([&](scf::IfOp ifOp) { ifOps.push_back(ifOp); });
-
-    for (auto ifOp : ifOps) {
-      hoistFromRegion(ifOp.getThenRegion(), ifOp);
-      if (!ifOp.getElseRegion().empty())
-        hoistFromRegion(ifOp.getElseRegion(), ifOp);
-    }
+  for (Operation &op :
+       llvm::make_early_inc_range(region.front().without_terminator())) {
+    if (isMemoryEffectFree(&op) &&
+        llvm::all_of(op.getOperands(), [&](Value operand) {
+          return !region.isAncestor(operand.getParentRegion());
+        }))
+      op.moveBefore(insertBefore);
   }
+}
 
-private:
-  /// Hoist pure operations with externally-defined operands out of a region.
-  ///
-  /// Operations are processed in forward order. When an early op (e.g.
-  /// arith.constant) is hoisted, it leaves the region. Subsequent ops that
-  /// depended on it (e.g. arith.muli) then see their operand as external,
-  /// making them hoistable too. The chain unravels in a single forward scan.
-  void hoistFromRegion(Region &region, Operation *insertBefore) {
-    if (region.empty())
-      return;
+namespace {
+struct HoistFromScfIf final : impl::HoistFromScfIfBase<HoistFromScfIf> {
+  using HoistFromScfIfBase::HoistFromScfIfBase;
 
-    Block &block = region.front();
+  void runOnOperation() override {
+    // walk() uses post-order (innermost first), which is exactly the order we
+    // want: hoist from inner scf.if first so that ops land in the outer
+    // region, then hoist from outer scf.if to move them further out.
+    SmallVector<scf::IfOp> ifOps;
+    getOperation()->walk([&](scf::IfOp ifOp) { ifOps.push_back(ifOp); });
 
-    // Snapshot: collect ops to avoid iterator invalidation during moves.
-    SmallVector<Operation *> ops;
-    for (Operation &op : block)
-      ops.push_back(&op);
-
-    for (Operation *op : ops) {
-      // Never move terminators (scf.yield).
-      if (op->hasTrait<OpTrait::IsTerminator>())
-        continue;
-
-      // Only move side-effect-free operations.
-      if (!isMemoryEffectFree(op))
-        continue;
-
-      // Check that all operands are defined outside this region.
-      bool allExternal = llvm::all_of(op->getOperands(), [&](Value operand) {
-        return !region.isAncestor(operand.getParentRegion());
-      });
-      if (!allExternal)
-        continue;
-
-      op->moveBefore(insertBefore);
+    for (scf::IfOp ifOp : ifOps) {
+      hoistFromRegion(ifOp.getThenRegion(), ifOp);
+      hoistFromRegion(ifOp.getElseRegion(), ifOp);
     }
   }
 };
+} // namespace
 
 } // namespace mlir::transforms
