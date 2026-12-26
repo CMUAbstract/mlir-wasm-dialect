@@ -82,7 +82,7 @@ wasmstack.module @spec_fun_pipes {
   wasmstack.type.cont @consumer_ct = cont @cfun
 
   wasmstack.tag @send : (i32) -> ()
-  wasmstack.tag @send_switch : () -> ()
+  wasmstack.tag @send_switch : () -> i32
   wasmstack.tag @receive : () -> i32
   wasmstack.import_func "puti" from "wizeng" as @print_i32 : (i32) -> ()
 

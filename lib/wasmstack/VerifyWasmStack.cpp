@@ -463,6 +463,9 @@ LogicalResult StackVerifier::verifyResumeLike(Operation *op,
     if (!onLabel) {
       if (!tagSig->getInputs().empty())
         return op->emitError("switch handler tag must have empty inputs");
+      if (tagSig->getResults() != contSig->getResults())
+        return op->emitError("switch handler tag and continuation result types "
+                             "must match");
       continue;
     }
     if (failed(verifyLabelHandler(op, onLabel.getLabel(), *tagSig, *contSig)))

@@ -251,3 +251,16 @@ wasmstack.module @cont_bind_to_supertype {
     wasmstack.drop : !wasmstack.contref_nonnull<@dst>
   }
 }
+
+// -----
+
+wasmstack.module @switch_handler_result_mismatch {
+  wasmstack.type.func @ft = () -> i32
+  wasmstack.type.cont @ct = cont @ft
+  wasmstack.tag @t : () -> i64
+  wasmstack.func @f : (!wasmstack.contref<@ct>) -> i32 {
+    wasmstack.local.get 0 : !wasmstack.contref<@ct>
+    // expected-error @+1 {{switch handler tag and continuation result types must match}}
+    wasmstack.resume @ct (@t -> switch)
+  }
+}
