@@ -1076,3 +1076,45 @@ func.func @shli_same_amount_mixed_types(%n: index) {
   }
   return
 }
+
+//===----------------------------------------------------------------------===//
+// Test 42: Negative — a shift by a negative amount gives poison
+//===----------------------------------------------------------------------===//
+
+// CHECK-LABEL: func.func @negative_shift
+// CHECK:         scf.for
+// CHECK:           arith.shli
+func.func @negative_shift(%n: index) {
+  %c0 = arith.constant 0 : index
+  %c1 = arith.constant 1 : index
+  %cm1 = arith.constant -1 : i32
+  scf.for %i = %c0 to %n step %c1 {
+    %cast = arith.index_cast %i : index to i32
+    %shl = arith.shli %cast, %cm1 : i32
+    func.call @use_i32(%shl) : (i32) -> ()
+    func.call @use_index(%i) : (index) -> ()
+  }
+  return
+}
+
+//===----------------------------------------------------------------------===//
+// Test 43: The scaled step does not fit in an index — accumulator
+//===----------------------------------------------------------------------===//
+
+// CHECK-LABEL: func.func @shift_beyond_index_range
+// CHECK-DAG:     %[[STEP:.*]] = arith.constant 1267650600228229401496703205376 : i128
+// CHECK:         scf.for {{.*}} iter_args(%[[ACC:.*]] = %{{.*}}) -> (i128) {
+// CHECK-NOT:       arith.shli
+// CHECK:           arith.addi %[[ACC]], %[[STEP]] : i128
+func.func private @use_i128(i128) -> ()
+func.func @shift_beyond_index_range(%n: index) {
+  %c0 = arith.constant 0 : index
+  %c1 = arith.constant 1 : index
+  %c100 = arith.constant 100 : i128
+  scf.for %i = %c0 to %n step %c1 {
+    %cast = arith.index_cast %i : index to i128
+    %shl = arith.shli %cast, %c100 : i128
+    func.call @use_i128(%shl) : (i128) -> ()
+  }
+  return
+}

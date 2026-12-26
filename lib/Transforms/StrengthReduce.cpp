@@ -14,6 +14,7 @@
 #include "mlir/Dialect/SCF/IR/SCF.h"
 #include "mlir/IR/BuiltinOps.h"
 #include "mlir/IR/PatternMatch.h"
+#include "mlir/Interfaces/InferIntRangeInterface.h"
 
 #include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/STLExtras.h"
@@ -280,7 +281,9 @@ static SmallVector<Candidate> collectIVScalingCandidates(scf::ForOp forOp) {
         candidates.push_back({mulOp, rhs, lhs});
     } else if (auto shlOp = dyn_cast<arith::ShLIOp>(&op)) {
       IntegerAttr shift = getArithConstantIntegerAttr(shlOp.getRhs());
-      if (shift && isIVOrCast(shlOp.getLhs(), forOp))
+      // Shifting by the bit width or more gives poison.
+      if (shift && isIVOrCast(shlOp.getLhs(), forOp) &&
+          shift.getValue().ult(shift.getValue().getBitWidth()))
         candidates.push_back(
             {shlOp, shlOp.getLhs(), Value(), shift.getValue().getSExtValue()});
     }
@@ -298,7 +301,7 @@ static bool tryBoundsBasedReduction(IRRewriter &rewriter, scf::ForOp forOp,
   // The scaled step must stay positive as an index, which has 32 bits in
   // WebAssembly.
   if (first.isShift()) {
-    if (first.shiftAmount < 0 || first.shiftAmount >= 31)
+    if (first.shiftAmount >= 31)
       return false;
   } else {
     IntegerAttr factor = getArithConstantIntegerAttr(stripCasts(first.factor));
@@ -452,7 +455,8 @@ static void accumulatorReduceLoop(IRRewriter &rewriter, scf::ForOp &forOp,
   for (ArrayRef<size_t> group : groups) {
     const Candidate &example = candidates[group[0]];
     Type type = example.op->getResult(0).getType();
-    auto createConstant = [&](int64_t value) -> Value {
+    unsigned width = ConstantIntRanges::getStorageBitwidth(type);
+    auto createConstant = [&](const APInt &value) -> Value {
       return arith::ConstantOp::create(rewriter, loc,
                                        rewriter.getIntegerAttr(type, value));
     };
@@ -461,16 +465,18 @@ static void accumulatorReduceLoop(IRRewriter &rewriter, scf::ForOp &forOp,
           createIndexCast(rewriter, loc, bound, type, example.ivOrCast);
       if (!example.isShift())
         return arith::MulIOp::create(rewriter, loc, casted, example.factor);
-      Value shiftConst = createConstant(example.shiftAmount);
+      Value shiftConst = createConstant(APInt(width, example.shiftAmount));
       return arith::ShLIOp::create(rewriter, loc, casted, shiftConst);
     };
 
-    initValues.push_back(isConstantZero(lb) ? createConstant(0)
-                                            : createScaled(lb));
+    initValues.push_back(isConstantZero(lb)
+                             ? createConstant(APInt::getZero(width))
+                             : createScaled(lb));
     if (!isConstantOne(step))
       increments.push_back(createScaled(step));
     else if (example.isShift())
-      increments.push_back(createConstant(1LL << example.shiftAmount));
+      increments.push_back(
+          createConstant(APInt::getOneBitSet(width, example.shiftAmount)));
     else
       increments.push_back(example.factor);
   }
