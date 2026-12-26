@@ -6,6 +6,11 @@ add_mlir_library(
   WasmBinaryEmitter.cpp
   ADDITIONAL_HEADER_DIRS
   ${PROJECT_SOURCE_DIR}/include/Target/WasmStack
+  DEPENDS
+  MLIRWasmStackAttrsIncGen
+  MLIRWasmStackOpsIncGen
+  MLIRWasmStackTypesIncGen
+  MLIRWasmStackInterfacesIncGen
   LINK_LIBS
   PUBLIC
   MLIRIR
