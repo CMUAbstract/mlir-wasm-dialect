@@ -122,14 +122,20 @@ void IndexSpace::analyze(ModuleOp module) {
   for (MemoryOp memory : body.getOps<MemoryOp>())
     assignNextIndex(memoryIndexMap, memory.getSymName());
 
+  auto internBlockType = [&](ArrayAttr params, ArrayAttr results) {
+    bool hasInlineBlockType = params.empty() && results.size() <= 1;
+    if (!hasInlineBlockType)
+      internSignature(FuncSig::get(params, results));
+  };
   module->walk([&](Operation *op) {
     llvm::TypeSwitch<Operation *>(op)
         .Case<BlockOp, LoopOp, IfOp>([&](auto controlOp) {
-          ArrayAttr params = controlOp.getParamTypes();
-          ArrayAttr results = controlOp.getResultTypes();
-          bool hasInlineBlockType = params.empty() && results.size() <= 1;
-          if (!hasInlineBlockType)
-            internSignature(FuncSig::get(params, results));
+          internBlockType(controlOp.getParamTypes(),
+                          controlOp.getResultTypes());
+        })
+        .Case([&](TryOp tryOp) {
+          internBlockType(/*params=*/ArrayAttr::get(op->getContext(), {}),
+                          tryOp.getResultTypes());
         })
         .Case([&](CallIndirectOp callIndirect) {
           internSignature(FuncSig::get(callIndirect.getCalleeType()));

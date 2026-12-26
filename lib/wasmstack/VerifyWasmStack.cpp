@@ -30,7 +30,7 @@ namespace mlir::wasmstack {
 
 namespace {
 
-/// A function body or the body of a block, loop or if arm.
+/// A function body, the body of a block or loop, or an arm of an if or try.
 struct ControlFrame {
   Operation *op;
   /// Empty when the frame cannot be named by a branch.
@@ -75,6 +75,7 @@ private:
   template <typename BlockLikeOp>
   LogicalResult verifyBlockLike(BlockLikeOp op, bool isLoop);
   LogicalResult verifyIf(IfOp op);
+  LogicalResult verifyTry(TryOp op);
   LogicalResult verifyBr(BrOp op);
   LogicalResult verifyBrIf(BrIfOp op);
   LogicalResult verifyBrTable(BrTableOp op);
@@ -241,6 +242,7 @@ LogicalResult StackVerifier::verifyStackOp(Operation *op) {
       })
       .Case([&](LoopOp loop) { return verifyBlockLike(loop, /*isLoop=*/true); })
       .Case([&](IfOp ifOp) { return verifyIf(ifOp); })
+      .Case([&](TryOp tryOp) { return verifyTry(tryOp); })
       .Case([&](BrOp br) { return verifyBr(br); })
       .Case([&](BrIfOp brIf) { return verifyBrIf(brIf); })
       .Case([&](BrTableOp brTable) { return verifyBrTable(brTable); })
@@ -295,6 +297,24 @@ LogicalResult StackVerifier::verifyIf(IfOp op) {
 
   valueStack.resize(heightBeforeArms);
   return verifyFrame(op, label, params, results, results, op.getElseBody());
+}
+
+/// The handler starts with the payload of the caught exception on the stack.
+LogicalResult StackVerifier::verifyTry(TryOp op) {
+  FailureOr<FunctionType> tagSig = resolveTagSig(op, op.getTagAttr(), "catch");
+  if (failed(tagSig))
+    return failure();
+  if (tagSig->getNumResults() != 0)
+    return op.emitError("catch: the tag of an exception must not have results");
+
+  SmallVector<Type> results = typesOf(op.getResultTypes());
+  size_t heightBeforeRegions = valueStack.size();
+  if (failed(verifyFrame(op, op.getLabel(), /*params=*/{}, results, results,
+                         op.getBody())))
+    return failure();
+  valueStack.resize(heightBeforeRegions);
+  return verifyFrame(op, op.getLabel(), tagSig->getInputs(), results, results,
+                     op.getHandler());
 }
 
 LogicalResult StackVerifier::verifyBr(BrOp op) {

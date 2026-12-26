@@ -626,20 +626,23 @@ static void emitNameSection(SectionSink &sink, const IndexSpace &indexSpace,
   sink.writeCustomSection("name", section);
 }
 
+static bool catchesExceptions(wasmstack::ModuleOp module) {
+  return module.walk([](TryOp) { return WalkResult::interrupt(); })
+      .wasInterrupted();
+}
+
 /// Declares features matching wasi-sdk libc so that wasm-ld can link
 /// the relocatable object with libc without feature-mismatch errors.
-static void emitTargetFeaturesSection(SectionSink &sink) {
-  static constexpr llvm::StringLiteral features[] = {
-      "bulk-memory",
-      "mutable-globals",
-      "nontrapping-fptoint",
-      "sign-ext",
-  };
+static void emitTargetFeaturesSection(SectionSink &sink, bool usesExceptions) {
+  SmallVector<StringRef> features = {"bulk-memory"};
+  if (usesExceptions)
+    features.push_back("exception-handling");
+  features.append({"mutable-globals", "nontrapping-fptoint", "sign-ext"});
   assert(llvm::is_sorted(features) &&
          "wasm convention: features are listed alphabetically");
 
   BinaryWriter section;
-  section.writeULEB128(std::size(features));
+  section.writeULEB128(features.size());
   for (StringRef feature : features) {
     section.writeByte(wc::FeatureUsed);
     section.writeString(feature);
@@ -755,7 +758,7 @@ LogicalResult mlir::wasmstack::emitWasmBinary(Operation *op,
       emitRelocSection(sink, "reloc.DATA", dataSectionIndex->value(),
                        relocations.getDataRelocations());
     emitNameSection(sink, indexSpace, module);
-    emitTargetFeaturesSection(sink);
+    emitTargetFeaturesSection(sink, catchesExceptions(module));
   }
 
   sink.flush(output);
