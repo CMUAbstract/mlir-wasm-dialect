@@ -1118,3 +1118,25 @@ func.func @shift_beyond_index_range(%n: index) {
   }
   return
 }
+
+//===----------------------------------------------------------------------===//
+// Test 44: A call with an unused result keeps the IV live
+//===----------------------------------------------------------------------===//
+
+// CHECK-LABEL: func.func @iv_in_call_with_unused_result
+// CHECK-SAME:    (%[[N:.*]]: index)
+// CHECK:         scf.for %[[I:.*]] = %{{.*}} to %[[N]] step %{{.*}} iter_args(%[[ACC:.*]] = %{{.*}})
+// CHECK:           call @use_index(%[[ACC]])
+// CHECK:           call @use_index_with_result(%[[I]])
+func.func private @use_index_with_result(index) -> i32
+func.func @iv_in_call_with_unused_result(%n: index) {
+  %c0 = arith.constant 0 : index
+  %c1 = arith.constant 1 : index
+  %c4 = arith.constant 4 : index
+  scf.for %i = %c0 to %n step %c1 {
+    %mul = arith.muli %i, %c4 : index
+    func.call @use_index(%mul) : (index) -> ()
+    %unused = func.call @use_index_with_result(%i) : (index) -> i32
+  }
+  return
+}

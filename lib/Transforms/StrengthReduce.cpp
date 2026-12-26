@@ -15,6 +15,7 @@
 #include "mlir/IR/BuiltinOps.h"
 #include "mlir/IR/PatternMatch.h"
 #include "mlir/Interfaces/InferIntRangeInterface.h"
+#include "mlir/Interfaces/SideEffectInterfaces.h"
 
 #include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/STLExtras.h"
@@ -85,9 +86,9 @@ static bool allUsesLeadToErasedOps(Value v,
     Operation *user = use.getOwner();
     if (erasedOps.contains(user))
       return true;
-    // A user without results (a terminator, a call) is a real use; any other
-    // user is dead once all of its results are.
-    return user->getNumResults() > 0 &&
+    // A terminator or a user with side effects is a real use; any other user is
+    // dead once all of its results are.
+    return isMemoryEffectFree(user) && user->getNumResults() > 0 &&
            llvm::all_of(user->getResults(), [&](Value result) {
              return allUsesLeadToErasedOps(result, erasedOps, visited);
            });
