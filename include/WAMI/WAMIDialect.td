@@ -32,6 +32,9 @@ def WAMI_Dialect : Dialect {
         static constexpr StringLiteral getBindingAttrName() {
             return "wasm.binding";
         }
+        static constexpr StringLiteral getAliasAttrName() {
+            return "wasm.alias_of";
+        }
         static constexpr StringLiteral getRetainAttrName() {
             return "wasm.retain";
         }

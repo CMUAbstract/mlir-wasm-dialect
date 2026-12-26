@@ -10,6 +10,7 @@
 #include "WAMIConversionUtils.h"
 
 #include "WAMI/WAMIDialect.h"
+#include "WAMI/WAMIOps.h"
 #include "mlir/Dialect/Func/IR/FuncOps.h"
 #include "mlir/Dialect/WasmSSA/IR/WasmSSA.h"
 
@@ -28,6 +29,26 @@ static void copyLinkageAttributes(func::FuncOp source, Operation *target) {
         name != importNameAttr)
       target->setAttr(namedAttr.getName(), namedAttr.getValue());
   }
+}
+
+static LogicalResult replaceWithAlias(func::FuncOp op, Attribute aliasee,
+                                      FunctionType type,
+                                      ConversionPatternRewriter &rewriter) {
+  auto target = dyn_cast<FlatSymbolRefAttr>(aliasee);
+  if (!target)
+    return op.emitError(WAMIDialect::getAliasAttrName())
+           << " must be a flat symbol reference, but got " << aliasee;
+  if (!op.isDeclaration())
+    return op.emitError("a function with ")
+           << WAMIDialect::getAliasAttrName() << " must not have a body";
+  auto binding =
+      op->getAttrOfType<StringAttr>(WAMIDialect::getBindingAttrName());
+  StringRef bindingName = binding ? binding.getValue() : StringRef();
+  FuncAliasOp::create(rewriter, op.getLoc(), op.getName(), target.getValue(),
+                      type, /*local=*/bindingName == "local",
+                      /*weak=*/bindingName == "weak");
+  rewriter.eraseOp(op);
+  return success();
 }
 
 static void createFuncImport(func::FuncOp op, FunctionType type,
@@ -68,6 +89,9 @@ struct FuncOpLowering : public OpConversionPattern<func::FuncOp> {
     for (auto [idx, inputType] : llvm::enumerate(newInputTypes))
       signatureConverter.addInputs(idx, wasmssa::LocalRefType::get(inputType));
     auto newFuncType = rewriter.getFunctionType(newInputTypes, newResultTypes);
+
+    if (Attribute aliasee = op->getAttr(WAMIDialect::getAliasAttrName()))
+      return replaceWithAlias(op, aliasee, newFuncType, rewriter);
 
     if (op.isDeclaration()) {
       createFuncImport(op, newFuncType, rewriter);

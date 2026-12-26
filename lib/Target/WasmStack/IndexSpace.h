@@ -166,6 +166,7 @@ private:
   void addDataSymbols(Block &body, ArrayRef<DataSegment> segments);
   void addFixedDataSymbol(DataOp data, uint32_t segmentIndex);
   void addDataObjectSymbol(DataObjectOp object, DataLocation location);
+  void addAliasSymbols(Block &body);
 
   SmallVector<TypeDef> types;
   uint32_t recGroupBegin = 0;

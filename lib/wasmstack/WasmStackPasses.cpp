@@ -223,6 +223,13 @@ static void lowerDataObject(wami::GlobalOp globalOp, OpBuilder &builder) {
   }
 
   bool isLocal = globalOp.getVisibility() == SymbolTable::Visibility::Private;
+  if (globalOp.isAlias()) {
+    wasmstack::AliasOp::create(builder, loc, globalOp.getSymName(),
+                               *globalOp.getAliasee(), isLocal,
+                               globalOp.getWeak());
+    return;
+  }
+
   wasmstack::DataObjectOp::create(
       builder, loc, globalOp.getSymName(), isLocal, globalOp.getWeak(),
       globalOp.getConstant(), globalOp.getRetain(), *globalOp.getSize(),
@@ -312,9 +319,11 @@ LogicalResult ConvertToWasmStack::convertModule(mlir::ModuleOp module) {
   auto typeConts = llvm::to_vector(module.getOps<wami::TypeContOp>());
   auto tags = llvm::to_vector(module.getOps<wami::TagOp>());
   auto dataObjects = llvm::to_vector(module.getOps<wami::GlobalOp>());
+  auto funcAliases = llvm::to_vector(module.getOps<wami::FuncAliasOp>());
   bool hasInput = !imports.empty() || !funcs.empty() || !globals.empty() ||
                   !dataSegments.empty() || !typeFuncs.empty() ||
-                  !typeConts.empty() || !tags.empty() || !dataObjects.empty();
+                  !typeConts.empty() || !tags.empty() || !dataObjects.empty() ||
+                  !funcAliases.empty();
   if (!hasInput)
     return success();
 
@@ -395,6 +404,13 @@ LogicalResult ConvertToWasmStack::convertModule(mlir::ModuleOp module) {
   for (wami::GlobalOp globalOp : dataObjects) {
     lowerDataObject(globalOp, builder);
     globalOp.erase();
+  }
+
+  for (wami::FuncAliasOp aliasOp : funcAliases) {
+    wasmstack::AliasOp::create(builder, aliasOp.getLoc(), aliasOp.getSymName(),
+                               aliasOp.getAliasee(), aliasOp.getLocal(),
+                               aliasOp.getWeak());
+    aliasOp.erase();
   }
 
   assert((dataSegments.empty() || memory) &&
