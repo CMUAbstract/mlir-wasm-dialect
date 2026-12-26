@@ -14,8 +14,8 @@
 #include "mlir/Dialect/LLVMIR/LLVMDialect.h"
 #include "mlir/IR/BuiltinOps.h"
 
-#include "llvm/ADT/Hashing.h"
 #include "llvm/ADT/STLExtras.h"
+#include "llvm/Support/xxhash.h"
 #include <map>
 
 namespace mlir::coro {
@@ -151,7 +151,7 @@ static LogicalResult validateKindAndComputeLayout(ModuleOp module,
   llvm::append_range(fields, info.payloadTypes);
   info.runtimeType = LLVM::LLVMStructType::getLiteral(ctx, fields);
 
-  info.magic = static_cast<uint64_t>(llvm::hash_value(info.kind.str()));
+  info.magic = llvm::xxh3_64bits(info.kind);
   if (info.magic == 0)
     info.magic = 1;
   return success();

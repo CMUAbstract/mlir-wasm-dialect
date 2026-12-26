@@ -9,6 +9,7 @@ module {
   func.func private @coro.yield.generator(%x: i32) -> i32
 
   // CHECK-LABEL: llvm.func @coro.rt.llvm.spawn.generator
+  // CHECK: llvm.mlir.constant(4984994536977733407 : i64)
   // CHECK-LABEL: llvm.func @coro.rt.llvm.resume.generator
   // CHECK: llvm.call @llvm.trap
   // CHECK-LABEL: llvm.func @coro.rt.llvm.is_done.generator
