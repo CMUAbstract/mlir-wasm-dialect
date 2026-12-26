@@ -12,6 +12,7 @@
 #include "ConversionPatterns/CIRConvertVarArgs.h"
 #include "ConversionSupport/ConversionUtils.h"
 #include "Diagnostics.h"
+#include "Finalization/StaticInitialization.h"
 #include "Preparation/LabelAddresses.h"
 #include "Preparation/LanewiseOperations.h"
 #include "WAMI/WAMIDialect.h"
@@ -129,7 +130,8 @@ struct ConvertCIRToCore final : impl::ConvertCIRToCoreBase<ConvertCIRToCore> {
     ConversionConfig config;
     config.allowPatternRollback = false;
     if (failed(applyPartialConversion(module, target, std::move(patterns),
-                                      config)))
+                                      config)) ||
+        failed(lowerStaticInitialization(context)))
       return signalPassFailure();
     dropClangIRModuleAttributes(module);
   }

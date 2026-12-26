@@ -1,0 +1,66 @@
+// RUN: wasm-opt %s --convert-cir-to-core | FileCheck %s
+
+!s32i = !cir.int<s, 32>
+
+module attributes {dlti.dl_spec = #dlti.dl_spec<!cir.ptr<!cir.void> = #cir.ptr_spec<size = 32, abi = 32, preferred = 32, index = 32>>} {
+
+// CHECK: func.func private @constructor() attributes {wasm.init_priority = 65535 : i32} {
+cir.func internal private @constructor() global_ctor {
+  cir.return
+}
+
+// CHECK: func.func @constructor_with_result() -> i32 {
+cir.func @constructor_with_result() -> !s32i global_ctor(300) {
+  %0 = cir.const #cir.int<1> : !s32i
+  cir.return %0 : !s32i
+}
+
+// CHECK: func.func private @first_destructor() {
+cir.func internal private @first_destructor() global_dtor {
+  cir.return
+}
+
+// CHECK: func.func @second_destructor() -> i32 {
+cir.func @second_destructor() -> !s32i global_dtor {
+  %0 = cir.const #cir.int<1> : !s32i
+  cir.return %0 : !s32i
+}
+
+// CHECK: func.func private @early_destructor() {
+cir.func internal private @early_destructor() global_dtor(150) {
+  cir.return
+}
+
+// CHECK:      func.func private @__wami_call_constructor() attributes {wasm.init_priority = 300 : i32} {
+// CHECK-NEXT:   call @constructor_with_result() : () -> i32
+// CHECK-NEXT:   return
+
+// CHECK:      func.func private @__cxa_atexit(i32, i32, i32) -> i32
+// CHECK:      wami.global private weak constant @__dso_handle external
+
+// CHECK:      func.func private @[[EARLY:__wami_call_destructors.*]](%{{.*}}: i32) {
+// CHECK-NEXT:   call @early_destructor() : () -> ()
+// CHECK-NEXT:   return
+
+// CHECK:      func.func private @__wami_register_destructors{{.*}}() attributes {wasm.init_priority = 150 : i32} {
+// CHECK:        %[[CALLBACK:.*]] = wami.func_address @[[EARLY]] : i32
+// CHECK:        %[[ARGUMENT:.*]] = arith.constant 0 : i32
+// CHECK:        %[[DSO:.*]] = wami.symbol_address @__dso_handle : i32
+// CHECK:        %[[STATUS:.*]] = call @__cxa_atexit(%[[CALLBACK]], %[[ARGUMENT]], %[[DSO]]) : (i32, i32, i32) -> i32
+// CHECK:        %[[REGISTERED:.*]] = arith.cmpi eq, %[[STATUS]]
+// CHECK:        cf.cond_br %[[REGISTERED]], ^[[DONE:.*]], ^[[FAILED:.*]]
+// CHECK:      ^[[DONE]]:
+// CHECK-NEXT:   return
+// CHECK:      ^[[FAILED]]:
+// CHECK-NEXT:   wami.trap
+// CHECK-NEXT:   ub.unreachable
+
+// CHECK:      func.func private @[[LATE:__wami_call_destructors.*]](%{{.*}}: i32) {
+// CHECK-NEXT:   call @second_destructor() : () -> i32
+// CHECK-NEXT:   call @first_destructor() : () -> ()
+// CHECK-NEXT:   return
+
+// CHECK:      func.func private @__wami_register_destructors{{.*}}() attributes {wasm.init_priority = 65535 : i32} {
+// CHECK:        wami.func_address @[[LATE]] : i32
+
+}

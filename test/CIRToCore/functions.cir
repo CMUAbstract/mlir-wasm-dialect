@@ -61,6 +61,26 @@ cir.func always_inline available_externally @inlined_body_is_kept() {
   cir.return
 }
 
+// CHECK-LABEL: func.func private @constructor(
+// CHECK-SAME:    ) attributes {wasm.init_priority = 65535 : i32} {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]
+// CHECK-NEXT:    [[BB1]]:
+// CHECK-NEXT:    return
+// CHECK-NEXT:  }
+cir.func internal private @constructor() global_ctor {
+  cir.return
+}
+
+// CHECK-LABEL: func.func private @prioritized_constructor(
+// CHECK-SAME:    ) attributes {wasm.init_priority = 101 : i32} {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]
+// CHECK-NEXT:    [[BB1]]:
+// CHECK-NEXT:    return
+// CHECK-NEXT:  }
+cir.func internal private @prioritized_constructor() global_ctor(101) {
+  cir.return
+}
+
 // CHECK-LABEL: func.func @narrow_result_is_extended(
 // CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: i32, [[ARG1:%[^ ,:)]+]]: i32) -> i32 {
 // CHECK-NEXT:    [[V0:%[^ ,:)]+]] = arith.trunci [[ARG0]] : i32 to i8

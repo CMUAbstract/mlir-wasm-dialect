@@ -30,6 +30,7 @@ add_mlir_library(
   ConversionSupport/MemoryAccess.cpp
   ConversionSupport/PassedValues.cpp
   ConversionSupport/VectorLanes.cpp
+  Finalization/StaticInitialization.cpp
   Preparation/LabelAddresses.cpp
   Preparation/LanewiseOperations.cpp
   ADDITIONAL_HEADER_DIRS
