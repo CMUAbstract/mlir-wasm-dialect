@@ -76,12 +76,14 @@ def WAMIConvertScf : Pass<"wami-convert-scf", "ModuleOp"> {
   let summary = "Convert SCF dialect to WasmSSA dialect";
   let description = [{
     This pass converts operations from the MLIR SCF (Structured Control Flow)
-    dialect to the upstream WasmSSA dialect. It handles if, for, and while
-    loops using direct structured control flow mapping without a relooper
-    algorithm.
+    dialect to the upstream WasmSSA dialect. It handles if, for, while
+    and single-block execute_region using direct structured control flow
+    mapping without a relooper algorithm. scf-index-switch-to-if has to lower
+    index_switch before.
   }];
   let dependentDialects = [
     "wasmssa::WasmSSADialect",
+    "arith::ArithDialect",
     "scf::SCFDialect"
   ];
 }
