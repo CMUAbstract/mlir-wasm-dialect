@@ -14,6 +14,7 @@ target_link_libraries(
           MLIRPass
           MLIRTranslateLib
           MLIRSupport
+          MLIRWAMIToolSupport
           MLIRWasmStack
           MLIRWasmStackBinaryEmitter)
 

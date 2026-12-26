@@ -1,0 +1,1 @@
+add_mlir_library(MLIRWAMIToolSupport DeepRecursion.cpp LINK_COMPONENTS Support)
