@@ -8,6 +8,8 @@ AGENTS.md
 .omc/
 .omx/
 __pycache__/
+.venv/
+*.egg-info/
 
 # Tool artifacts
 compile_commands.json

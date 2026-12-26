@@ -79,7 +79,7 @@ pip install pre-commit
 pre-commit install
 ```
 
-This runs clang-format, ruff, shellcheck, and cmake-format automatically on
+This runs clang-format, ruff, and cmake-format automatically on
 each commit. To check all files manually:
 
 ```sh
@@ -130,15 +130,43 @@ build/bin/wasm-opt input.mlir \
 build/bin/wasm-emit out.wasmstack.mlir --mlir-to-wasm -o out.wasm
 ```
 
-### Existing Scripted Flow
+### The `wami` Command
 
-`toolchain/compile.sh` and `toolchain/run.sh` are used by existing benchmark/runtime scripts:
+The compile, run and benchmark tooling is a Python package (`scripts/wami`)
+managed with [uv](https://docs.astral.sh/uv/). `uv run` installs it on first
+use:
 
 ```sh
-./toolchain/compile.sh -i test/conv2d.mlir -o conv2d-wami --compiler=wami
-./toolchain/compile.sh -i test/conv2d.mlir -o conv2d-llvm --compiler=llvm
-./toolchain/run.sh benchmark/polybench/small/2mm.mlir --compiler=wami --use-aot=false
+uv run wami --help
+uv run wami compile -i benchmark/polybench/small/2mm.mlir -o 2mm-wami --compiler=wami
+uv run wami compile -i benchmark/polybench/small/2mm.mlir -o 2mm-llvm --compiler=llvm
+uv run wami run benchmark/polybench/small/2mm.mlir --device=local_wasmtime --compiler=wami --use-aot=false
 ```
 
-`compile.sh --compiler=wami` follows the same `wami -> wasmstack -> wasm-emit`
+| Command | Purpose |
+|---|---|
+| `wami compile` | MLIR to WebAssembly through the WAMI or the LLVM backend |
+| `wami compile-aot` | WebAssembly to a WAMR AOT module (`wamrc` in Docker) |
+| `wami run` | Compile and execute on `local_wasmtime`, `local_node`, `local_wamr` or `mcu` |
+| `wami coro-run` | Build a coroutine program and run it on Wizard |
+| `wami reproduce` | Run the paper experiments (`build`, `correctness`, `perf`, `plot`, `stack-switching`) |
+
+`wami compile --compiler=wami` follows the same `wami -> wasmstack -> wasm-emit`
 pipeline shown above.
+
+Environment:
+
+- `WASI_SDK_PATH` (required): wasi-sdk install, used to link libc.
+- `MLIR_DIR` or `LLVM_BIN_DIR`: where `mlir-opt`, `mlir-translate`, `opt` and
+  `llc` are taken from, before `PATH`.
+- `WASM_LD_BIN`: overrides `wasm-ld`.
+- `WIZARD_ENGINE_DIR` or `WIZARD_WIZENG_BIN`: for `coro-run` and
+  `reproduce stack-switching`.
+- `ZEPHYRPROJECT`: for `--device=mcu`.
+
+To work on the package itself:
+
+```sh
+uv run pytest -m unit
+uv run pyright
+```

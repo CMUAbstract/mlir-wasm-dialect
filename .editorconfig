@@ -35,11 +35,6 @@ indent_size = 2
 indent_style = space
 indent_size = 4
 
-# Shell scripts
-[*.sh]
-indent_style = space
-indent_size = 4
-
 # Rust: standard convention
 [*.rs]
 indent_style = space
