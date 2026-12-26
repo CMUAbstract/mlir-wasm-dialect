@@ -10,6 +10,7 @@
 #include "LoweringUtils.h"
 #include "WAMI/WAMIOps.h"
 #include "mlir/IR/BuiltinOps.h"
+#include "mlir/Support/DebugStringHelper.h"
 #include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/Sequence.h"
 #include "llvm/ADT/SmallVectorExtras.h"
@@ -663,6 +664,9 @@ void WasmStackEmitter::emitIntFloatConversion(Operation *srcOp, bool isSigned) {
   else if (out.isInteger(64) && in.isF64())
     createSignedOrUnsigned<I64TruncSatF64SOp, I64TruncSatF64UOp>(loc, isSigned,
                                                                  in, out);
+  else
+    return fail(srcOp, "unsupported conversion from " + debugString(in) +
+                           " to " + debugString(out));
   materializeResult(loc, result);
 }
 
@@ -689,6 +693,8 @@ void WasmStackEmitter::emitLoad(wami::LoadOp loadOp) {
     createMemoryAccess<F32LoadOp>(loc, type);
   else if (type.isF64())
     createMemoryAccess<F64LoadOp>(loc, type);
+  else
+    return fail(loadOp, "unsupported load of type " + debugString(type));
   materializeResult(loc, result);
 }
 
@@ -708,6 +714,8 @@ void WasmStackEmitter::emitStore(wami::StoreOp storeOp) {
     createMemoryAccess<F32StoreOp>(loc, type);
   else if (type.isF64())
     createMemoryAccess<F64StoreOp>(loc, type);
+  else
+    fail(storeOp, "unsupported store of type " + debugString(type));
 }
 
 void WasmStackEmitter::emitGlobalGet(wasmssa::GlobalGetOp globalGetOp) {
