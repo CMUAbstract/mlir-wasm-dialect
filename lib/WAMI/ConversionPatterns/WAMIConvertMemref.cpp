@@ -22,8 +22,13 @@ namespace mlir::wami {
 /// unused.
 static constexpr uint32_t firstDataAddress = 1024;
 
-static int64_t elementSizeInBytes(Type elementType) {
-  return elementType.getIntOrFloatBitWidth() / 8;
+/// Returns the byte size of a memref element, or nullopt if it cannot be
+/// accessed: wami.load and wami.store only transfer whole WebAssembly values.
+static std::optional<int64_t> accessedElementSizeInBytes(Type elementType) {
+  if (elementType.isInteger(32) || elementType.isInteger(64) ||
+      elementType.isF32() || elementType.isF64())
+    return elementType.getIntOrFloatBitWidth() / 8;
+  return std::nullopt;
 }
 
 /// Returns the size of `memRefType` rounded up to `alignment`, or nullopt
@@ -33,8 +38,9 @@ static std::optional<int64_t> staticSizeInBytes(MemRefType memRefType,
   Type elementType = memRefType.getElementType();
   if (!memRefType.hasStaticShape() || !elementType.isIntOrFloat())
     return std::nullopt;
-  return llvm::alignTo(
-      memRefType.getNumElements() * elementSizeInBytes(elementType), alignment);
+  int64_t elementSize =
+      llvm::divideCeil(elementType.getIntOrFloatBitWidth(), 8);
+  return llvm::alignTo(memRefType.getNumElements() * elementSize, alignment);
 }
 
 /// Name of the wasmssa.global holding the address of a memref.global.
@@ -95,6 +101,11 @@ static FailureOr<Value>
 computeElementAddress(Operation *op, Value base, MemRefType memRefType,
                       ValueRange indices, ConversionPatternRewriter &rewriter) {
   Location loc = op->getLoc();
+  std::optional<int64_t> elementSize =
+      accessedElementSizeInBytes(memRefType.getElementType());
+  if (!elementSize)
+    return rewriter.notifyMatchFailure(op, "unsupported memref element type");
+
   SmallVector<int64_t, 4> strides;
   int64_t offset;
   if (failed(memRefType.getStridesAndOffset(strides, offset)))
@@ -104,12 +115,10 @@ computeElementAddress(Operation *op, Value base, MemRefType memRefType,
     return rewriter.notifyMatchFailure(
         op, "cannot handle dynamic offset in the MemRefType");
 
-  Type elementType = memRefType.getElementType();
   Value address = base;
   if (offset != 0) {
     Value byteOffset = arith::ConstantOp::create(
-        rewriter, loc,
-        rewriter.getI32IntegerAttr(offset * elementSizeInBytes(elementType)));
+        rewriter, loc, rewriter.getI32IntegerAttr(offset * *elementSize));
     address = arith::AddIOp::create(rewriter, loc, address, byteOffset);
   }
 
@@ -118,7 +127,7 @@ computeElementAddress(Operation *op, Value base, MemRefType memRefType,
       return rewriter.notifyMatchFailure(
           op, "cannot handle dynamic strides in the MemRefType");
 
-    int64_t byteStride = stride * elementSizeInBytes(elementType);
+    int64_t byteStride = stride * *elementSize;
     Value byteStrideConst = arith::ConstantOp::create(
         rewriter, loc, rewriter.getI32IntegerAttr(byteStride));
 
