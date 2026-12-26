@@ -10,6 +10,7 @@ add_mlir_library(
   ScfLoopUnroll.cpp
   StrengthReduce.cpp
   StrengthReduceAccumulatorOffsets.cpp
+  ControlFlow/EraseUnreachableBlocks.cpp
   ControlFlow/ScfIndexSwitchToIf.cpp
   TypeLegalization/UbPoisonToZero.cpp
   ADDITIONAL_HEADER_DIRS
