@@ -41,26 +41,26 @@ private:
   LogicalResult emitOps(Block &block);
   LogicalResult emitOperation(Operation *op);
 
-  /// Each handler encodes the ops of one category. It returns false when
-  /// `op` is not of its category, and also after diagnosing an op that it
-  /// cannot encode.
-  bool tryEmitConstOp(Operation *op);
-  bool tryEmitGlobalOp(Operation *op);
-  bool tryEmitTypedNumericOp(Operation *op);
-  bool tryEmitFixedOpcodeOp(Operation *op);
-  bool tryEmitControlFlowOp(Operation *op);
-  bool tryEmitCallOp(Operation *op);
-  bool tryEmitStackSwitchingOp(Operation *op);
+  /// Each handler encodes the ops of one category. It returns std::nullopt
+  /// when `op` is not of its category.
+  std::optional<LogicalResult> tryEmitConstOp(Operation *op);
+  std::optional<LogicalResult> tryEmitGlobalOp(Operation *op);
+  std::optional<LogicalResult> tryEmitTypedNumericOp(Operation *op);
+  std::optional<LogicalResult> tryEmitFixedOpcodeOp(Operation *op);
+  std::optional<LogicalResult> tryEmitControlFlowOp(Operation *op);
+  std::optional<LogicalResult> tryEmitCallOp(Operation *op);
+  std::optional<LogicalResult> tryEmitStackSwitchingOp(Operation *op);
 
-  /// These return false after diagnosing a failure on `op`.
-  bool emitBlockHeader(Operation *op, uint8_t opcode, ArrayAttr paramTypes,
-                       ArrayAttr resultTypes);
-  bool emitBranchDepth(Operation *op, StringRef target, StringRef targetKind);
-  bool emitFunctionIndexOp(Operation *op, uint8_t opcode, StringRef func);
-  bool emitContTypeIndex(Operation *op, FlatSymbolRefAttr contType,
-                         StringRef qualifier = "");
-  bool emitTagIndex(Operation *op, FlatSymbolRefAttr tag);
-  bool emitHandlerTable(Operation *op, ArrayAttr handlers);
+  LogicalResult emitBlockHeader(Operation *op, uint8_t opcode,
+                                ArrayAttr paramTypes, ArrayAttr resultTypes);
+  LogicalResult emitBranchDepth(Operation *op, StringRef target,
+                                StringRef targetKind);
+  LogicalResult emitFunctionIndexOp(Operation *op, uint8_t opcode,
+                                    StringRef func);
+  LogicalResult emitContTypeIndex(Operation *op, FlatSymbolRefAttr contType,
+                                  StringRef qualifier = "");
+  LogicalResult emitTagIndex(Operation *op, FlatSymbolRefAttr tag);
+  LogicalResult emitHandlerTable(Operation *op, ArrayAttr handlers);
 
   void emitSymbolIndex(wasm::RelocType type, uint32_t index, StringRef symbol);
   void emitTypeIndex(uint32_t typeIdx, bool isSigned);
@@ -127,40 +127,45 @@ LogicalResult OpcodeEmitter::emitOps(Block &block) {
 
 LogicalResult OpcodeEmitter::emitOperation(Operation *op) {
   bool isEncodedInFunctionPreamble = isa<LocalOp>(op);
-  if (tryEmitConstOp(op) || tryEmitGlobalOp(op) || tryEmitTypedNumericOp(op) ||
-      tryEmitFixedOpcodeOp(op) || tryEmitControlFlowOp(op) ||
-      tryEmitStackSwitchingOp(op) || tryEmitCallOp(op) ||
-      isEncodedInFunctionPreamble)
+  if (isEncodedInFunctionPreamble)
     return success();
+  for (auto tryEmit :
+       {&OpcodeEmitter::tryEmitConstOp, &OpcodeEmitter::tryEmitGlobalOp,
+        &OpcodeEmitter::tryEmitTypedNumericOp,
+        &OpcodeEmitter::tryEmitFixedOpcodeOp,
+        &OpcodeEmitter::tryEmitControlFlowOp,
+        &OpcodeEmitter::tryEmitStackSwitchingOp, &OpcodeEmitter::tryEmitCallOp})
+    if (std::optional<LogicalResult> result = (this->*tryEmit)(op))
+      return *result;
   return op->emitError("unsupported operation in binary emitter: ")
          << op->getName();
 }
 
-bool OpcodeEmitter::tryEmitConstOp(Operation *op) {
+std::optional<LogicalResult> OpcodeEmitter::tryEmitConstOp(Operation *op) {
   if (auto constOp = dyn_cast<I32ConstOp>(op)) {
     writer.writeByte(wc::Opcode::I32Const);
     writer.writeSLEB128(static_cast<int32_t>(constOp.getValue()));
-    return true;
+    return success();
   }
   if (auto constOp = dyn_cast<I64ConstOp>(op)) {
     writer.writeByte(wc::Opcode::I64Const);
     writer.writeSLEB128(constOp.getValue());
-    return true;
+    return success();
   }
   if (auto constOp = dyn_cast<F32ConstOp>(op)) {
     writer.writeByte(wc::Opcode::F32Const);
     writer.writeF32(constOp.getValue().convertToFloat());
-    return true;
+    return success();
   }
   if (auto constOp = dyn_cast<F64ConstOp>(op)) {
     writer.writeByte(wc::Opcode::F64Const);
     writer.writeF64(constOp.getValue().convertToDouble());
-    return true;
+    return success();
   }
-  return false;
+  return std::nullopt;
 }
 
-bool OpcodeEmitter::tryEmitGlobalOp(Operation *op) {
+std::optional<LogicalResult> OpcodeEmitter::tryEmitGlobalOp(Operation *op) {
   StringRef global;
   if (auto globalGet = dyn_cast<GlobalGetOp>(op)) {
     writer.writeByte(wc::Opcode::GlobalGet);
@@ -169,19 +174,18 @@ bool OpcodeEmitter::tryEmitGlobalOp(Operation *op) {
     writer.writeByte(wc::Opcode::GlobalSet);
     global = globalSet.getGlobal();
   } else {
-    return false;
+    return std::nullopt;
   }
   auto globalIdx = indexSpace.tryGetGlobalIndex(global);
-  if (!globalIdx) {
-    op->emitOpError("unresolved global symbol '")
-        << global << "' in binary emitter";
-    return false;
-  }
+  if (!globalIdx)
+    return op->emitOpError("unresolved global symbol '")
+           << global << "' in binary emitter";
   emitSymbolIndex(wc::RelocType::R_WASM_GLOBAL_INDEX_LEB, *globalIdx, global);
-  return true;
+  return success();
 }
 
-bool OpcodeEmitter::tryEmitTypedNumericOp(Operation *op) {
+std::optional<LogicalResult>
+OpcodeEmitter::tryEmitTypedNumericOp(Operation *op) {
   using namespace wc::Opcode;
   struct OpcodePerType {
     std::optional<uint8_t> i32, i64, f32, f64;
@@ -235,7 +239,7 @@ bool OpcodeEmitter::tryEmitTypedNumericOp(Operation *op) {
 
   auto it = opcodes.find(op->getName().getTypeID());
   if (it == opcodes.end())
-    return false;
+    return std::nullopt;
   const OpcodePerType &perType = it->second;
   Type type = op->getAttrOfType<TypeAttr>("type").getValue();
   std::optional<uint8_t> opcode = type.isInteger(32)   ? perType.i32
@@ -243,13 +247,11 @@ bool OpcodeEmitter::tryEmitTypedNumericOp(Operation *op) {
                                   : type.isF32()       ? perType.f32
                                   : type.isF64()       ? perType.f64
                                                        : std::nullopt;
-  if (!opcode) {
-    op->emitOpError("unsupported typed opcode for '")
-        << op->getName().stripDialect() << "' with type " << type;
-    return false;
-  }
+  if (!opcode)
+    return op->emitOpError("unsupported typed opcode for '")
+           << op->getName().stripDialect() << "' with type " << type;
   writer.writeByte(*opcode);
-  return true;
+  return success();
 }
 
 static std::optional<uint8_t>
@@ -274,7 +276,8 @@ static uint32_t floorLog2(uint32_t value) {
   return log2;
 }
 
-bool OpcodeEmitter::tryEmitFixedOpcodeOp(Operation *op) {
+std::optional<LogicalResult>
+OpcodeEmitter::tryEmitFixedOpcodeOp(Operation *op) {
   using namespace wc::Opcode;
   static const DenseMap<TypeID, uint8_t> noImmediateOps = {
       {TypeID::get<ReturnOp>(), Return},
@@ -358,76 +361,74 @@ bool OpcodeEmitter::tryEmitFixedOpcodeOp(Operation *op) {
 
   if (auto opcode = lookupOpcode(noImmediateOps, op)) {
     writer.writeByte(*opcode);
-    return true;
+    return success();
   }
   if (auto opcode = lookupOpcode(miscPrefixedOps, op)) {
     writer.writeByte(MiscPrefix);
     writer.writeByte(*opcode);
-    return true;
+    return success();
   }
   if (auto opcode = lookupOpcode(localIndexOps, op)) {
     writer.writeByte(*opcode);
     writer.writeULEB128(getU32Attr(op, "index"));
-    return true;
+    return success();
   }
   if (auto opcode = lookupOpcode(memargOps, op)) {
     writer.writeByte(*opcode);
     writer.writeULEB128(floorLog2(getU32Attr(op, "align")));
     writer.writeULEB128(getU32Attr(op, "offset"));
-    return true;
+    return success();
   }
   if (auto opcode = lookupOpcode(memoryIndexOps, op)) {
     writer.writeByte(*opcode);
     writer.writeByte(wc::DefaultMemoryIndex);
-    return true;
+    return success();
   }
-  return false;
+  return std::nullopt;
 }
 
-bool OpcodeEmitter::emitBlockHeader(Operation *op, uint8_t opcode,
-                                    ArrayAttr paramTypes,
-                                    ArrayAttr resultTypes) {
+LogicalResult OpcodeEmitter::emitBlockHeader(Operation *op, uint8_t opcode,
+                                             ArrayAttr paramTypes,
+                                             ArrayAttr resultTypes) {
   writer.writeByte(opcode);
   if (paramTypes.empty() && resultTypes.empty()) {
     writer.writeByte(wc::BlockTypeVoid);
-    return true;
+    return success();
   }
   if (paramTypes.empty() && resultTypes.size() == 1) {
-    if (succeeded(writeValType(
-            writer, cast<TypeAttr>(resultTypes[0]).getValue(), indexSpace)))
-      return true;
-  } else if (auto typeIdx = indexSpace.tryGetTypeIndex(
-                 IndexSpace::FuncSig::get(paramTypes, resultTypes))) {
-    emitTypeIndex(*typeIdx, /*isSigned=*/true);
-    return true;
-  } else {
-    op->emitOpError("block signature type was not indexed for binary "
-                    "encoding");
+    if (failed(writeValType(writer, cast<TypeAttr>(resultTypes[0]).getValue(),
+                            indexSpace)))
+      return op->emitOpError("failed to encode ")
+             << op->getName().stripDialect() << " result type";
+    return success();
   }
-  op->emitOpError("failed to encode ")
-      << op->getName().stripDialect() << " result type";
-  return false;
+  auto typeIdx = indexSpace.tryGetTypeIndex(
+      IndexSpace::FuncSig::get(paramTypes, resultTypes));
+  if (!typeIdx)
+    return op->emitOpError("block signature type was not indexed for binary "
+                           "encoding");
+  emitTypeIndex(*typeIdx, /*isSigned=*/true);
+  return success();
 }
 
-bool OpcodeEmitter::emitBranchDepth(Operation *op, StringRef target,
-                                    StringRef targetKind) {
+LogicalResult OpcodeEmitter::emitBranchDepth(Operation *op, StringRef target,
+                                             StringRef targetKind) {
   auto depth = resolveLabelDepth(target);
-  if (!depth) {
-    op->emitOpError() << targetKind << " '" << target
-                      << "' not found in active label stack";
-    return false;
-  }
+  if (!depth)
+    return op->emitOpError() << targetKind << " '" << target
+                             << "' not found in active label stack";
   writer.writeULEB128(*depth);
-  return true;
+  return success();
 }
 
-bool OpcodeEmitter::tryEmitControlFlowOp(Operation *op) {
-  auto emitLabeledBlock = [&](auto blockOp, uint8_t opcode) {
-    if (!emitBlockHeader(op, opcode, blockOp.getParamTypes(),
-                         blockOp.getResultTypes()))
-      return false;
+std::optional<LogicalResult>
+OpcodeEmitter::tryEmitControlFlowOp(Operation *op) {
+  auto emitLabeledBlock = [&](auto blockOp, uint8_t opcode) -> LogicalResult {
+    if (failed(emitBlockHeader(op, opcode, blockOp.getParamTypes(),
+                               blockOp.getResultTypes())))
+      return failure();
     ScopedLabel label(*this, blockOp.getLabel());
-    return succeeded(emitExpression(blockOp.getBody().front()));
+    return emitExpression(blockOp.getBody().front());
   };
   if (auto blockOp = dyn_cast<BlockOp>(op))
     return emitLabeledBlock(blockOp, wc::Opcode::Block);
@@ -435,19 +436,19 @@ bool OpcodeEmitter::tryEmitControlFlowOp(Operation *op) {
     return emitLabeledBlock(loopOp, wc::Opcode::Loop);
 
   if (auto ifOp = dyn_cast<IfOp>(op)) {
-    if (!emitBlockHeader(op, wc::Opcode::If, ifOp.getParamTypes(),
-                         ifOp.getResultTypes()))
-      return false;
+    if (failed(emitBlockHeader(op, wc::Opcode::If, ifOp.getParamTypes(),
+                               ifOp.getResultTypes())))
+      return failure();
     ScopedLabel label(*this, ifOp.getLabel());
     if (failed(emitOps(ifOp.getThenBody().front())))
-      return false;
+      return failure();
     if (!ifOp.getElseBody().empty()) {
       writer.writeByte(wc::Opcode::Else);
       if (failed(emitOps(ifOp.getElseBody().front())))
-        return false;
+        return failure();
     }
     writer.writeByte(wc::Opcode::End);
-    return true;
+    return success();
   }
 
   if (auto brOp = dyn_cast<BrOp>(op)) {
@@ -463,29 +464,27 @@ bool OpcodeEmitter::tryEmitControlFlowOp(Operation *op) {
     ArrayAttr targets = brTableOp.getTargets();
     writer.writeULEB128(targets.size());
     for (Attribute target : targets)
-      if (!emitBranchDepth(op, cast<FlatSymbolRefAttr>(target).getValue(),
-                           "branch table target"))
-        return false;
+      if (failed(emitBranchDepth(op, cast<FlatSymbolRefAttr>(target).getValue(),
+                                 "branch table target")))
+        return failure();
     return emitBranchDepth(op, brTableOp.getDefaultTarget(),
                            "default branch target");
   }
-  return false;
+  return std::nullopt;
 }
 
-bool OpcodeEmitter::emitFunctionIndexOp(Operation *op, uint8_t opcode,
-                                        StringRef func) {
+LogicalResult OpcodeEmitter::emitFunctionIndexOp(Operation *op, uint8_t opcode,
+                                                 StringRef func) {
   auto funcIdx = indexSpace.tryGetFuncIndex(func);
-  if (!funcIdx) {
-    op->emitOpError("unresolved function symbol '")
-        << func << "' (no wasmstack.func or wasmstack.import_func)";
-    return false;
-  }
+  if (!funcIdx)
+    return op->emitOpError("unresolved function symbol '")
+           << func << "' (no wasmstack.func or wasmstack.import_func)";
   writer.writeByte(opcode);
   emitSymbolIndex(wc::RelocType::R_WASM_FUNCTION_INDEX_LEB, *funcIdx, func);
-  return true;
+  return success();
 }
 
-bool OpcodeEmitter::tryEmitCallOp(Operation *op) {
+std::optional<LogicalResult> OpcodeEmitter::tryEmitCallOp(Operation *op) {
   if (auto callOp = dyn_cast<CallOp>(op))
     return emitFunctionIndexOp(op, wc::Opcode::Call, callOp.getCallee());
 
@@ -493,56 +492,49 @@ bool OpcodeEmitter::tryEmitCallOp(Operation *op) {
     writer.writeByte(wc::Opcode::CallIndirect);
     auto typeIdx = indexSpace.tryGetTypeIndex(
         IndexSpace::FuncSig::get(callIndirectOp.getCalleeType()));
-    if (!typeIdx) {
-      callIndirectOp.emitOpError("callee signature not found in type section");
-      return false;
-    }
+    if (!typeIdx)
+      return op->emitOpError("callee signature not found in type section");
     emitTypeIndex(*typeIdx, /*isSigned=*/false);
     writer.writeByte(wc::DefaultTableIndex);
-    return true;
+    return success();
   }
-  return false;
+  return std::nullopt;
 }
 
-bool OpcodeEmitter::emitContTypeIndex(Operation *op, FlatSymbolRefAttr contType,
-                                      StringRef qualifier) {
+LogicalResult OpcodeEmitter::emitContTypeIndex(Operation *op,
+                                               FlatSymbolRefAttr contType,
+                                               StringRef qualifier) {
   auto contTypeIdx = indexSpace.tryGetContTypeIndex(contType.getValue());
-  if (!contTypeIdx) {
-    op->emitOpError("unknown ")
-        << qualifier << "wasmstack.type.cont symbol " << contType;
-    return false;
-  }
+  if (!contTypeIdx)
+    return op->emitOpError("unknown ")
+           << qualifier << "wasmstack.type.cont symbol " << contType;
   writer.writeULEB128(*contTypeIdx);
-  return true;
+  return success();
 }
 
-bool OpcodeEmitter::emitTagIndex(Operation *op, FlatSymbolRefAttr tag) {
+LogicalResult OpcodeEmitter::emitTagIndex(Operation *op,
+                                          FlatSymbolRefAttr tag) {
   auto tagIdx = indexSpace.tryGetTagIndex(tag.getValue());
-  if (!tagIdx) {
-    op->emitOpError("unknown wasmstack.tag symbol ") << tag;
-    return false;
-  }
+  if (!tagIdx)
+    return op->emitOpError("unknown wasmstack.tag symbol ") << tag;
   writer.writeULEB128(*tagIdx);
-  return true;
+  return success();
 }
 
-bool OpcodeEmitter::emitHandlerTable(Operation *op, ArrayAttr handlers) {
+LogicalResult OpcodeEmitter::emitHandlerTable(Operation *op,
+                                              ArrayAttr handlers) {
   writer.writeULEB128(handlers.size());
   for (Attribute handler : handlers) {
     auto onSwitch = dyn_cast<OnSwitchHandlerAttr>(handler);
     auto onLabel = dyn_cast<OnLabelHandlerAttr>(handler);
-    if (!onSwitch && !onLabel) {
-      op->emitError("handlers must contain #wasmstack.on_label or "
-                    "#wasmstack.on_switch attributes");
-      return false;
-    }
+    if (!onSwitch && !onLabel)
+      return op->emitError("handlers must contain #wasmstack.on_label or "
+                           "#wasmstack.on_switch attributes");
 
     FlatSymbolRefAttr tag = onSwitch ? onSwitch.getTag() : onLabel.getTag();
     auto tagIdx = indexSpace.tryGetTagIndex(tag.getValue());
-    if (!tagIdx) {
-      op->emitError("unknown handler tag symbol ") << tag;
-      return false;
-    }
+    if (!tagIdx)
+      return op->emitError("unknown handler tag symbol ") << tag;
     writer.writeULEB128(onSwitch ? wc::HandlerKind::OnSwitch
                                  : wc::HandlerKind::OnLabel);
     writer.writeULEB128(*tagIdx);
@@ -551,29 +543,27 @@ bool OpcodeEmitter::emitHandlerTable(Operation *op, ArrayAttr handlers) {
 
     StringRef label = onLabel.getLabel().getValue();
     auto labelDepth = resolveLabelDepth(label);
-    if (!labelDepth) {
-      op->emitError("handler label '")
-          << label << "' not found in active label stack";
-      return false;
-    }
+    if (!labelDepth)
+      return op->emitError("handler label '")
+             << label << "' not found in active label stack";
     writer.writeULEB128(*labelDepth);
   }
-  return true;
+  return success();
 }
 
-bool OpcodeEmitter::tryEmitStackSwitchingOp(Operation *op) {
+std::optional<LogicalResult>
+OpcodeEmitter::tryEmitStackSwitchingOp(Operation *op) {
   if (auto refFuncOp = dyn_cast<RefFuncOp>(op))
     return emitFunctionIndexOp(op, wc::Opcode::RefFunc,
                                refFuncOp.getFuncAttr().getValue());
 
   if (auto refNullOp = dyn_cast<RefNullOp>(op)) {
     writer.writeByte(wc::Opcode::RefNull);
-    if (succeeded(writeHeapType(writer, refNullOp.getType(), indexSpace)))
-      return true;
-    refNullOp.emitOpError(
-        "unsupported ref.null heap type for binary encoding: ")
-        << refNullOp.getType();
-    return false;
+    if (failed(writeHeapType(writer, refNullOp.getType(), indexSpace)))
+      return op->emitOpError(
+                 "unsupported ref.null heap type for binary encoding: ")
+             << refNullOp.getType();
+    return success();
   }
 
   if (auto contNewOp = dyn_cast<ContNewOp>(op)) {
@@ -582,8 +572,10 @@ bool OpcodeEmitter::tryEmitStackSwitchingOp(Operation *op) {
   }
   if (auto contBindOp = dyn_cast<ContBindOp>(op)) {
     writer.writeByte(wc::Opcode::ContBind);
-    return emitContTypeIndex(op, contBindOp.getSrcContTypeAttr(), "source ") &&
-           emitContTypeIndex(op, contBindOp.getDstContTypeAttr(),
+    if (failed(
+            emitContTypeIndex(op, contBindOp.getSrcContTypeAttr(), "source ")))
+      return failure();
+    return emitContTypeIndex(op, contBindOp.getDstContTypeAttr(),
                              "destination ");
   }
   if (auto suspendOp = dyn_cast<SuspendOp>(op)) {
@@ -592,22 +584,25 @@ bool OpcodeEmitter::tryEmitStackSwitchingOp(Operation *op) {
   }
   if (auto resumeOp = dyn_cast<ResumeOp>(op)) {
     writer.writeByte(wc::Opcode::Resume);
-    return emitContTypeIndex(op, resumeOp.getContTypeAttr()) &&
-           emitHandlerTable(op, resumeOp.getHandlers());
+    if (failed(emitContTypeIndex(op, resumeOp.getContTypeAttr())))
+      return failure();
+    return emitHandlerTable(op, resumeOp.getHandlers());
   }
   if (auto resumeThrowOp = dyn_cast<ResumeThrowOp>(op)) {
     // Current wasmstack.resume_throw IR shape has handler table but no explicit
     // throw-tag immediate; emit the handler-only form.
     writer.writeByte(wc::Opcode::ResumeThrowRef);
-    return emitContTypeIndex(op, resumeThrowOp.getContTypeAttr()) &&
-           emitHandlerTable(op, resumeThrowOp.getHandlers());
+    if (failed(emitContTypeIndex(op, resumeThrowOp.getContTypeAttr())))
+      return failure();
+    return emitHandlerTable(op, resumeThrowOp.getHandlers());
   }
   if (auto switchOp = dyn_cast<SwitchOp>(op)) {
     writer.writeByte(wc::Opcode::Switch);
-    return emitContTypeIndex(op, switchOp.getContTypeAttr()) &&
-           emitTagIndex(op, switchOp.getTagAttr());
+    if (failed(emitContTypeIndex(op, switchOp.getContTypeAttr())))
+      return failure();
+    return emitTagIndex(op, switchOp.getTagAttr());
   }
-  return false;
+  return std::nullopt;
 }
 
 LogicalResult mlir::wasmstack::emitExpression(Block &block,
