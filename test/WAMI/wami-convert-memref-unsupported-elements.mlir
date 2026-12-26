@@ -30,3 +30,8 @@ func.func @load_index(%m: memref<4xindex>, %i: index) -> index {
 // expected-error @+1 {{failed to legalize operation 'memref.global'}}
 memref.global @vectors : memref<4xvector<4xi32>> = uninitialized
 memref.global @next : memref<4xi32> = dense<[1, 2, 3, 4]>
+
+// -----
+
+// expected-error @+1 {{failed to legalize operation 'memref.global'}}
+memref.global "private" @defined_elsewhere : memref<4xi32>

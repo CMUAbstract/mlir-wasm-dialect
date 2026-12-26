@@ -160,6 +160,8 @@ struct GlobalOpLowering : public OpConversionPattern<memref::GlobalOp> {
   LogicalResult
   matchAndRewrite(memref::GlobalOp op, OpAdaptor adaptor,
                   ConversionPatternRewriter &rewriter) const override {
+    if (op.isExternal())
+      return rewriter.notifyMatchFailure(op, "cannot import a global");
     if (!staticSizeInBytes(op.getType(), /*alignment=*/1))
       return rewriter.notifyMatchFailure(op, "cannot compute memref size");
 
@@ -169,9 +171,8 @@ struct GlobalOpLowering : public OpConversionPattern<memref::GlobalOp> {
         rewriter.getI32IntegerAttr(baseAddressAnalysis.getBaseAddress(symName));
     std::string baseGlobal = baseAddressGlobalName(symName);
 
-    auto initialValue =
-        dyn_cast_or_null<ElementsAttr>(op.getInitialValueAttr());
-    if (!initialValue)
+    auto initialValue = dyn_cast<ElementsAttr>(op.getInitialValueAttr());
+    if (op.isUninitialized())
       initialValue = cast<ElementsAttr>(rewriter.getZeroAttr(
           memref::getTensorTypeFromMemRefType(op.getType())));
     DataOp::create(rewriter, loc, rewriter.getStringAttr(symName + "_data"),
