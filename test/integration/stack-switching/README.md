@@ -56,28 +56,29 @@ Notes:
 
 ## Run One Program (WAMI or LLVM)
 
-Use the helper script to run any coro MLIR program through either pipeline:
+Use `wami coro-run` to run any coro MLIR program through either pipeline:
 
 ```bash
 WIZARD_ENGINE_DIR=/path/to/wizard-engine \
-test/integration/stack-switching/run_coro_program.sh \
+uv run wami coro-run \
   --mode wami \
-  --input test/integration/stack-switching/coro-generator-loop-runtime.mlir \
+  --input test/integration/coro/coro-generator-loop-runtime.mlir \
   --expect-i32 0
 ```
 
 ```bash
 WIZARD_ENGINE_DIR=/path/to/wizard-engine \
-test/integration/stack-switching/run_coro_program.sh \
+uv run wami coro-run \
   --mode llvm \
-  --input test/integration/stack-switching/coro-generator-loop-runtime.mlir \
+  --input test/integration/coro/coro-generator-loop-runtime.mlir \
   --expect-i32 0
 ```
 
 Tips:
 
 - Add `--keep-tmp` to inspect intermediate artifacts.
-- Set `LLVM_BIN_DIR=/path/to/llvm/bin` to override LLVM tool resolution.
+- Set `LLVM_BIN_DIR=/path/to/llvm/bin` to override LLVM tool resolution
+  (default: the LLVM install behind `MLIR_DIR`, then `PATH`).
 
 ## Printing Debug Values
 

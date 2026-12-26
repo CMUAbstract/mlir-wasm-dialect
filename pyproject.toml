@@ -1,0 +1,40 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "mlir-wasm-dialect-tools"
+version = "0.1.0"
+description = "Compile, run and benchmark tooling for the MLIR WebAssembly dialect"
+readme = "README.md"
+requires-python = ">=3.13"
+dependencies = ["click>=8.1"]
+
+[project.optional-dependencies]
+test = ["pytest>=8.0"]
+plot = ["matplotlib", "numpy"]
+mcu = ["saleae==0.12.0", "logic2-automation"]
+
+[project.scripts]
+wami = "wami.cli:main"
+
+[tool.setuptools.package-dir]
+"" = "scripts"
+
+[tool.setuptools.packages.find]
+where = ["scripts"]
+include = ["wami*"]
+
+[tool.pytest.ini_options]
+testpaths = ["scripts/tests"]
+markers = [
+    "unit: Pure-function unit tests (no subprocess, no toolchain)",
+    "toolchain: Tests that need the built project and the LLVM/WASI toolchain",
+]
+
+[dependency-groups]
+dev = [
+    "ruff==0.9.4",
+    "pyright==1.1.414",
+    "mlir-wasm-dialect-tools[test,plot,mcu]",
+]

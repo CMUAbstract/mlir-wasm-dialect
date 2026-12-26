@@ -5,7 +5,7 @@ PolyBench benchmark suite on the Apollo4 Blue Plus device. It allows
 configuration of compilers, optimization levels, and evaluation setups.
 
 ## Key Features
-- Supports `--compiler=wami` and `--compiler=llvm` through `../../toolchain/run.sh`
+- Supports `--compiler=wami` and `--compiler=llvm` through `uv run wami run`
 - Configurable LLVM optimization levels (`-O0`, `-O1`, ...)
 - Configurable Binaryen optimization levels (`-O0`, `-O1`, ...)
 - Configurable AOT optimization levels (`0`, `1`, `2`, `3`)
@@ -65,7 +65,7 @@ configuration of compilers, optimization levels, and evaluation setups.
 
 ## Running the Benchmarks
 1. Setup virtualenv
-   - It is recommended to install [uv](https://docs.astral.sh/uv/) and run `uv sync` in this directory. Then prefix commands with `uv run`, or activate the venv with `source .venv/bin/activate`.
+   - Install [uv](https://docs.astral.sh/uv/). The generated commands call `uv run wami run`, which sets up the project environment in the repository root on first use. `measure.py` and the plotting scripts need that environment too: prefix them with `uv run`.
 2. Execute the command below to view generated benchmark commands:
 ```sh
 ./gencmds.py
@@ -83,7 +83,7 @@ configuration of compilers, optimization levels, and evaluation setups.
 - `--compiler=llvm` is the LLVM-based comparison baseline.
 - `--compiler=wami` uses the WAMI → WasmStack pipeline
   (`--wami-convert-all --convert-to-wasmstack --verify-wasmstack` + `wasm-emit`)
-  via `compile.sh`.
+  via `wami compile`.
 
 ## Caution
 Please manually verify that the Wasm files run successfully without errors (for

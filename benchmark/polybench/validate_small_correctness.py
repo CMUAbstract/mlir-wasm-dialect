@@ -27,7 +27,7 @@ from typing import Dict, List, Sequence
 
 ROOT_DIR = Path(__file__).resolve().parents[2]
 SMALL_DIR = ROOT_DIR / "benchmark" / "polybench" / "small"
-COMPILE_SCRIPT = ROOT_DIR / "toolchain" / "compile.sh"
+COMPILE_COMMAND = ["uv", "run", "wami", "compile"]
 EXECUTOR_DIR = ROOT_DIR / "toolchain" / "wasmtime-executor"
 EXECUTOR_BIN = EXECUTOR_DIR / "target" / "release" / "run_wasm_bin"
 DEFAULT_HASH_SEED = 14695981039346656037
@@ -85,7 +85,7 @@ def compile_wasm(
 ) -> Path:
     output_base = out_dir / f"{mlir_path.stem}-{compiler}"
     cmd: List[str] = [
-        str(COMPILE_SCRIPT),
+        *COMPILE_COMMAND,
         "-i",
         str(mlir_path),
         "-o",
@@ -166,12 +166,12 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--binaryen-opt-flags",
         default="",
-        help="Optional Binaryen optimization flags forwarded to compile.sh.",
+        help="Optional Binaryen optimization flags forwarded to `wami compile`.",
     )
     parser.add_argument(
         "--llvm-opt-flags",
         default="",
-        help="Optional LLVM optimization flags forwarded to compile.sh for --compiler=llvm.",
+        help="Optional LLVM optimization flags forwarded to `wami compile` for --compiler=llvm.",
     )
     parser.add_argument(
         "--wami-only",
@@ -189,9 +189,6 @@ def parse_args() -> argparse.Namespace:
 def main() -> int:
     args = parse_args()
 
-    if not COMPILE_SCRIPT.exists():
-        print(f"error: compile script not found: {COMPILE_SCRIPT}", file=sys.stderr)
-        return 2
     if not SMALL_DIR.is_dir():
         print(
             f"error: small benchmark directory not found: {SMALL_DIR}", file=sys.stderr
