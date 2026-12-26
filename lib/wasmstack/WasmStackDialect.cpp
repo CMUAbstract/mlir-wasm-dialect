@@ -1,5 +1,4 @@
-//===- WasmStackDialect.cpp - WasmStack dialect implementation ----*- C++
-//-*-===//
+//===- WasmStackDialect.cpp - WasmStack dialect -----------------*- C++ -*-===//
 //
 // This file is licensed under the Apache License v2.0 with LLVM Exceptions.
 // See https://llvm.org/LICENSE.txt for license information.
@@ -12,7 +11,6 @@
 #include "wasmstack/WasmStackAttrs.h"
 #include "wasmstack/WasmStackOps.h"
 #include "wasmstack/WasmStackTypes.h"
-#include "llvm/ADT/TypeSwitch.h"
 
 using namespace mlir;
 using namespace mlir::wasmstack;

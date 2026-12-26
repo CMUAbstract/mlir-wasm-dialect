@@ -17,7 +17,6 @@
 using namespace mlir;
 using namespace mlir::wasmstack;
 
-// Include generated interface implementations
 #include "wasmstack/WasmStackInterfaces.cpp.inc"
 
 #define GET_OP_CLASSES
@@ -34,7 +33,6 @@ ParseResult FuncOp::parse(OpAsmParser &parser, OperationState &result) {
                              result.attributes))
     return failure();
 
-  // Parse the function type
   FunctionType fnType;
   if (parser.parseColonType(fnType))
     return failure();
@@ -42,25 +40,20 @@ ParseResult FuncOp::parse(OpAsmParser &parser, OperationState &result) {
   result.addAttribute(FuncOp::getFuncTypeAttrName(result.name),
                       TypeAttr::get(fnType));
 
-  // Parse optional export attribute
   if (succeeded(parser.parseOptionalKeyword("export"))) {
     StringAttr exportName;
     if (parser.parseLParen() || parser.parseAttribute(exportName) ||
         parser.parseRParen())
       return failure();
-    result.addAttribute("export_name", exportName);
+    result.addAttribute(getExportNameAttrName(result.name), exportName);
   }
 
-  // Parse optional attributes
   if (parser.parseOptionalAttrDictWithKeyword(result.attributes))
     return failure();
 
-  // Parse the body region
   auto *body = result.addRegion();
   if (parser.parseRegion(*body))
     return failure();
-
-  // Ensure single block
   if (body->empty())
     body->emplaceBlock();
 
@@ -72,51 +65,33 @@ void FuncOp::print(OpAsmPrinter &p) {
   p.printSymbolName(getSymName());
   p << " : " << getFuncType();
 
-  if (auto exportName = getExportNameAttr()) {
+  if (auto exportName = getExportNameAttr())
     p << " export(" << exportName << ")";
-  }
 
   p.printOptionalAttrDictWithKeyword(
       (*this)->getAttrs(),
-      {getFuncTypeAttrName(), getSymNameAttrName(), "export_name"});
+      {getFuncTypeAttrName(), getSymNameAttrName(), getExportNameAttrName()});
 
   p << ' ';
   p.printRegion(getBody(), /*printEntryBlockArgs=*/false,
                 /*printBlockTerminators=*/true);
 }
 
-LogicalResult FuncOp::verify() {
-  // Verify the function body is not empty (has at least one block)
-  if (getBody().empty())
-    return emitOpError("expected non-empty function body");
-
-  return success();
-}
-
 //===----------------------------------------------------------------------===//
 // GlobalOp
 //===----------------------------------------------------------------------===//
 
-/// Helper to check if a type is a valid WebAssembly type.
-static bool isValidWasmType(Type type) {
-  // Value types: i32, i64, f32, f64
-  if (type.isSignlessInteger(32) || type.isSignlessInteger(64))
-    return true;
-  if (isa<Float32Type, Float64Type>(type))
-    return true;
-  // Reference types: funcref, contref, externref
-  if (isa<FuncRefType, ContRefType, ContRefNonNullType, ExternRefType>(type))
-    return true;
-  return false;
+static bool isWasmValueOrRefType(Type type) {
+  return type.isSignlessInteger(32) || type.isSignlessInteger(64) ||
+         isa<Float32Type, Float64Type, FuncRefType, ContRefType,
+             ContRefNonNullType, ExternRefType>(type);
 }
 
 LogicalResult GlobalOp::verify() {
-  Type globalType = getType();
-  if (!isValidWasmType(globalType)) {
+  if (!isWasmValueOrRefType(getType()))
     return emitOpError("global type must be a valid WebAssembly type "
                        "(i32, i64, f32, f64, or reference type), but got ")
-           << globalType;
-  }
+           << getType();
   return success();
 }
 
@@ -125,11 +100,9 @@ LogicalResult GlobalOp::verify() {
 //===----------------------------------------------------------------------===//
 
 LogicalResult RefNullOp::verify() {
-  Type type = getType();
-  if (!isa<FuncRefType, ContRefType, ExternRefType>(type)) {
+  if (!isa<FuncRefType, ContRefType, ExternRefType>(getType()))
     return emitOpError("ref.null expects nullable reference type, got ")
-           << type;
-  }
+           << getType();
   return success();
 }
 
@@ -138,164 +111,59 @@ LogicalResult RefNullOp::verify() {
 //===----------------------------------------------------------------------===//
 
 LogicalResult TypeContOp::verify() {
-  auto funcTypeRef = (*this)->getAttrOfType<FlatSymbolRefAttr>("func_type");
-  if (!funcTypeRef)
-    return emitOpError("missing 'func_type' attribute");
-
-  auto typeFunc =
-      SymbolTable::lookupNearestSymbolFrom<TypeFuncOp>(*this, funcTypeRef);
-  if (!typeFunc)
-    return emitOpError("unknown wasmstack.type.func symbol ") << funcTypeRef;
-
+  if (!SymbolTable::lookupNearestSymbolFrom<TypeFuncOp>(*this,
+                                                        getFuncTypeAttr()))
+    return emitOpError("unknown wasmstack.type.func symbol ")
+           << getFuncTypeAttr();
   return success();
 }
 
 //===----------------------------------------------------------------------===//
-// BlockOp
+// BrOp and BrIfOp
 //===----------------------------------------------------------------------===//
 
-LogicalResult BlockOp::verify() {
-  // Verify the body is not empty
-  if (getBody().empty())
-    return emitOpError("expected non-empty block body");
-  return success();
+/// The label `op` defines as a branch target, if any.
+static std::optional<StringRef> getDefinedLabel(Operation *op) {
+  if (auto block = dyn_cast<BlockOp>(op))
+    return block.getLabel();
+  if (auto loop = dyn_cast<LoopOp>(op))
+    return loop.getLabel();
+  if (auto ifOp = dyn_cast<IfOp>(op))
+    return ifOp.getLabel();
+  return std::nullopt;
 }
 
-StringRef BlockOp::getLabelName() { return getLabel(); }
-
-// isLoop() has default implementation (false) in interface
-
-TypeRange BlockOp::getBranchResultTypes() {
-  // TODO(Phase 4): Implement properly when stack verification is added.
-  // Challenge: TypeArrayAttr stores ArrayAttr of TypeAttr, but TypeRange
-  // needs a view over Type values. Converting requires caching or
-  // restructuring how result types are stored.
-  // For now, return empty - stack verification not yet implemented.
-  return TypeRange();
-}
-
-//===----------------------------------------------------------------------===//
-// LoopOp
-//===----------------------------------------------------------------------===//
-
-LogicalResult LoopOp::verify() {
-  // Verify the body is not empty
-  if (getBody().empty())
-    return emitOpError("expected non-empty loop body");
-  return success();
-}
-
-StringRef LoopOp::getLabelName() { return getLabel(); }
-
-bool LoopOp::isLoop() { return true; }
-
-TypeRange LoopOp::getBranchResultTypes() {
-  // Loop branches restart from beginning, so no values passed
-  return TypeRange();
-}
-
-//===----------------------------------------------------------------------===//
-// IfOp
-//===----------------------------------------------------------------------===//
-
-StringRef IfOp::getLabelName() {
-  if (auto label = getLabel())
-    return *label;
-  return {};
-}
-
-TypeRange IfOp::getBranchResultTypes() {
-  // TODO(Phase 4): Implement properly when stack verification is added.
-  // See BlockOp::getBranchResultTypes() for details.
-  return TypeRange();
-}
-
-//===----------------------------------------------------------------------===//
-// Branch Target Verification (shared by BrOp, BrIfOp)
-//===----------------------------------------------------------------------===//
-
-/// Verifies that a branch target label exists in an ancestor control frame.
-/// Returns success if found, failure with appropriate error otherwise.
 static LogicalResult verifyBranchTarget(Operation *op, StringRef targetName) {
-  Operation *parent = op->getParentOp();
-
-  while (parent) {
-    if (auto block = dyn_cast<BlockOp>(parent)) {
-      if (block.getLabel() == targetName)
-        return success();
-    } else if (auto loop = dyn_cast<LoopOp>(parent)) {
-      if (loop.getLabel() == targetName)
-        return success();
-    } else if (auto ifOp = dyn_cast<IfOp>(parent)) {
-      auto label = ifOp.getLabel();
-      if (label.has_value() && label.value() == targetName)
-        return success();
-    }
-    if (isa<FuncOp>(parent)) {
-      // Reached function boundary without finding target
-      break;
-    }
-    parent = parent->getParentOp();
-  }
+  for (Operation *ancestor = op->getParentOp();
+       ancestor && !isa<FuncOp>(ancestor); ancestor = ancestor->getParentOp())
+    if (getDefinedLabel(ancestor) == targetName)
+      return success();
 
   return op->emitOpError("branch target '")
          << targetName << "' not found in enclosing block/loop/if";
 }
 
-//===----------------------------------------------------------------------===//
-// BrOp
-//===----------------------------------------------------------------------===//
-
 LogicalResult BrOp::verify() {
   return verifyBranchTarget(getOperation(), getTargetAttr().getValue());
 }
-
-//===----------------------------------------------------------------------===//
-// BrIfOp
-//===----------------------------------------------------------------------===//
 
 LogicalResult BrIfOp::verify() {
   return verifyBranchTarget(getOperation(), getTargetAttr().getValue());
 }
 
 //===----------------------------------------------------------------------===//
-// ContBindOp
-//===----------------------------------------------------------------------===//
-
-unsigned ContBindOp::getStackInputs() {
-  auto srcCont = SymbolTable::lookupNearestSymbolFrom<TypeContOp>(
-      *this, getSrcContTypeAttr());
-  auto dstCont = SymbolTable::lookupNearestSymbolFrom<TypeContOp>(
-      *this, getDstContTypeAttr());
-  if (!srcCont || !dstCont)
-    return 1; // keep verifier-compatible fallback
-
-  auto srcFunc = SymbolTable::lookupNearestSymbolFrom<TypeFuncOp>(
-      *this, srcCont.getFuncTypeAttr());
-  auto dstFunc = SymbolTable::lookupNearestSymbolFrom<TypeFuncOp>(
-      *this, dstCont.getFuncTypeAttr());
-  if (!srcFunc || !dstFunc)
-    return 1;
-
-  FunctionType srcSig = srcFunc.getType();
-  FunctionType dstSig = dstFunc.getType();
-  if (srcSig.getNumInputs() < dstSig.getNumInputs())
-    return 1;
-
-  return 1 + (srcSig.getNumInputs() - dstSig.getNumInputs());
-}
-
-//===----------------------------------------------------------------------===//
 // Resume-Like Operations
 //===----------------------------------------------------------------------===//
 
+static constexpr StringLiteral contTypeAttrName = "cont_type";
+static constexpr StringLiteral handlersAttrName = "handlers";
+
 static ParseResult parseResumeLike(OpAsmParser &parser,
                                    OperationState &result) {
-  // Parse continuation type reference
   FlatSymbolRefAttr contType;
   if (parser.parseAttribute(contType))
     return failure();
-  result.addAttribute("cont_type", contType);
+  result.addAttribute(contTypeAttrName, contType);
 
   // Parse optional handlers: (tag -> label_or_switch, ...)
   SmallVector<Attribute> handlers;
@@ -321,14 +189,9 @@ static ParseResult parseResumeLike(OpAsmParser &parser,
     if (parser.parseRParen())
       return failure();
   }
-  result.addAttribute("handlers",
+  result.addAttribute(handlersAttrName,
                       ArrayAttr::get(parser.getContext(), handlers));
-
-  // Parse optional attributes
-  if (parser.parseOptionalAttrDict(result.attributes))
-    return failure();
-
-  return success();
+  return parser.parseOptionalAttrDict(result.attributes);
 }
 
 static void printResumeLike(OpAsmPrinter &p, Operation *op,
@@ -356,17 +219,16 @@ static void printResumeLike(OpAsmPrinter &p, Operation *op,
     p << ")";
   }
 
-  p.printOptionalAttrDict(op->getAttrs(), {"cont_type", "handlers"});
+  p.printOptionalAttrDict(op->getAttrs(), {contTypeAttrName, handlersAttrName});
 }
 
 static LogicalResult verifyResumeHandlers(Operation *op, ArrayAttr handlers) {
-  for (auto handler : handlers) {
-    if (isa<OnLabelHandlerAttr, OnSwitchHandlerAttr>(handler))
-      continue;
+  if (!llvm::all_of(handlers, [](Attribute handler) {
+        return isa<OnLabelHandlerAttr, OnSwitchHandlerAttr>(handler);
+      }))
     return op->emitOpError(
         "handlers must contain #wasmstack.on_label or #wasmstack.on_switch "
         "attributes");
-  }
   return success();
 }
 

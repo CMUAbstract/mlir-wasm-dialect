@@ -24,25 +24,6 @@ class WasmStack_Type<string name, string typeMnemonic, list<Trait> traits = []>
 }
 
 //===----------------------------------------------------------------------===//
-// Value Type Constraints (reuse MLIR builtins)
-//===----------------------------------------------------------------------===//
-
-def WasmStack_I32 : Type<CPred<"$_self.isSignlessInteger(32)">, "i32">;
-def WasmStack_I64 : Type<CPred<"$_self.isSignlessInteger(64)">, "i64">;
-def WasmStack_F32 : Type<CPred<"$_self.isa<::mlir::Float32Type>()">, "f32">;
-def WasmStack_F64 : Type<CPred<"$_self.isa<::mlir::Float64Type>()">, "f64">;
-
-def WasmStack_ValueType : AnyTypeOf<[WasmStack_I32, WasmStack_I64,
-                                     WasmStack_F32, WasmStack_F64],
-                                    "wasm value type">;
-
-def WasmStack_IntegerType : AnyTypeOf<[WasmStack_I32, WasmStack_I64],
-                                      "wasm integer type">;
-
-def WasmStack_FloatType : AnyTypeOf<[WasmStack_F32, WasmStack_F64],
-                                    "wasm float type">;
-
-//===----------------------------------------------------------------------===//
 // Reference Types (custom types for Wasm-specific semantics)
 //===----------------------------------------------------------------------===//
 
@@ -82,18 +63,5 @@ def WasmStack_ExternRefType : WasmStack_Type<"ExternRef", "externref"> {
         Represents an opaque reference to an external object.
     }];
 }
-
-//===----------------------------------------------------------------------===//
-// Aggregate Type Constraints
-//===----------------------------------------------------------------------===//
-
-def WasmStack_RefType : AnyTypeOf<[WasmStack_FuncRefType,
-                                   WasmStack_ContRefType,
-                                   WasmStack_ContRefNonNullType,
-                                   WasmStack_ExternRefType],
-                                  "wasm reference type">;
-
-def WasmStack_AnyType : AnyTypeOf<[WasmStack_ValueType, WasmStack_RefType],
-                                  "any wasm type">;
 
 #endif // WASMSTACK_TYPES

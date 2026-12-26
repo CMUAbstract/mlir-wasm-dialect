@@ -25,7 +25,7 @@ include "mlir/Interfaces/CallInterfaces.td"
 // to prevent unwanted transformations by standard MLIR passes.
 class WasmStack_Op<string mnemonic, list<Trait> traits = []>
     : Op<WasmStack_Dialect, mnemonic,
-         !listconcat([DeclareOpInterfaceMethods<StackEffectOpInterface>], traits)>;
+         !listconcat([StackEffectOpInterface], traits)>;
 
 // Module-level symbol ops in this dialect carry no `sym_visibility` attribute:
 // they are always public. Upstream's Symbol interface no longer provides
@@ -41,73 +41,45 @@ defvar PublicSymbolDecls = [{
     }
 }];
 
-// Base class for binary arithmetic operations (2 inputs, 1 output)
+// C++ expressions for the types an op pops or pushes; StackT is the type the
+// op is annotated with.
+defvar StackT = "getType()";
+defvar StackI32 = "::mlir::IntegerType::get(getContext(), 32)";
+defvar StackI64 = "::mlir::IntegerType::get(getContext(), 64)";
+defvar StackF32 = "::mlir::Float32Type::get(getContext())";
+defvar StackF64 = "::mlir::Float64Type::get(getContext())";
+
+// An op that pops and pushes a fixed list of types. Both lists are ordered
+// bottom to top: the last entry is the top of the stack.
+class WasmStack_FixedEffectOp<string mnemonic, list<string> pops,
+                              list<string> pushes, list<Trait> traits = []>
+    : WasmStack_Op<mnemonic, traits> {
+  let extraClassDeclaration =
+      "::llvm::SmallVector<::mlir::Type> getStackInputTypes() { return {"
+      # !interleave(pops, ", ") # "}; }\n"
+      # "::llvm::SmallVector<::mlir::Type> getStackOutputTypes() { return {"
+      # !interleave(pushes, ", ") # "}; }";
+}
+
+// A fixed-effect op annotated with the single type it operates on.
+class WasmStack_TypedOp<string mnemonic, list<string> pops,
+                        list<string> pushes, list<Trait> traits = []>
+    : WasmStack_FixedEffectOp<mnemonic, pops, pushes, traits> {
+  let arguments = (ins TypeAttr:$type);
+  let assemblyFormat = "`:` $type attr-dict";
+}
+
 class WasmStack_BinaryOp<string mnemonic, list<Trait> traits = []>
-    : WasmStack_Op<mnemonic, traits> {
-  let arguments = (ins TypeAttr:$type);
-  let assemblyFormat = "`:` $type attr-dict";
-  let extraClassDeclaration = [{
-    unsigned getStackInputs() { return 2; }
-    unsigned getStackOutputs() { return 1; }
-    ::llvm::SmallVector<::mlir::Type> getStackInputTypes() {
-      return {getType(), getType()};
-    }
-    ::llvm::SmallVector<::mlir::Type> getStackOutputTypes() {
-      return {getType()};
-    }
-  }];
-}
+    : WasmStack_TypedOp<mnemonic, [StackT, StackT], [StackT], traits>;
 
-// Base class for unary operations (1 input, 1 output)
 class WasmStack_UnaryOp<string mnemonic, list<Trait> traits = []>
-    : WasmStack_Op<mnemonic, traits> {
-  let arguments = (ins TypeAttr:$type);
-  let assemblyFormat = "`:` $type attr-dict";
-  let extraClassDeclaration = [{
-    unsigned getStackInputs() { return 1; }
-    unsigned getStackOutputs() { return 1; }
-    ::llvm::SmallVector<::mlir::Type> getStackInputTypes() {
-      return {getType()};
-    }
-    ::llvm::SmallVector<::mlir::Type> getStackOutputTypes() {
-      return {getType()};
-    }
-  }];
-}
+    : WasmStack_TypedOp<mnemonic, [StackT], [StackT], traits>;
 
-// Base class for comparison operations (2 inputs, 1 i32 output)
 class WasmStack_CompareOp<string mnemonic, list<Trait> traits = []>
-    : WasmStack_Op<mnemonic, traits> {
-  let arguments = (ins TypeAttr:$type);
-  let assemblyFormat = "`:` $type attr-dict";
-  let extraClassDeclaration = [{
-    unsigned getStackInputs() { return 2; }
-    unsigned getStackOutputs() { return 1; }
-    ::llvm::SmallVector<::mlir::Type> getStackInputTypes() {
-      return {getType(), getType()};
-    }
-    ::llvm::SmallVector<::mlir::Type> getStackOutputTypes() {
-      return {::mlir::IntegerType::get(getContext(), 32)};
-    }
-  }];
-}
+    : WasmStack_TypedOp<mnemonic, [StackT, StackT], [StackI32], traits>;
 
-// Base class for test operations (1 input, 1 i32 output)
 class WasmStack_TestOp<string mnemonic, list<Trait> traits = []>
-    : WasmStack_Op<mnemonic, traits> {
-  let arguments = (ins TypeAttr:$type);
-  let assemblyFormat = "`:` $type attr-dict";
-  let extraClassDeclaration = [{
-    unsigned getStackInputs() { return 1; }
-    unsigned getStackOutputs() { return 1; }
-    ::llvm::SmallVector<::mlir::Type> getStackInputTypes() {
-      return {getType()};
-    }
-    ::llvm::SmallVector<::mlir::Type> getStackOutputTypes() {
-      return {::mlir::IntegerType::get(getContext(), 32)};
-    }
-  }];
-}
+    : WasmStack_TypedOp<mnemonic, [StackT], [StackI32], traits>;
 
 //===----------------------------------------------------------------------===//
 // Module Structure Operations
@@ -128,11 +100,6 @@ def WasmStack_ModuleOp : WasmStack_Op<"module", [
   let regions = (region SizedRegion<1>:$body);
 
   let assemblyFormat = "($sym_name^)? attr-dict-with-keyword $body";
-
-  let extraClassDeclaration = [{
-    unsigned getStackInputs() { return 0; }
-    unsigned getStackOutputs() { return 0; }
-  }];
 }
 
 def WasmStack_FuncOp : WasmStack_Op<"func", [
@@ -156,26 +123,7 @@ def WasmStack_FuncOp : WasmStack_Op<"func", [
 
   let hasCustomAssemblyFormat = 1;
 
-  let extraClassDeclaration = PublicSymbolDecls # [{
-    unsigned getStackInputs() { return 0; }
-    unsigned getStackOutputs() { return 0; }
-
-    // Helper methods
-    ::mlir::TypeRange getArgumentTypes() {
-      return getFuncType().getInputs();
-    }
-    ::mlir::TypeRange getResultTypes() {
-      return getFuncType().getResults();
-    }
-    unsigned getNumArguments() {
-      return getFuncType().getNumInputs();
-    }
-    unsigned getNumResults() {
-      return getFuncType().getNumResults();
-    }
-  }];
-
-  let hasVerifier = 1;
+  let extraClassDeclaration = PublicSymbolDecls;
 }
 
 def WasmStack_FuncImportOp : WasmStack_Op<"import_func", [SymbolName, Symbol]> {
@@ -195,24 +143,7 @@ def WasmStack_FuncImportOp : WasmStack_Op<"import_func", [SymbolName, Symbol]> {
 
   let assemblyFormat = "$import_name `from` $module_name `as` $sym_name `:` $func_type attr-dict";
 
-  let extraClassDeclaration = PublicSymbolDecls # [{
-    unsigned getStackInputs() { return 0; }
-    unsigned getStackOutputs() { return 0; }
-
-    // Helper methods
-    ::mlir::TypeRange getArgumentTypes() {
-      return getFuncType().getInputs();
-    }
-    ::mlir::TypeRange getResultTypes() {
-      return getFuncType().getResults();
-    }
-    unsigned getNumArguments() {
-      return getFuncType().getNumInputs();
-    }
-    unsigned getNumResults() {
-      return getFuncType().getNumResults();
-    }
-  }];
+  let extraClassDeclaration = PublicSymbolDecls;
 }
 
 def WasmStack_MemoryOp : WasmStack_Op<"memory", [SymbolName, Symbol]> {
@@ -231,10 +162,7 @@ def WasmStack_MemoryOp : WasmStack_Op<"memory", [SymbolName, Symbol]> {
 
   let assemblyFormat = "$sym_name `min` `=` $min_pages (`max` `=` $max_pages^)? (`export` $export_name^)? attr-dict";
 
-  let extraClassDeclaration = PublicSymbolDecls # [{
-    unsigned getStackInputs() { return 0; }
-    unsigned getStackOutputs() { return 0; }
-  }];
+  let extraClassDeclaration = PublicSymbolDecls;
 }
 
 def WasmStack_GlobalOp : WasmStack_Op<"global", [
@@ -261,10 +189,7 @@ def WasmStack_GlobalOp : WasmStack_Op<"global", [
 
   let hasVerifier = 1;
 
-  let extraClassDeclaration = PublicSymbolDecls # [{
-    unsigned getStackInputs() { return 0; }
-    unsigned getStackOutputs() { return 0; }
-  }];
+  let extraClassDeclaration = PublicSymbolDecls;
 }
 
 def WasmStack_DataOp : WasmStack_Op<"data"> {
@@ -280,11 +205,6 @@ def WasmStack_DataOp : WasmStack_Op<"data"> {
   );
 
   let assemblyFormat = "$memory `offset` `=` $offset $data attr-dict";
-
-  let extraClassDeclaration = [{
-    unsigned getStackInputs() { return 0; }
-    unsigned getStackOutputs() { return 0; }
-  }];
 }
 
 //===----------------------------------------------------------------------===//
@@ -304,14 +224,9 @@ def WasmStack_LocalOp : WasmStack_Op<"local"> {
   );
 
   let assemblyFormat = "$index `:` $type attr-dict";
-
-  let extraClassDeclaration = [{
-    unsigned getStackInputs() { return 0; }
-    unsigned getStackOutputs() { return 0; }
-  }];
 }
 
-def WasmStack_LocalGetOp : WasmStack_Op<"local.get"> {
+def WasmStack_LocalGetOp : WasmStack_FixedEffectOp<"local.get", [], [StackT]> {
   let summary = "Get local variable value";
   let description = [{
     Pushes the value of the local variable at the given index onto the stack.
@@ -319,17 +234,9 @@ def WasmStack_LocalGetOp : WasmStack_Op<"local.get"> {
 
   let arguments = (ins I32Attr:$index, TypeAttr:$type);
   let assemblyFormat = "$index `:` $type attr-dict";
-
-  let extraClassDeclaration = [{
-    unsigned getStackInputs() { return 0; }
-    unsigned getStackOutputs() { return 1; }
-    ::llvm::SmallVector<::mlir::Type> getStackOutputTypes() {
-      return {getType()};
-    }
-  }];
 }
 
-def WasmStack_LocalSetOp : WasmStack_Op<"local.set"> {
+def WasmStack_LocalSetOp : WasmStack_FixedEffectOp<"local.set", [StackT], []> {
   let summary = "Set local variable value";
   let description = [{
     Pops a value from the stack and stores it in the local variable at the
@@ -338,17 +245,10 @@ def WasmStack_LocalSetOp : WasmStack_Op<"local.set"> {
 
   let arguments = (ins I32Attr:$index, TypeAttr:$type);
   let assemblyFormat = "$index `:` $type attr-dict";
-
-  let extraClassDeclaration = [{
-    unsigned getStackInputs() { return 1; }
-    unsigned getStackOutputs() { return 0; }
-    ::llvm::SmallVector<::mlir::Type> getStackInputTypes() {
-      return {getType()};
-    }
-  }];
 }
 
-def WasmStack_LocalTeeOp : WasmStack_Op<"local.tee"> {
+def WasmStack_LocalTeeOp
+    : WasmStack_FixedEffectOp<"local.tee", [StackT], [StackT]> {
   let summary = "Set local and return value";
   let description = [{
     Pops a value, stores it in the local variable, and pushes it back.
@@ -357,105 +257,52 @@ def WasmStack_LocalTeeOp : WasmStack_Op<"local.tee"> {
 
   let arguments = (ins I32Attr:$index, TypeAttr:$type);
   let assemblyFormat = "$index `:` $type attr-dict";
-
-  let extraClassDeclaration = [{
-    unsigned getStackInputs() { return 1; }
-    unsigned getStackOutputs() { return 1; }
-    ::llvm::SmallVector<::mlir::Type> getStackInputTypes() {
-      return {getType()};
-    }
-    ::llvm::SmallVector<::mlir::Type> getStackOutputTypes() {
-      return {getType()};
-    }
-  }];
 }
 
-def WasmStack_GlobalGetOp : WasmStack_Op<"global.get"> {
+def WasmStack_GlobalGetOp
+    : WasmStack_FixedEffectOp<"global.get", [], [StackT]> {
   let summary = "Get global variable value";
   let arguments = (ins FlatSymbolRefAttr:$global, TypeAttr:$type);
   let assemblyFormat = "$global `:` $type attr-dict";
-
-  let extraClassDeclaration = [{
-    unsigned getStackInputs() { return 0; }
-    unsigned getStackOutputs() { return 1; }
-    ::llvm::SmallVector<::mlir::Type> getStackOutputTypes() {
-      return {getType()};
-    }
-  }];
 }
 
-def WasmStack_GlobalSetOp : WasmStack_Op<"global.set"> {
+def WasmStack_GlobalSetOp
+    : WasmStack_FixedEffectOp<"global.set", [StackT], []> {
   let summary = "Set global variable value";
   let arguments = (ins FlatSymbolRefAttr:$global, TypeAttr:$type);
   let assemblyFormat = "$global `:` $type attr-dict";
-
-  let extraClassDeclaration = [{
-    unsigned getStackInputs() { return 1; }
-    unsigned getStackOutputs() { return 0; }
-    ::llvm::SmallVector<::mlir::Type> getStackInputTypes() {
-      return {getType()};
-    }
-  }];
 }
 
 //===----------------------------------------------------------------------===//
 // Constant Operations
 //===----------------------------------------------------------------------===//
 
-def WasmStack_I32ConstOp : WasmStack_Op<"i32.const"> {
+def WasmStack_I32ConstOp
+    : WasmStack_FixedEffectOp<"i32.const", [], [StackI32]> {
   let summary = "Push i32 constant";
   let arguments = (ins I32Attr:$value);
   let assemblyFormat = "$value attr-dict";
-
-  let extraClassDeclaration = [{
-    unsigned getStackInputs() { return 0; }
-    unsigned getStackOutputs() { return 1; }
-    ::llvm::SmallVector<::mlir::Type> getStackOutputTypes() {
-      return {::mlir::IntegerType::get(getContext(), 32)};
-    }
-  }];
 }
 
-def WasmStack_I64ConstOp : WasmStack_Op<"i64.const"> {
+def WasmStack_I64ConstOp
+    : WasmStack_FixedEffectOp<"i64.const", [], [StackI64]> {
   let summary = "Push i64 constant";
   let arguments = (ins I64Attr:$value);
   let assemblyFormat = "$value attr-dict";
-
-  let extraClassDeclaration = [{
-    unsigned getStackInputs() { return 0; }
-    unsigned getStackOutputs() { return 1; }
-    ::llvm::SmallVector<::mlir::Type> getStackOutputTypes() {
-      return {::mlir::IntegerType::get(getContext(), 64)};
-    }
-  }];
 }
 
-def WasmStack_F32ConstOp : WasmStack_Op<"f32.const"> {
+def WasmStack_F32ConstOp
+    : WasmStack_FixedEffectOp<"f32.const", [], [StackF32]> {
   let summary = "Push f32 constant";
   let arguments = (ins F32Attr:$value);
   let assemblyFormat = "$value attr-dict";
-
-  let extraClassDeclaration = [{
-    unsigned getStackInputs() { return 0; }
-    unsigned getStackOutputs() { return 1; }
-    ::llvm::SmallVector<::mlir::Type> getStackOutputTypes() {
-      return {::mlir::Float32Type::get(getContext())};
-    }
-  }];
 }
 
-def WasmStack_F64ConstOp : WasmStack_Op<"f64.const"> {
+def WasmStack_F64ConstOp
+    : WasmStack_FixedEffectOp<"f64.const", [], [StackF64]> {
   let summary = "Push f64 constant";
   let arguments = (ins F64Attr:$value);
   let assemblyFormat = "$value attr-dict";
-
-  let extraClassDeclaration = [{
-    unsigned getStackInputs() { return 0; }
-    unsigned getStackOutputs() { return 1; }
-    ::llvm::SmallVector<::mlir::Type> getStackOutputTypes() {
-      return {::mlir::Float64Type::get(getContext())};
-    }
-  }];
 }
 
 //===----------------------------------------------------------------------===//
@@ -652,20 +499,8 @@ def WasmStack_FGeOp : WasmStack_CompareOp<"ge"> {
 // Control Flow Operations
 //===----------------------------------------------------------------------===//
 
-def WasmStack_BlockOp : WasmStack_Op<"block", [
-    SingleBlock,
-    NoTerminator,
-    DeclareOpInterfaceMethods<WasmLabelOpInterface>
-]> {
-  let summary = "Structured block";
-  let description = [{
-    A structured control flow block. Branch targets exit to the end of the block.
-    Uses symbolic labels for readable IR; the emitter computes depth indices.
-
-    Supports WebAssembly multi-value: blocks can have input parameters (consumed
-    from stack when entering) and result types (left on stack when exiting).
-  }];
-
+class WasmStack_BlockLikeOp<string mnemonic>
+    : WasmStack_Op<mnemonic, [SingleBlock, NoTerminator]> {
   let arguments = (ins
     SymbolNameAttr:$label,
     TypeArrayAttr:$param_types,
@@ -674,27 +509,20 @@ def WasmStack_BlockOp : WasmStack_Op<"block", [
   let regions = (region SizedRegion<1>:$body);
 
   let assemblyFormat = "$label `:` `(` $param_types `)` `->` $result_types attr-dict-with-keyword $body";
+}
 
-  let hasVerifier = 1;
+def WasmStack_BlockOp : WasmStack_BlockLikeOp<"block"> {
+  let summary = "Structured block";
+  let description = [{
+    A structured control flow block. Branch targets exit to the end of the block.
+    Uses symbolic labels for readable IR; the emitter computes depth indices.
 
-  let extraClassDeclaration = [{
-    unsigned getStackInputs() { return getParamTypes().size(); }
-    unsigned getStackOutputs() { return getResultTypes().size(); }
-    ::llvm::SmallVector<::mlir::Type> getStackInputTypes() {
-      ::llvm::SmallVector<::mlir::Type> types;
-      for (auto attr : getParamTypes()) {
-        types.push_back(::mlir::cast<::mlir::TypeAttr>(attr).getValue());
-      }
-      return types;
-    }
+    Supports WebAssembly multi-value: blocks can have input parameters (consumed
+    from stack when entering) and result types (left on stack when exiting).
   }];
 }
 
-def WasmStack_LoopOp : WasmStack_Op<"loop", [
-    SingleBlock,
-    NoTerminator,
-    DeclareOpInterfaceMethods<WasmLabelOpInterface, ["isLoop"]>
-]> {
+def WasmStack_LoopOp : WasmStack_BlockLikeOp<"loop"> {
   let summary = "Structured loop";
   let description = [{
     A structured loop block. Branch targets jump to the start of the loop.
@@ -704,35 +532,11 @@ def WasmStack_LoopOp : WasmStack_Op<"loop", [
     from stack when entering) and result types (left on stack when exiting).
     Note: When branching to a loop, the branch provides values matching param_types.
   }];
-
-  let arguments = (ins
-    SymbolNameAttr:$label,
-    TypeArrayAttr:$param_types,
-    TypeArrayAttr:$result_types
-  );
-  let regions = (region SizedRegion<1>:$body);
-
-  let assemblyFormat = "$label `:` `(` $param_types `)` `->` $result_types attr-dict-with-keyword $body";
-
-  let hasVerifier = 1;
-
-  let extraClassDeclaration = [{
-    unsigned getStackInputs() { return getParamTypes().size(); }
-    unsigned getStackOutputs() { return getResultTypes().size(); }
-    ::llvm::SmallVector<::mlir::Type> getStackInputTypes() {
-      ::llvm::SmallVector<::mlir::Type> types;
-      for (auto attr : getParamTypes()) {
-        types.push_back(::mlir::cast<::mlir::TypeAttr>(attr).getValue());
-      }
-      return types;
-    }
-  }];
 }
 
 def WasmStack_IfOp : WasmStack_Op<"if", [
     SingleBlock,
-    NoTerminator,
-    DeclareOpInterfaceMethods<WasmLabelOpInterface>
+    NoTerminator
 ]> {
   let summary = "Conditional block";
   let description = [{
@@ -752,61 +556,29 @@ def WasmStack_IfOp : WasmStack_Op<"if", [
   let regions = (region SizedRegion<1>:$then_body, AnyRegion:$else_body);
 
   let assemblyFormat = "($label^)? `:` `(` $param_types `)` `->` $result_types `then` $then_body (`else` $else_body^)? attr-dict";
-
-  let extraClassDeclaration = [{
-    // +1 for the implicit i32 condition
-    unsigned getStackInputs() { return 1 + getParamTypes().size(); }
-    unsigned getStackOutputs() { return getResultTypes().size(); }
-    ::llvm::SmallVector<::mlir::Type> getStackInputTypes() {
-      ::llvm::SmallVector<::mlir::Type> types;
-      // First input is always the i32 condition
-      types.push_back(::mlir::IntegerType::get(getContext(), 32));
-      // Then additional parameters
-      for (auto attr : getParamTypes()) {
-        types.push_back(::mlir::cast<::mlir::TypeAttr>(attr).getValue());
-      }
-      return types;
-    }
-  }];
 }
 
-def WasmStack_BrOp : WasmStack_Op<"br"> {
+class WasmStack_BranchOp<string mnemonic> : WasmStack_Op<mnemonic> {
+  let arguments = (ins FlatSymbolRefAttr:$target);
+  let assemblyFormat = "$target attr-dict";
+
+  let hasVerifier = 1;
+}
+
+def WasmStack_BrOp : WasmStack_BranchOp<"br"> {
   let summary = "Unconditional branch";
   let description = [{
     Unconditional branch to a block/loop/if label. NOT a terminator in MLIR sense
     since wasmstack uses NoTerminator regions.
   }];
-
-  let arguments = (ins FlatSymbolRefAttr:$target);
-  let assemblyFormat = "$target attr-dict";
-
-  let hasVerifier = 1;
-
-  let extraClassDeclaration = [{
-    unsigned getStackInputs() { return 0; }
-    unsigned getStackOutputs() { return 0; }
-  }];
 }
 
-def WasmStack_BrIfOp : WasmStack_Op<"br_if"> {
+def WasmStack_BrIfOp : WasmStack_BranchOp<"br_if"> {
   let summary = "Conditional branch";
   let description = [{
     Conditional branch. Pops an i32; if non-zero, branches to target.
     Targets can be block/loop/if labels.
     NOT a terminator - execution can fall through if condition is false.
-  }];
-
-  let arguments = (ins FlatSymbolRefAttr:$target);
-  let assemblyFormat = "$target attr-dict";
-
-  let hasVerifier = 1;
-
-  let extraClassDeclaration = [{
-    unsigned getStackInputs() { return 1; }  // condition
-    unsigned getStackOutputs() { return 0; }
-    ::llvm::SmallVector<::mlir::Type> getStackInputTypes() {
-      return {::mlir::IntegerType::get(getContext(), 32)};
-    }
   }];
 }
 
@@ -822,11 +594,6 @@ def WasmStack_BrTableOp : WasmStack_Op<"br_table"> {
     FlatSymbolRefAttr:$default_target
   );
   let assemblyFormat = "$targets `default` $default_target attr-dict";
-
-  let extraClassDeclaration = [{
-    unsigned getStackInputs() { return 1; }  // index
-    unsigned getStackOutputs() { return 0; }
-  }];
 }
 
 def WasmStack_ReturnOp : WasmStack_Op<"return"> {
@@ -838,11 +605,6 @@ def WasmStack_ReturnOp : WasmStack_Op<"return"> {
   }];
 
   let assemblyFormat = "attr-dict";
-
-  let extraClassDeclaration = [{
-    unsigned getStackInputs() { return 0; }  // Determined by function signature
-    unsigned getStackOutputs() { return 0; }
-  }];
 }
 
 def WasmStack_UnreachableOp : WasmStack_Op<"unreachable"> {
@@ -852,21 +614,11 @@ def WasmStack_UnreachableOp : WasmStack_Op<"unreachable"> {
   }];
 
   let assemblyFormat = "attr-dict";
-
-  let extraClassDeclaration = [{
-    unsigned getStackInputs() { return 0; }
-    unsigned getStackOutputs() { return 0; }
-  }];
 }
 
 def WasmStack_NopOp : WasmStack_Op<"nop"> {
   let summary = "No operation";
   let assemblyFormat = "attr-dict";
-
-  let extraClassDeclaration = [{
-    unsigned getStackInputs() { return 0; }
-    unsigned getStackOutputs() { return 0; }
-  }];
 }
 
 //===----------------------------------------------------------------------===//
@@ -888,12 +640,6 @@ def WasmStack_CallOp : WasmStack_Op<"call"> {
   let assemblyFormat = "$callee `:` $callee_type attr-dict";
 
   let extraClassDeclaration = [{
-    unsigned getStackInputs() {
-      return getCalleeType().getNumInputs();
-    }
-    unsigned getStackOutputs() {
-      return getCalleeType().getNumResults();
-    }
     ::llvm::SmallVector<::mlir::Type> getStackInputTypes() {
       return llvm::to_vector(getCalleeType().getInputs());
     }
@@ -916,58 +662,30 @@ def WasmStack_CallIndirectOp : WasmStack_Op<"call_indirect"> {
   );
 
   let assemblyFormat = "$table `:` $callee_type attr-dict";
-
-  let extraClassDeclaration = [{
-    unsigned getStackInputs() {
-      return getCalleeType().getNumInputs() + 1;  // +1 for table index
-    }
-    unsigned getStackOutputs() {
-      return getCalleeType().getNumResults();
-    }
-  }];
 }
 
 //===----------------------------------------------------------------------===//
 // Memory Operations
 //===----------------------------------------------------------------------===//
 
-// Load operations pop address, push value
-class WasmStack_LoadOp<string mnemonic> : WasmStack_Op<mnemonic> {
+class WasmStack_LoadOp<string mnemonic>
+    : WasmStack_FixedEffectOp<mnemonic, [StackI32], [StackT]> {
   let arguments = (ins
     I32Attr:$offset,
     I32Attr:$align,
     TypeAttr:$type
   );
   let assemblyFormat = "`offset` `=` $offset `align` `=` $align `:` $type attr-dict";
-
-  let extraClassDeclaration = [{
-    unsigned getStackInputs() { return 1; }  // address
-    unsigned getStackOutputs() { return 1; }  // value
-    ::llvm::SmallVector<::mlir::Type> getStackInputTypes() {
-      return {::mlir::IntegerType::get(getContext(), 32)};  // i32 address
-    }
-    ::llvm::SmallVector<::mlir::Type> getStackOutputTypes() {
-      return {getType()};
-    }
-  }];
 }
 
-// Store operations pop value and address, push nothing
-class WasmStack_StoreOp<string mnemonic> : WasmStack_Op<mnemonic> {
+class WasmStack_StoreOp<string mnemonic>
+    : WasmStack_FixedEffectOp<mnemonic, [StackI32, StackT], []> {
   let arguments = (ins
     I32Attr:$offset,
     I32Attr:$align,
     TypeAttr:$type
   );
   let assemblyFormat = "`offset` `=` $offset `align` `=` $align `:` $type attr-dict";
-
-  let extraClassDeclaration = [{
-    unsigned getStackInputs() { return 2; }  // address, value
-    unsigned getStackOutputs() { return 0; }
-    ::llvm::SmallVector<::mlir::Type> getStackInputTypes() {
-      return {::mlir::IntegerType::get(getContext(), 32), getType()};
-    }
-  }];
 }
 
 def WasmStack_I32LoadOp : WasmStack_LoadOp<"i32.load"> {
@@ -1062,76 +780,36 @@ def WasmStack_I64Store32Op : WasmStack_StoreOp<"i64.store32"> {
   let summary = "Wrap i64 to i32 and store";
 }
 
-def WasmStack_MemorySizeOp : WasmStack_Op<"memory.size"> {
+def WasmStack_MemorySizeOp
+    : WasmStack_FixedEffectOp<"memory.size", [], [StackI32]> {
   let summary = "Get current memory size in pages";
   let assemblyFormat = "attr-dict";
-
-  let extraClassDeclaration = [{
-    unsigned getStackInputs() { return 0; }
-    unsigned getStackOutputs() { return 1; }
-    ::llvm::SmallVector<::mlir::Type> getStackOutputTypes() {
-      return {::mlir::IntegerType::get(getContext(), 32)};
-    }
-  }];
 }
 
-def WasmStack_MemoryGrowOp : WasmStack_Op<"memory.grow"> {
+def WasmStack_MemoryGrowOp
+    : WasmStack_FixedEffectOp<"memory.grow", [StackI32], [StackI32]> {
   let summary = "Grow memory by specified pages";
   let description = [{
     Grows the memory by the specified number of pages (popped from stack).
     Returns the previous size in pages, or -1 on failure.
   }];
   let assemblyFormat = "attr-dict";
-
-  let extraClassDeclaration = [{
-    unsigned getStackInputs() { return 1; }  // delta pages
-    unsigned getStackOutputs() { return 1; }  // previous size or -1
-    ::llvm::SmallVector<::mlir::Type> getStackInputTypes() {
-      return {::mlir::IntegerType::get(getContext(), 32)};
-    }
-    ::llvm::SmallVector<::mlir::Type> getStackOutputTypes() {
-      return {::mlir::IntegerType::get(getContext(), 32)};
-    }
-  }];
 }
 
 //===----------------------------------------------------------------------===//
 // Stack Manipulation Operations
 //===----------------------------------------------------------------------===//
 
-def WasmStack_DropOp : WasmStack_Op<"drop"> {
+def WasmStack_DropOp : WasmStack_TypedOp<"drop", [StackT], []> {
   let summary = "Drop top value from stack";
-  let arguments = (ins TypeAttr:$type);
-  let assemblyFormat = "`:` $type attr-dict";
-
-  let extraClassDeclaration = [{
-    unsigned getStackInputs() { return 1; }
-    unsigned getStackOutputs() { return 0; }
-    ::llvm::SmallVector<::mlir::Type> getStackInputTypes() {
-      return {getType()};
-    }
-  }];
 }
 
-def WasmStack_SelectOp : WasmStack_Op<"select"> {
+def WasmStack_SelectOp
+    : WasmStack_TypedOp<"select", [StackT, StackT, StackI32], [StackT]> {
   let summary = "Select one of two values based on condition";
   let description = [{
     Pops condition (i32), then two values of the same type.
     If condition is non-zero, pushes the first value; otherwise the second.
-  }];
-
-  let arguments = (ins TypeAttr:$type);
-  let assemblyFormat = "`:` $type attr-dict";
-
-  let extraClassDeclaration = [{
-    unsigned getStackInputs() { return 3; }  // val1, val2, condition
-    unsigned getStackOutputs() { return 1; }
-    ::llvm::SmallVector<::mlir::Type> getStackInputTypes() {
-      return {getType(), getType(), ::mlir::IntegerType::get(getContext(), 32)};
-    }
-    ::llvm::SmallVector<::mlir::Type> getStackOutputTypes() {
-      return {getType()};
-    }
   }];
 }
 
@@ -1139,20 +817,10 @@ def WasmStack_SelectOp : WasmStack_Op<"select"> {
 // Conversion Operations
 //===----------------------------------------------------------------------===//
 
-class WasmStack_ConversionOp<string mnemonic> : WasmStack_Op<mnemonic> {
+class WasmStack_ConversionOp<string mnemonic>
+    : WasmStack_FixedEffectOp<mnemonic, ["getSrcType()"], ["getDstType()"]> {
   let arguments = (ins TypeAttr:$src_type, TypeAttr:$dst_type);
   let assemblyFormat = "`:` $src_type `->` $dst_type attr-dict";
-
-  let extraClassDeclaration = [{
-    unsigned getStackInputs() { return 1; }
-    unsigned getStackOutputs() { return 1; }
-    ::llvm::SmallVector<::mlir::Type> getStackInputTypes() {
-      return {getSrcType()};
-    }
-    ::llvm::SmallVector<::mlir::Type> getStackOutputTypes() {
-      return {getDstType()};
-    }
-  }];
 }
 
 def WasmStack_I32WrapI64Op : WasmStack_ConversionOp<"i32.wrap_i64"> {
@@ -1305,10 +973,7 @@ def WasmStack_TypeFuncOp : WasmStack_Op<"type.func", [SymbolName, Symbol]> {
 
   let assemblyFormat = "$sym_name `=` $type attr-dict";
 
-  let extraClassDeclaration = PublicSymbolDecls # [{
-    unsigned getStackInputs() { return 0; }
-    unsigned getStackOutputs() { return 0; }
-  }];
+  let extraClassDeclaration = PublicSymbolDecls;
 }
 
 def WasmStack_TypeContOp : WasmStack_Op<"type.cont", [SymbolName, Symbol]> {
@@ -1326,10 +991,7 @@ def WasmStack_TypeContOp : WasmStack_Op<"type.cont", [SymbolName, Symbol]> {
   let assemblyFormat = "$sym_name `=` `cont` $func_type attr-dict";
   let hasVerifier = 1;
 
-  let extraClassDeclaration = PublicSymbolDecls # [{
-    unsigned getStackInputs() { return 0; }
-    unsigned getStackOutputs() { return 0; }
-  }];
+  let extraClassDeclaration = PublicSymbolDecls;
 }
 
 def WasmStack_TagOp : WasmStack_Op<"tag", [SymbolName, Symbol]> {
@@ -1347,13 +1009,11 @@ def WasmStack_TagOp : WasmStack_Op<"tag", [SymbolName, Symbol]> {
 
   let assemblyFormat = "$sym_name `:` $type (`export` $export_name^)? attr-dict";
 
-  let extraClassDeclaration = PublicSymbolDecls # [{
-    unsigned getStackInputs() { return 0; }
-    unsigned getStackOutputs() { return 0; }
-  }];
+  let extraClassDeclaration = PublicSymbolDecls;
 }
 
-def WasmStack_RefFuncOp : WasmStack_Op<"ref.func"> {
+def WasmStack_RefFuncOp : WasmStack_FixedEffectOp<"ref.func", [], [
+    "::mlir::wasmstack::FuncRefType::get(getContext(), getFuncAttr())"]> {
   let summary = "Get function reference";
   let description = [{
     Pushes a reference to the named function onto the stack.
@@ -1361,30 +1021,11 @@ def WasmStack_RefFuncOp : WasmStack_Op<"ref.func"> {
 
   let arguments = (ins FlatSymbolRefAttr:$func);
   let assemblyFormat = "$func attr-dict";
-
-  let extraClassDeclaration = [{
-    unsigned getStackInputs() { return 0; }
-    unsigned getStackOutputs() { return 1; }
-    ::llvm::SmallVector<::mlir::Type> getStackOutputTypes() {
-      return {::mlir::wasmstack::FuncRefType::get(getContext(),
-                                                  getFuncAttr())};
-    }
-  }];
 }
 
-def WasmStack_RefNullOp : WasmStack_Op<"ref.null"> {
+def WasmStack_RefNullOp : WasmStack_TypedOp<"ref.null", [], [StackT]> {
   let summary = "Get null reference";
-  let arguments = (ins TypeAttr:$type);
-  let assemblyFormat = "`:` $type attr-dict";
   let hasVerifier = 1;
-
-  let extraClassDeclaration = [{
-    unsigned getStackInputs() { return 0; }
-    unsigned getStackOutputs() { return 1; }
-    ::llvm::SmallVector<::mlir::Type> getStackOutputTypes() {
-      return {getType()};
-    }
-  }];
 }
 
 def WasmStack_ContNewOp : WasmStack_Op<"cont.new"> {
@@ -1396,11 +1037,6 @@ def WasmStack_ContNewOp : WasmStack_Op<"cont.new"> {
 
   let arguments = (ins FlatSymbolRefAttr:$cont_type);
   let assemblyFormat = "$cont_type attr-dict";
-
-  let extraClassDeclaration = [{
-    unsigned getStackInputs() { return 1; }  // func_ref
-    unsigned getStackOutputs() { return 1; }  // cont_ref
-  }];
 }
 
 def WasmStack_ContBindOp : WasmStack_Op<"cont.bind"> {
@@ -1415,15 +1051,19 @@ def WasmStack_ContBindOp : WasmStack_Op<"cont.bind"> {
     FlatSymbolRefAttr:$dst_cont_type
   );
   let assemblyFormat = "$src_cont_type `->` $dst_cont_type attr-dict";
-
-  let extraClassDeclaration = [{
-    // Stack effects depend on continuation parameter arity difference.
-    unsigned getStackInputs();
-    unsigned getStackOutputs() { return 1; }
-  }];
 }
 
-def WasmStack_ResumeOp : WasmStack_Op<"resume"> {
+class WasmStack_ResumeLikeOp<string mnemonic> : WasmStack_Op<mnemonic> {
+  let arguments = (ins
+    FlatSymbolRefAttr:$cont_type,
+    ArrayAttr:$handlers
+  );
+
+  let hasCustomAssemblyFormat = 1;
+  let hasVerifier = 1;
+}
+
+def WasmStack_ResumeOp : WasmStack_ResumeLikeOp<"resume"> {
   let summary = "Resume a continuation";
   let description = [{
     Resumes a continuation with the given arguments. Handlers specify how
@@ -1433,41 +1073,13 @@ def WasmStack_ResumeOp : WasmStack_Op<"resume"> {
     attributes. For assembly syntax these print as `@tag -> @label` and
     `@tag -> switch`.
   }];
-
-  let arguments = (ins
-    FlatSymbolRefAttr:$cont_type,
-    ArrayAttr:$handlers
-  );
-
-  let hasCustomAssemblyFormat = 1;
-  let hasVerifier = 1;
-
-  let extraClassDeclaration = [{
-    // Stack effects depend on continuation type
-    unsigned getStackInputs() { return 1; }  // args + cont_ref (cont on top)
-    unsigned getStackOutputs() { return 0; }  // results from cont type
-  }];
 }
 
-def WasmStack_ResumeThrowOp : WasmStack_Op<"resume_throw"> {
+def WasmStack_ResumeThrowOp : WasmStack_ResumeLikeOp<"resume_throw"> {
   let summary = "Resume a continuation and throw on suspension";
   let description = [{
     Like `resume`, but handles suspension as an exceptional transfer. The
     operation does not produce normal continuation results.
-  }];
-
-  let arguments = (ins
-    FlatSymbolRefAttr:$cont_type,
-    ArrayAttr:$handlers
-  );
-
-  let hasCustomAssemblyFormat = 1;
-  let hasVerifier = 1;
-
-  let extraClassDeclaration = [{
-    // Stack effects depend on continuation type
-    unsigned getStackInputs() { return 1; }  // args + cont_ref (cont on top)
-    unsigned getStackOutputs() { return 0; }
   }];
 }
 
@@ -1480,12 +1092,6 @@ def WasmStack_SuspendOp : WasmStack_Op<"suspend"> {
 
   let arguments = (ins FlatSymbolRefAttr:$tag);
   let assemblyFormat = "$tag attr-dict";
-
-  let extraClassDeclaration = [{
-    // Stack effects depend on tag type
-    unsigned getStackInputs() { return 0; }
-    unsigned getStackOutputs() { return 0; }
-  }];
 }
 
 def WasmStack_BarrierOp : WasmStack_Op<"barrier"> {
@@ -1499,8 +1105,6 @@ def WasmStack_BarrierOp : WasmStack_Op<"barrier"> {
   let assemblyFormat = "`:` $type attr-dict";
 
   let extraClassDeclaration = [{
-    unsigned getStackInputs() { return getType().getNumInputs(); }
-    unsigned getStackOutputs() { return getType().getNumResults(); }
     ::llvm::SmallVector<::mlir::Type> getStackInputTypes() {
       return llvm::to_vector(getType().getInputs());
     }
@@ -1524,11 +1128,6 @@ def WasmStack_SwitchOp : WasmStack_Op<"switch"> {
     FlatSymbolRefAttr:$tag
   );
   let assemblyFormat = "$cont_type `(` `tag` `:` $tag `)` attr-dict";
-
-  let extraClassDeclaration = [{
-    unsigned getStackInputs() { return 1; }  // args + tag payload + cont_ref
-    unsigned getStackOutputs() { return 0; }
-  }];
 }
 
 #endif // WASMSTACK_OPS

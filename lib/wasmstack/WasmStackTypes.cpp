@@ -7,10 +7,8 @@
 //===----------------------------------------------------------------------===//
 
 #include "wasmstack/WasmStackTypes.h"
-#include "mlir/IR/Builders.h"
 #include "mlir/IR/DialectImplementation.h"
 #include "wasmstack/WasmStackDialect.h"
-#include "llvm/ADT/TypeSwitch.h"
 
 using namespace mlir;
 using namespace mlir::wasmstack;
