@@ -62,12 +62,20 @@ class ProjectEnv:
         return self.toolchain_dir / "wasmtime-executor"
 
     @property
+    def wasi_executor(self) -> Path:
+        return self.toolchain_dir / "wasi-executor" / "run_wasi.mjs"
+
+    @property
     def polybench_dir(self) -> Path:
         return self.project_dir / "benchmark" / "polybench"
 
     @property
     def tmp_dir(self) -> Path:
         return self.project_dir / "tmp"
+
+    @property
+    def results_dir(self) -> Path:
+        return self.project_dir / "results"
 
     @property
     def wizard_runner(self) -> Path:

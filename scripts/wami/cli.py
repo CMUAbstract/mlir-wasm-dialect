@@ -11,6 +11,7 @@ from typing import Any, cast
 
 import click
 
+from . import torture as torture_suite
 from .aot import compile_aot
 from .cc import (
     DEFAULT_CFLAGS,
@@ -75,6 +76,7 @@ class _Regex(click.ParamType):
 
 
 _existing_file = click.Path(exists=True, dir_okay=False, path_type=Path)
+_existing_dir = click.Path(exists=True, file_okay=False, path_type=Path)
 
 _frontend_option = click.option(
     "--frontend",
@@ -460,3 +462,107 @@ def cc_cmd(
             stage_timeout=stage_timeout,
         ),
     )
+
+
+@main.command("torture")
+@click.argument("suite_dir", type=_existing_dir)
+@_frontend_option
+@click.option("-j", "--jobs", type=click.IntRange(min=1), default=1, show_default=True)
+@click.option(
+    "--filter",
+    "filters",
+    multiple=True,
+    help="Glob over test names such as 2000*, ieee/* or builtins/str*. Repeatable.",
+)
+@click.option(
+    "--only-from",
+    type=_existing_file,
+    help="Rerun only the tests that did not pass in this earlier report.",
+)
+@click.option(
+    "--baseline",
+    type=_existing_file,
+    help="Report whose passing tests are expected to pass; regressions are "
+    "listed and counted in the exit code.",
+)
+@click.option(
+    "--report",
+    type=click.Path(dir_okay=False, path_type=Path),
+    help="Where the JSON report goes. [default: <repo>/results/torture/<frontend>.json]",
+)
+@click.option(
+    "--cflags",
+    type=_ShellWords(),
+    default=shlex.join(torture_suite.PLATFORM_CFLAGS),
+    show_default=True,
+    help="Compiler flags for every test, after -O0 -w and before the test's own.",
+)
+@click.option(
+    "--libraries",
+    type=_ShellWords(),
+    default=shlex.join(torture_suite.PLATFORM_LIBRARIES),
+    show_default=True,
+    help="Sysroot libraries every test is linked with, before libc.",
+)
+@click.option(
+    "--timeout",
+    "run_timeout",
+    type=click.FloatRange(min=0, min_open=True),
+    default=torture_suite.DEFAULT_RUN_TIMEOUT_SECONDS,
+    show_default=True,
+    help="Seconds a test may run (scaled by dg-timeout-factor).",
+)
+@click.option(
+    "--compile-timeout",
+    type=click.FloatRange(min=0, min_open=True),
+    default=DEFAULT_STAGE_TIMEOUT_SECONDS,
+    show_default=True,
+    help="Seconds each compiler or linker invocation may run.",
+)
+@click.option(
+    "--work-dir",
+    type=click.Path(file_okay=False, path_type=Path),
+    help="Keep every test's intermediates and module here instead of discarding them.",
+)
+@click.pass_context
+def torture_cmd(
+    ctx: click.Context,
+    suite_dir: Path,
+    frontend: str,
+    jobs: int,
+    filters: tuple[str, ...],
+    only_from: Path | None,
+    baseline: Path | None,
+    report: Path | None,
+    cflags: tuple[str, ...],
+    libraries: tuple[str, ...],
+    run_timeout: float,
+    compile_timeout: float,
+    work_dir: Path | None,
+) -> None:
+    """Run GCC's gcc.c-torture/execute tests in SUITE_DIR as WASI programs.
+
+    Each test is compiled at -O0 through `wami cc` and run under
+    toolchain/wasi-executor. Writes a JSON report and a summary grouped by
+    failing stage and diagnostic. Exits with 1 if a test that passes in
+    --baseline no longer passes.
+    """
+    env: ProjectEnv = ctx.obj
+    regressions = torture_suite.torture(
+        env,
+        torture_suite.TortureOptions(
+            suite_dir=suite_dir,
+            frontend=cast(Frontend, frontend),
+            report=report or env.results_dir / "torture" / f"{frontend}.json",
+            jobs=jobs,
+            filters=filters,
+            only_from=only_from,
+            baseline=baseline,
+            cflags=cflags,
+            libraries=libraries,
+            run_timeout=run_timeout,
+            compile_timeout=compile_timeout,
+            work_dir=work_dir,
+        ),
+    )
+    ctx.exit(1 if regressions else 0)
