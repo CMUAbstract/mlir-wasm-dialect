@@ -6,6 +6,7 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include "../WasmNumericTypes.h"
 #include "WAMIConversionPatterns.h"
 #include "WAMIConversionUtils.h"
 
@@ -87,8 +88,9 @@ moveBodyAndNormalizeYielded(Block *source, ValueRange argReplacements,
 /// Creates `block(inits) { loop { ... } }` at the insertion point, with the
 /// block's results going to `successor`, and leaves the insertion point in the
 /// loop body. The loop is only ever left through a branch, so the block it
-/// would fall through to is unreachable; that block returns the block arguments
-/// after the first `numNonResultArgs`.
+/// would fall through to is unreachable. To be well typed, that block returns
+/// the block arguments after the first `numNonResultArgs`, or zeros if these do
+/// not have the result types.
 static wasmssa::LoopOp createLoopInBlock(ConversionPatternRewriter &rewriter,
                                          Location loc, ValueRange inits,
                                          Block *successor,
@@ -97,10 +99,14 @@ static wasmssa::LoopOp createLoopInBlock(ConversionPatternRewriter &rewriter,
   Block *blockEntry = blockOp.createBlock();
 
   Block *unreachableExit = rewriter.createBlock(&blockOp.getBody());
-  wasmssa::BlockReturnOp::create(
-      rewriter, loc,
-      SmallVector<Value>(
-          blockEntry->getArguments().drop_front(numNonResultArgs)));
+  SmallVector<Value> neverReturned(
+      blockEntry->getArguments().drop_front(numNonResultArgs));
+  if (TypeRange(neverReturned) != successor->getArgumentTypes()) {
+    neverReturned.clear();
+    for (Type type : successor->getArgumentTypes())
+      neverReturned.push_back(createZeroConstant(type, loc, rewriter));
+  }
+  wasmssa::BlockReturnOp::create(rewriter, loc, neverReturned);
 
   rewriter.setInsertionPointToEnd(blockEntry);
   auto loopOp = wasmssa::LoopOp::create(
@@ -312,6 +318,11 @@ struct WhileOpLowering : public OpConversionPattern<scf::WhileOp> {
         failed(
             getTypeConverter()->convertTypes(op.getResultTypes(), resultTypes)))
       return rewriter.notifyMatchFailure(op, "unsupported loop value type");
+    if (beforeTypes != resultTypes &&
+        !llvm::all_of(resultTypes, isWasmNumericType))
+      return rewriter.notifyMatchFailure(
+          op, "loop results that differ from the loop-carried values must be "
+              "of a WebAssembly numeric type");
 
     SmallVector<Value> inits = normalizeOperandsToTypes(
         adaptor.getInits(), beforeTypes, loc, rewriter);
@@ -346,12 +357,45 @@ struct WhileOpLowering : public OpConversionPattern<scf::WhileOp> {
   }
 };
 
+struct ExecuteRegionOpLowering
+    : public OpConversionPattern<scf::ExecuteRegionOp> {
+  using OpConversionPattern<scf::ExecuteRegionOp>::OpConversionPattern;
+
+  LogicalResult
+  matchAndRewrite(scf::ExecuteRegionOp op, OpAdaptor adaptor,
+                  ConversionPatternRewriter &rewriter) const override {
+    Location loc = op.getLoc();
+    if (!op.getRegion().hasOneBlock() ||
+        !isa<scf::YieldOp>(op.getRegion().front().getTerminator()))
+      return rewriter.notifyMatchFailure(
+          op, "execute_region with unstructured control flow; run "
+              "lift-cf-to-scf first");
+    SmallVector<Type> resultTypes;
+    if (failed(
+            getTypeConverter()->convertTypes(op.getResultTypes(), resultTypes)))
+      return rewriter.notifyMatchFailure(op, "unsupported result type");
+
+    Block *afterBlock = splitBlockForResults(rewriter, resultTypes, loc);
+    auto blockOp =
+        wasmssa::BlockOp::create(rewriter, loc,
+                                 /*inputs=*/ValueRange{}, afterBlock);
+    rewriter.setInsertionPointToEnd(blockOp.createBlock());
+    SmallVector<Value> yielded = moveBodyAndNormalizeYielded(
+        &op.getRegion().front(), /*argReplacements=*/{}, resultTypes, loc,
+        rewriter);
+    wasmssa::BlockReturnOp::create(rewriter, loc, yielded);
+
+    rewriter.replaceOp(op, afterBlock->getArguments());
+    return success();
+  }
+};
+
 } // namespace
 
 void populateWAMIConvertScfPatterns(TypeConverter &typeConverter,
                                     RewritePatternSet &patterns) {
-  patterns.add<IfOpLowering, ForOpLowering, WhileOpLowering>(
-      typeConverter, patterns.getContext());
+  patterns.add<IfOpLowering, ForOpLowering, WhileOpLowering,
+               ExecuteRegionOpLowering>(typeConverter, patterns.getContext());
 }
 
 } // namespace mlir::wami
