@@ -11,7 +11,6 @@
 #include "WAMI/WAMIDialect.h"
 #include "WAMI/WAMIPasses.h"
 #include "wasmstack/WasmStackDialect.h"
-#include "wasmstack/WasmStackOps.h"
 #include "wasmstack/WasmStackPasses.h"
 
 #include "mlir/Dialect/Affine/IR/AffineOps.h"
@@ -23,10 +22,7 @@
 #include "mlir/Dialect/MemRef/IR/MemRef.h"
 #include "mlir/Dialect/SCF/IR/SCF.h"
 #include "mlir/Dialect/WasmSSA/IR/WasmSSA.h"
-#include "mlir/IR/MLIRContext.h"
-#include "mlir/InitAllDialects.h"
 #include "mlir/InitAllPasses.h"
-#include "mlir/Support/FileUtilities.h"
 #include "mlir/Tools/mlir-opt/MlirOptMain.h"
 
 int main(int argc, char **argv) {
@@ -43,10 +39,6 @@ int main(int argc, char **argv) {
                   mlir::wasmssa::WasmSSADialect, mlir::wami::WAMIDialect,
                   mlir::wasmstack::WasmStackDialect, mlir::LLVM::LLVMDialect>();
   mlir::func::registerInlinerExtension(registry);
-  // Add the following to include *all* MLIR Core dialects, or selectively
-  // include what you need like above. You only need to register dialects that
-  // will be *parsed* by the tool, not the one generated
-  // registerAllDialects(registry);
 
   return mlir::asMainReturnCode(
       mlir::MlirOptMain(argc, argv, "Wasm optimizer driver\n", registry));
