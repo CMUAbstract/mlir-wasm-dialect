@@ -1,0 +1,61 @@
+// RUN: wasm-opt %s --convert-cir-to-core | FileCheck %s
+
+!s32i = !cir.int<s, 32>
+
+module attributes {dlti.dl_spec = #dlti.dl_spec<!cir.ptr<!cir.void> = #cir.ptr_spec<size = 32, abi = 32, preferred = 32, index = 32>>} {
+
+// CHECK: wami.global @alias_before_target alias @variable
+cir.global external @alias_before_target alias(@variable) : !s32i
+
+cir.global "private" internal @variable = #cir.int<1> : !s32i align(4)
+
+// CHECK: wami.global @alias_of_alias alias @variable
+cir.global external @alias_of_alias alias(@alias_before_target) : !s32i
+
+// CHECK: wami.global weak @weak_alias alias @variable
+cir.global weak @weak_alias alias(@variable) : !s32i
+
+// CHECK: wami.global private @static_alias alias @variable
+cir.global "private" internal @static_alias alias(@variable) : !s32i
+
+// CHECK: wami.global @pointer size 4 align 4 initializer "\00\00\00\00" relocations [#wami.relocation<offset = 0, kind = data, symbol = @weak_alias>]
+cir.global external @pointer = #cir.global_view<@weak_alias> : !cir.ptr<!s32i>
+
+// CHECK: func.func private @function_alias(i32) -> i32 attributes {wasm.alias_of = @function}
+cir.func @function_alias(!s32i) -> !s32i alias(@function)
+
+// CHECK: func.func private @function_alias_of_alias(i32) -> i32 attributes {wasm.alias_of = @function}
+cir.func @function_alias_of_alias(!s32i) -> !s32i alias(@function_alias)
+
+// CHECK: func.func private @weak_function_alias(i32) -> i32 attributes {wasm.alias_of = @function, wasm.binding = "weak"}
+cir.func weak @weak_function_alias(!s32i) -> !s32i alias(@function)
+
+// CHECK: func.func private @static_function_alias(i32) -> i32 attributes {wasm.alias_of = @function, wasm.binding = "local"}
+cir.func internal private @static_function_alias(!s32i) -> !s32i alias(@function)
+
+// CHECK: func.func private @main_alias() -> i32 attributes {wasm.alias_of = @__main_void}
+cir.func @main_alias() -> !s32i alias(@main)
+
+// CHECK: func.func private @unprototyped_alias(i32) -> i32 attributes {wasm.alias_of = @function}
+cir.func no_proto @unprototyped_alias() -> !s32i alias(@function)
+
+cir.func internal private @function(%a: !s32i) -> !s32i {
+  cir.return %a : !s32i
+}
+
+// CHECK-LABEL: func.func @__main_void(
+// CHECK:         %[[VARIABLE_ALIAS:.*]] = wami.symbol_address @weak_alias : i32
+// CHECK:         %[[VALUE:.*]] = wami.load %[[VARIABLE_ALIAS]]
+// CHECK:         %[[FUNCTION_ALIAS:.*]] = wami.func_address @function_alias : i32
+// CHECK:         call @weak_function_alias(%[[VALUE]]) : (i32) -> i32
+cir.func @main() -> !s32i {
+  %0 = cir.get_global @weak_alias : !cir.ptr<!s32i>
+  %1 = cir.load %0 : !cir.ptr<!s32i>, !s32i
+  %2 = cir.get_global @function_alias : !cir.ptr<!cir.func<(!s32i) -> !s32i>>
+  %3 = cir.alloca "p" align(4) : !cir.ptr<!cir.ptr<!cir.func<(!s32i) -> !s32i>>>
+  cir.store %2, %3 : !cir.ptr<!cir.func<(!s32i) -> !s32i>>, !cir.ptr<!cir.ptr<!cir.func<(!s32i) -> !s32i>>>
+  %4 = cir.call @weak_function_alias(%1) : (!s32i) -> !s32i
+  cir.return %4 : !s32i
+}
+
+}
