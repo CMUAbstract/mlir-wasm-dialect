@@ -16,3 +16,11 @@ wasmstack.module {
   // expected-error @+1 {{base @base must be an immutable i32 global that is not exported}}
   wasmstack.data @memory offset = 1024 "abcd" base @base
 }
+
+// -----
+
+wasmstack.module {
+  wasmstack.memory @memory min = 1
+  // expected-error @+1 {{size is smaller than the data}}
+  wasmstack.data @memory offset = 1024 "abcd" size = 3
+}

@@ -16,7 +16,6 @@
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringMap.h"
 #include "llvm/ADT/StringRef.h"
-#include "llvm/ADT/Twine.h"
 #include <optional>
 
 namespace mlir::wasmstack {
@@ -63,10 +62,6 @@ public:
 
   /// Builds the linking symbol table from the index spaces of `analyze`.
   void buildSymbolTable(ModuleOp module);
-
-  static std::string dataSegmentSymbolName(uint32_t segmentIndex) {
-    return (".data." + Twine(segmentIndex)).str();
-  }
 
   /// The `tryGet*` lookups serve references that the input may leave
   /// unresolved; the `get*` lookups serve elements the analysis itself

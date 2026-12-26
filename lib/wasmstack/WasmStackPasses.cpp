@@ -288,10 +288,17 @@ LogicalResult ConvertToWasmStack::convertModule(mlir::ModuleOp module) {
                               "conversion to wasmstack.data");
 
     ArrayRef<char> rawData = denseData.getRawData();
+    IntegerAttr size;
+    if (denseData.isSplat() &&
+        llvm::all_of(rawData, [](char byte) { return byte == 0; })) {
+      size = builder.getI32IntegerAttr(denseData.getNumElements() *
+                                       rawData.size());
+      rawData = {};
+    }
     wasmstack::DataOp::create(
         builder, dataOp.getLoc(), FlatSymbolRefAttr::get(ctx, memorySym),
         builder.getI32IntegerAttr(dataOp.getOffset()),
-        builder.getStringAttr(StringRef(rawData.data(), rawData.size())),
+        builder.getStringAttr(StringRef(rawData.data(), rawData.size())), size,
         dataOp.getBaseGlobalAttr());
     dataOp.erase();
   }

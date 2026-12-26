@@ -85,6 +85,9 @@ LogicalResult GlobalOp::verify() {
 }
 
 LogicalResult DataOp::verify() {
+  if (getSizeInBytes() < getData().size())
+    return emitOpError("size is smaller than the data");
+
   FlatSymbolRefAttr base = getBaseGlobalAttr();
   if (!base)
     return success();
