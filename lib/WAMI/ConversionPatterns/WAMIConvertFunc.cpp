@@ -9,6 +9,7 @@
 #include "WAMIConversionPatterns.h"
 #include "WAMIConversionUtils.h"
 
+#include "WAMI/WAMIDialect.h"
 #include "mlir/Dialect/Func/IR/FuncOps.h"
 #include "mlir/Dialect/WasmSSA/IR/WasmSSA.h"
 
@@ -16,6 +17,18 @@ namespace mlir::wami {
 
 static constexpr StringLiteral importModuleAttr = "wasm.import_module";
 static constexpr StringLiteral importNameAttr = "wasm.import_name";
+
+/// Copies the attributes that are not part of the identity of the function
+/// (visibility, `exported`, `wasm.*` linkage hints).
+static void copyLinkageAttributes(func::FuncOp source, Operation *target) {
+  for (const NamedAttribute &namedAttr : source->getAttrs()) {
+    StringRef name = namedAttr.getName();
+    if (name != source.getFunctionTypeAttrName() &&
+        name != SymbolTable::getSymbolAttrName() && name != importModuleAttr &&
+        name != importNameAttr)
+      target->setAttr(namedAttr.getName(), namedAttr.getValue());
+  }
+}
 
 static void createFuncImport(func::FuncOp op, FunctionType type,
                              ConversionPatternRewriter &rewriter) {
@@ -26,8 +39,10 @@ static void createFuncImport(func::FuncOp op, FunctionType type,
   if (auto importAttr = op->getAttrOfType<StringAttr>(importNameAttr))
     importName = importAttr.getValue();
 
-  wasmssa::FuncImportOp::create(rewriter, op.getLoc(), op.getName(), moduleName,
-                                importName, type);
+  auto importOp = wasmssa::FuncImportOp::create(
+      rewriter, op.getLoc(), op.getName(), moduleName, importName, type);
+  copyLinkageAttributes(op, importOp);
+  importOp->removeAttr(op.getSymVisibilityAttrName());
 }
 
 namespace {
@@ -68,11 +83,14 @@ struct FuncOpLowering : public OpConversionPattern<func::FuncOp> {
     rewriter.inlineRegionBefore(op.getBody(), newFuncOp.getBody(),
                                 newFuncOp.end());
 
-    for (const NamedAttribute &namedAttr : op->getAttrs()) {
-      if (namedAttr.getName() != op.getFunctionTypeAttrName() &&
-          namedAttr.getName() != SymbolTable::getSymbolAttrName())
-        newFuncOp->setAttr(namedAttr.getName(), namedAttr.getValue());
-    }
+    copyLinkageAttributes(op, newFuncOp);
+    // wasmssa.func prints no symbol visibility, so the binding is what keeps a
+    // function private in a textual round trip. An export is visible outside of
+    // the object whatever the symbol visibility says.
+    if (op.isPrivate() && !newFuncOp.getExported() &&
+        !op->hasAttr(WAMIDialect::getBindingAttrName()))
+      newFuncOp->setAttr(WAMIDialect::getBindingAttrName(),
+                         rewriter.getStringAttr("local"));
 
     rewriter.eraseOp(op);
     return success();
