@@ -36,17 +36,19 @@ void OpcodeEmitter::emitSymbolIndex(wc::RelocType type, uint32_t index,
 
 /// wasm-ld patches type indices after merging the type sections.
 void OpcodeEmitter::emitTypeIndex(uint32_t typeIdx, bool isSigned) {
-  if (tracker)
-    tracker->addCodeRelocation(wc::RelocType::R_WASM_TYPE_INDEX_LEB,
-                               writer.size(), typeIdx);
-  if (isSigned && tracker)
+  if (!tracker) {
+    if (isSigned)
+      writer.writeSLEB128(static_cast<int32_t>(typeIdx));
+    else
+      writer.writeULEB128(typeIdx);
+    return;
+  }
+  tracker->addCodeRelocation(wc::RelocType::R_WASM_TYPE_INDEX_LEB,
+                             writer.size(), typeIdx);
+  if (isSigned)
     writer.writeFixedSLEB128(static_cast<int32_t>(typeIdx));
-  else if (isSigned)
-    writer.writeSLEB128(static_cast<int32_t>(typeIdx));
-  else if (tracker)
-    writer.writeFixedULEB128(typeIdx);
   else
-    writer.writeULEB128(typeIdx);
+    writer.writeFixedULEB128(typeIdx);
 }
 
 LogicalResult OpcodeEmitter::emitExpression(Block &block) {
@@ -320,33 +322,26 @@ bool OpcodeEmitter::tryEmitFixedOpcodeOp(Operation *op) {
   return false;
 }
 
-bool OpcodeEmitter::emitBlockType(Operation *op, ArrayAttr paramTypes,
-                                  ArrayAttr resultTypes) {
-  if (paramTypes.empty() && resultTypes.empty()) {
-    writer.writeByte(wc::BlockTypeVoid);
-    return true;
-  }
-  if (paramTypes.empty() && resultTypes.size() == 1)
-    return succeeded(writeValType(
-        writer, cast<TypeAttr>(resultTypes[0]).getValue(), indexSpace));
-
-  auto typeIdx = indexSpace.tryGetTypeIndex(
-      IndexSpace::FuncSig::get(paramTypes, resultTypes));
-  if (!typeIdx) {
-    op->emitOpError("block signature type was not indexed for binary "
-                    "encoding");
-    return false;
-  }
-  emitTypeIndex(*typeIdx, /*isSigned=*/true);
-  return true;
-}
-
 bool OpcodeEmitter::emitBlockHeader(Operation *op, uint8_t opcode,
                                     ArrayAttr paramTypes,
                                     ArrayAttr resultTypes) {
   writer.writeByte(opcode);
-  if (emitBlockType(op, paramTypes, resultTypes))
+  if (paramTypes.empty() && resultTypes.empty()) {
+    writer.writeByte(wc::BlockTypeVoid);
     return true;
+  }
+  if (paramTypes.empty() && resultTypes.size() == 1) {
+    if (succeeded(writeValType(
+            writer, cast<TypeAttr>(resultTypes[0]).getValue(), indexSpace)))
+      return true;
+  } else if (auto typeIdx = indexSpace.tryGetTypeIndex(
+                 IndexSpace::FuncSig::get(paramTypes, resultTypes))) {
+    emitTypeIndex(*typeIdx, /*isSigned=*/true);
+    return true;
+  } else {
+    op->emitOpError("block signature type was not indexed for binary "
+                    "encoding");
+  }
   op->emitOpError("failed to encode ")
       << op->getName().stripDialect() << " result type";
   return false;

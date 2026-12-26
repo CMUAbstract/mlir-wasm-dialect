@@ -61,8 +61,6 @@ private:
   /// These return false after diagnosing a failure on `op`.
   bool emitBlockHeader(Operation *op, uint8_t opcode, ArrayAttr paramTypes,
                        ArrayAttr resultTypes);
-  bool emitBlockType(Operation *op, ArrayAttr paramTypes,
-                     ArrayAttr resultTypes);
   bool emitBranchDepth(Operation *op, llvm::StringRef target,
                        llvm::StringRef targetKind);
   bool emitFunctionIndexOp(Operation *op, uint8_t opcode, llvm::StringRef func);
