@@ -24,16 +24,16 @@ static IntegerType wasmIntegerTypeFor(IntegerType type) {
 }
 
 /// Returns true if a local of `localType` holds values whose source type is
-/// `sourceType`, e.g. an i32 local holds an i1 or a memref.
+/// `sourceType`, e.g. an i32 local holds an i1, an index or a memref.
 ///
-/// The memref case arises in the split pipeline: memref conversion runs before
-/// func conversion and leaves memref->i32 casts. When func conversion later
-/// wraps parameters in LocalRefType, the materialization must produce a
-/// reconcilable i32->memref cast (not local_ref->memref).
+/// The index and memref cases arise in the split pipeline: earlier conversions
+/// leave index->i32 and memref->i32 casts. When func conversion later wraps
+/// parameters in LocalRefType, the materialization must produce a reconcilable
+/// i32->index or i32->memref cast (not one from local_ref).
 static bool isLocalOfSourceType(Type localType, Type sourceType) {
   if (auto intType = dyn_cast<IntegerType>(sourceType))
     return localType == wasmIntegerTypeFor(intType);
-  return isa<MemRefType>(sourceType) &&
+  return isa<IndexType, MemRefType>(sourceType) &&
          localType == IntegerType::get(sourceType.getContext(), 32);
 }
 

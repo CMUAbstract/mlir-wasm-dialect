@@ -412,3 +412,11 @@ func.func @sum_float_array() -> f32 {
   // CHECK: wasmssa.return
   return %sum : f32
 }
+
+// CHECK-LABEL: wasmssa.func @test_index_params
+// CHECK-NOT: unrealized_conversion_cast
+// CHECK: wasmssa.add %{{.*}} %{{.*}} : i32
+func.func @test_index_params(%a: index, %b: index) -> index {
+  %sum = arith.addi %a, %b : index
+  return %sum : index
+}
