@@ -218,3 +218,36 @@ wasmstack.module @switch_result_mismatch {
     wasmstack.switch @ct (tag: @t)
   }
 }
+
+// -----
+
+wasmstack.module @cont_bind_unbound_input_mismatch {
+  wasmstack.type.func @src_ft = (i32, i64) -> i32
+  wasmstack.type.cont @src = cont @src_ft
+  wasmstack.type.func @dst_ft = (i32) -> i32
+  wasmstack.type.cont @dst = cont @dst_ft
+  wasmstack.func @f : (!wasmstack.contref<@src>) -> () {
+    wasmstack.i32.const 1
+    wasmstack.local.get 0 : !wasmstack.contref<@src>
+    // expected-error @+1 {{unbound source continuation inputs must match destination continuation inputs}}
+    wasmstack.cont.bind @src -> @dst
+    wasmstack.drop : !wasmstack.contref_nonnull<@dst>
+  }
+}
+
+// -----
+
+wasmstack.module @cont_bind_to_supertype {
+  wasmstack.type.func @ft = () -> ()
+  wasmstack.type.cont @ct = cont @ft
+  wasmstack.type.func @src_ft = (i32, !wasmstack.contref<@ct>) -> !wasmstack.contref_nonnull<@ct>
+  wasmstack.type.cont @src = cont @src_ft
+  wasmstack.type.func @dst_ft = (!wasmstack.contref_nonnull<@ct>) -> !wasmstack.contref<@ct>
+  wasmstack.type.cont @dst = cont @dst_ft
+  wasmstack.func @f : (!wasmstack.contref<@src>) -> () {
+    wasmstack.i32.const 1
+    wasmstack.local.get 0 : !wasmstack.contref<@src>
+    wasmstack.cont.bind @src -> @dst
+    wasmstack.drop : !wasmstack.contref_nonnull<@dst>
+  }
+}
