@@ -225,3 +225,47 @@ func.func @negative_non_affine(%arg0: index, %m: memref<200xi32>) {
   }
   return
 }
+
+//===----------------------------------------------------------------------===//
+// Test 11: Negative — another access reaches the allocation through a view
+//===----------------------------------------------------------------------===//
+
+// CHECK-LABEL: func.func @negative_view_of_same_alloc
+// CHECK:         affine.for
+// CHECK-NEXT:      affine.load
+// CHECK-NEXT:      arith.addi
+// CHECK-NEXT:      affine.store
+// CHECK-NEXT:      affine.load
+func.func @negative_view_of_same_alloc(%arg0: index, %c: i32) {
+  %alloc = memref.alloc() : memref<200xi32>
+  %out = memref.alloc() : memref<200xi32>
+  %view = memref.cast %alloc : memref<200xi32> to memref<?xi32>
+  affine.for %i = 0 to 100 {
+    %v = affine.load %alloc[%arg0] : memref<200xi32>
+    %new = arith.addi %v, %c : i32
+    affine.store %new, %alloc[%arg0] : memref<200xi32>
+    %seen = affine.load %view[%arg0] : memref<?xi32>
+    affine.store %seen, %out[%i] : memref<200xi32>
+  }
+  return
+}
+
+//===----------------------------------------------------------------------===//
+// Test 12: Negative — two function arguments may be the same memref
+//===----------------------------------------------------------------------===//
+
+// CHECK-LABEL: func.func @negative_aliasing_arguments
+// CHECK:         affine.for
+// CHECK-NEXT:      affine.load
+// CHECK-NEXT:      affine.load
+// CHECK-NEXT:      arith.addi
+// CHECK-NEXT:      affine.store
+func.func @negative_aliasing_arguments(%acc: memref<200xi32>, %in: memref<200xi32>, %arg0: index) {
+  affine.for %i = 0 to 100 {
+    %v = affine.load %acc[%arg0] : memref<200xi32>
+    %x = affine.load %in[%i] : memref<200xi32>
+    %new = arith.addi %v, %x : i32
+    affine.store %new, %acc[%arg0] : memref<200xi32>
+  }
+  return
+}

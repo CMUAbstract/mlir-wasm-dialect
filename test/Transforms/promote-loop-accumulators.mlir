@@ -320,3 +320,30 @@ func.func @negative_nested_loop(%i: index) {
   }
   return
 }
+
+//===----------------------------------------------------------------------===//
+// Test 14: Negative — another access reaches the allocation through a view
+//===----------------------------------------------------------------------===//
+
+// CHECK-LABEL: func.func @negative_view_of_same_alloc
+// CHECK:         scf.for
+// CHECK-NEXT:      memref.load
+// CHECK-NEXT:      arith.addf
+// CHECK-NEXT:      memref.store
+// CHECK-NEXT:      memref.load
+func.func @negative_view_of_same_alloc(%i: index, %cst: f64) {
+  %c0 = arith.constant 0 : index
+  %c1 = arith.constant 1 : index
+  %c10 = arith.constant 10 : index
+  %alloc = memref.alloc() : memref<100xf64>
+  %out = memref.alloc() : memref<100xf64>
+  %view = memref.cast %alloc : memref<100xf64> to memref<?xf64>
+  scf.for %k = %c0 to %c10 step %c1 {
+    %val = memref.load %alloc[%i] : memref<100xf64>
+    %new = arith.addf %val, %cst : f64
+    memref.store %new, %alloc[%i] : memref<100xf64>
+    %seen = memref.load %view[%i] : memref<?xf64>
+    memref.store %seen, %out[%k] : memref<100xf64>
+  }
+  return
+}
