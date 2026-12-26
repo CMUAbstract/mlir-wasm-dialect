@@ -93,6 +93,29 @@ static Value createSelect(OpBuilder &b, Location loc, Value trueValue,
                                 falseValue, condition);
 }
 
+/// Returns the state of the slot that `handle` refers to, or Empty if there is
+/// no such slot.
+static Value selectSlotState(OpBuilder &b, Location loc, Value handle,
+                             ArrayRef<RuntimeSlot> slots) {
+  Value selectedState = createSlotStateConst(b, loc, SlotState::Empty);
+  for (const RuntimeSlot &slot : slots) {
+    Value match = emitHandleMatches(b, loc, handle, slot);
+    selectedState =
+        createSelect(b, loc, loadSlotState(b, loc, slot), selectedState, match);
+  }
+  return selectedState;
+}
+
+/// Returns whether `state` is Ready, and traps if it is Empty. Computes
+/// Ready / state, which divides by zero for Empty, because WasmSSA has no
+/// unreachable op.
+static Value emitIsReadyOrTrapIfEmpty(OpBuilder &b, Location loc, Value state) {
+  static_assert(static_cast<int32_t>(SlotState::Empty) == 0 &&
+                static_cast<int32_t>(SlotState::Ready) == 1);
+  Value ready = createSlotStateConst(b, loc, SlotState::Ready);
+  return wasmssa::DivUIOp::create(b, loc, ready, state);
+}
+
 /// Returns the op defining @symName, or a null op if the symbol is free. Fails
 /// if the symbol is defined by another kind of op.
 template <typename OpT>
@@ -702,6 +725,8 @@ LogicalResult CoroWAMILowering::lowerCancel(wasmssa::FuncCallOp callOp,
 
   OpBuilder b(callOp);
   Location loc = callOp.getLoc();
+  Value state = selectSlotState(b, loc, callOp.getOperand(0), runtime->slots);
+  emitIsReadyOrTrapIfEmpty(b, loc, state);
   Value nullCont = wami::RefNullOp::create(
       b, loc, runtime->signature().getNullableContType());
   Value canceled = createSlotStateConst(b, loc, SlotState::Canceled);
@@ -731,15 +756,8 @@ LogicalResult CoroWAMILowering::lowerIsDone(wasmssa::FuncCallOp callOp,
 
   OpBuilder b(callOp);
   Location loc = callOp.getLoc();
-  Value selectedState = createSlotStateConst(b, loc, SlotState::Empty);
-  for (const RuntimeSlot &slot : runtime->slots) {
-    Value match = emitHandleMatches(b, loc, callOp.getOperand(0), slot);
-    selectedState =
-        createSelect(b, loc, loadSlotState(b, loc, slot), selectedState, match);
-  }
-  Value ready = createSlotStateConst(b, loc, SlotState::Ready);
-  Value isReady =
-      wasmssa::EqOp::create(b, loc, b.getI32Type(), selectedState, ready);
+  Value state = selectSlotState(b, loc, callOp.getOperand(0), runtime->slots);
+  Value isReady = emitIsReadyOrTrapIfEmpty(b, loc, state);
   Value done = wasmssa::EqzOp::create(b, loc, b.getI32Type(), isReady);
   callOp.getResult(0).replaceAllUsesWith(done);
   return success();
