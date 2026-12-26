@@ -119,10 +119,10 @@ func.func @test_const_i8() -> i8 {
   return %0 : i8
 }
 
-// CHECK-LABEL: func @test_const_i40_negative
-func.func @test_const_i40_negative() -> i40 {
-  // CHECK: wasmssa.const -5 : i64
-  %0 = arith.constant -5 : i40
+// CHECK-LABEL: func @test_const_i40
+func.func @test_const_i40() -> i40 {
+  // CHECK: wasmssa.const 5 : i64
+  %0 = arith.constant 5 : i40
   return %0 : i40
 }
 

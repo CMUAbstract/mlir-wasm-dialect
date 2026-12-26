@@ -190,10 +190,14 @@ struct ConstantOpLowering : public OpConversionPattern<arith::ConstantOp> {
       if (op.getType().isIndex() && !intValue.isSignedIntN(width))
         return rewriter.notifyMatchFailure(
             op, "index constant exceeds 32-bit range");
+      // Signed ops would need the upper bits of the wider WebAssembly type to
+      // be sign-extended and unsigned ops zero-extended.
+      if (intValue.getBitWidth() < width && !op.getType().isInteger(1) &&
+          intValue.isNegative())
+        return rewriter.notifyMatchFailure(
+            op, "negative constant narrower than its WebAssembly type");
       // WebAssembly represents true as 1, not as -1.
-      value = IntegerAttr::get(resultType, op.getType().isInteger(1)
-                                               ? intValue.zext(width)
-                                               : intValue.sextOrTrunc(width));
+      value = IntegerAttr::get(resultType, intValue.zextOrTrunc(width));
     }
 
     rewriter.replaceOpWithNewOp<wasmssa::ConstOp>(op, value);
