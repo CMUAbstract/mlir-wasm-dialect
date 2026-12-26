@@ -69,7 +69,7 @@ wasmstack.module {
   wasmstack.global @base : i32 {
     wasmstack.i32.const 1024
     wasmstack.i32.const 4
-    wasmstack.i32.add
+    wasmstack.add : i32
   }
   // expected-error @+1 {{base @base must be initialized to the offset of the segment}}
   wasmstack.data @memory offset = 1024 "abcd" base @base
