@@ -23,9 +23,6 @@ namespace mlir::transforms {
 #define GEN_PASS_REGISTRATION
 #include "Transforms/TransformsPasses.h.inc"
 
-/// Registers all dialect-independent transformation passes.
-inline void registerPasses() { registerTransformsPasses(); }
-
 } // namespace mlir::transforms
 
 #endif // TRANSFORMS_TRANSFORMSPASSES_H

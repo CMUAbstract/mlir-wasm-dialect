@@ -24,8 +24,6 @@ namespace mlir::wami {
 #define GEN_PASS_REGISTRATION
 #include "WAMI/WAMIPasses.h.inc"
 
-inline void registerPasses() { registerWAMIPasses(); }
-
 } // namespace mlir::wami
 
 #endif // WAMI_WAMIPASSES_H

@@ -23,8 +23,6 @@ namespace mlir::coro {
 #define GEN_PASS_REGISTRATION
 #include "Coro/CoroPasses.h.inc"
 
-inline void registerPasses() { registerCoroPasses(); }
-
 } // namespace mlir::coro
 
 #endif // CORO_COROPASSES_H

@@ -27,10 +27,10 @@
 
 int main(int argc, char **argv) {
   mlir::registerAllPasses();
-  mlir::coro::registerPasses();
-  mlir::transforms::registerPasses();
-  mlir::wami::registerPasses();
-  mlir::wasmstack::registerPasses();
+  mlir::coro::registerCoroPasses();
+  mlir::transforms::registerTransformsPasses();
+  mlir::wami::registerWAMIPasses();
+  mlir::wasmstack::registerWasmStackPasses();
 
   mlir::DialectRegistry registry;
   registry.insert<mlir::arith::ArithDialect, mlir::func::FuncDialect,
