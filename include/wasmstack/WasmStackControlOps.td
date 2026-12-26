@@ -75,6 +75,11 @@ class WasmStack_BranchOp<string mnemonic> : WasmStack_Op<mnemonic> {
   let assemblyFormat = "$target attr-dict";
 
   let hasVerifier = 1;
+  let extraClassDefinition = [{
+    ::llvm::LogicalResult $cppClass::verify() {
+      return verifyBranchTarget(*this, getTarget());
+    }
+  }];
 }
 
 def WasmStack_BrOp : WasmStack_BranchOp<"br"> {

@@ -112,6 +112,18 @@ class WasmStack_ResumeLikeOp<string mnemonic> : WasmStack_Op<mnemonic> {
 
   let hasCustomAssemblyFormat = 1;
   let hasVerifier = 1;
+  let extraClassDefinition = [{
+    ::mlir::ParseResult $cppClass::parse(::mlir::OpAsmParser &parser,
+                                         ::mlir::OperationState &result) {
+      return parseResumeLike(parser, result);
+    }
+    void $cppClass::print(::mlir::OpAsmPrinter &p) {
+      printResumeLike(p, *this, getContTypeAttr(), getHandlers());
+    }
+    ::llvm::LogicalResult $cppClass::verify() {
+      return verifyResumeHandlers(*this, getHandlers());
+    }
+  }];
 }
 
 def WasmStack_ResumeOp : WasmStack_ResumeLikeOp<"resume"> {

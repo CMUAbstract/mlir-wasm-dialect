@@ -19,9 +19,6 @@ using namespace mlir::wasmstack;
 
 #include "wasmstack/WasmStackInterfaces.cpp.inc"
 
-#define GET_OP_CLASSES
-#include "wasmstack/WasmStackOps.cpp.inc"
-
 ParseResult FuncOp::parse(OpAsmParser &parser, OperationState &result) {
   // Parse: @name : (argTypes) -> (resultTypes) [export("name")] { body }
   StringAttr nameAttr;
@@ -123,14 +120,6 @@ static LogicalResult verifyBranchTarget(Operation *op, StringRef targetName) {
          << targetName << "' not found in enclosing block/loop/if";
 }
 
-LogicalResult BrOp::verify() {
-  return verifyBranchTarget(getOperation(), getTargetAttr().getValue());
-}
-
-LogicalResult BrIfOp::verify() {
-  return verifyBranchTarget(getOperation(), getTargetAttr().getValue());
-}
-
 static constexpr StringLiteral contTypeAttrName = "cont_type";
 static constexpr StringLiteral handlersAttrName = "handlers";
 
@@ -208,26 +197,5 @@ static LogicalResult verifyResumeHandlers(Operation *op, ArrayAttr handlers) {
   return success();
 }
 
-ParseResult ResumeOp::parse(OpAsmParser &parser, OperationState &result) {
-  return parseResumeLike(parser, result);
-}
-
-void ResumeOp::print(OpAsmPrinter &p) {
-  printResumeLike(p, *this, getContTypeAttr(), getHandlers());
-}
-
-LogicalResult ResumeOp::verify() {
-  return verifyResumeHandlers(*this, getHandlers());
-}
-
-ParseResult ResumeThrowOp::parse(OpAsmParser &parser, OperationState &result) {
-  return parseResumeLike(parser, result);
-}
-
-void ResumeThrowOp::print(OpAsmPrinter &p) {
-  printResumeLike(p, *this, getContTypeAttr(), getHandlers());
-}
-
-LogicalResult ResumeThrowOp::verify() {
-  return verifyResumeHandlers(*this, getHandlers());
-}
+#define GET_OP_CLASSES
+#include "wasmstack/WasmStackOps.cpp.inc"
