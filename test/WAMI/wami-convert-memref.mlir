@@ -95,3 +95,15 @@ func.func @test_memref_with_offset(%mem: memref<4xi32, strided<[1], offset: 2>>)
   %val = memref.load %mem[%c0] : memref<4xi32, strided<[1], offset: 2>>
   return %val : i32
 }
+
+//===----------------------------------------------------------------------===//
+// Test 7: Sub-byte Elements Occupy a Whole Byte
+//===----------------------------------------------------------------------===//
+
+// CHECK-LABEL: wasmssa.func @alloc_i1
+func.func @alloc_i1() -> memref<10xi1> {
+  // CHECK: %[[SIZE:.*]] = wasmssa.const 10 : i32
+  // CHECK: wasmssa.call @malloc(%[[SIZE]])
+  %m = memref.alloc() : memref<10xi1>
+  return %m : memref<10xi1>
+}
