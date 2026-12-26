@@ -508,3 +508,27 @@ func.func @absorb_negative_next_value_used(%n: index, %base: i32, %init: i32, %s
   }
   return
 }
+
+//===----------------------------------------------------------------------===//
+// Test 15: Invariants that do not fit in int64_t
+//===----------------------------------------------------------------------===//
+
+// CHECK-LABEL: func.func @absorb_i128
+// CHECK:         scf.for {{.*}} -> (i128) {
+// CHECK:           arith.addi
+func.func private @use_i128(i128) -> ()
+func.func @absorb_i128(%n: index, %init: i128) {
+  %c0 = arith.constant 0 : index
+  %c1 = arith.constant 1 : index
+  %c4 = arith.constant 4 : i128
+  %big = arith.constant 18446744073709551616 : i128
+  scf.for %i = %c0 to %n step %c1 iter_args(%acc = %init) -> (i128) {
+    %a0 = arith.addi %acc, %big : i128
+    %a1 = arith.addi %acc, %c4 : i128
+    func.call @use_i128(%a0) : (i128) -> ()
+    func.call @use_i128(%a1) : (i128) -> ()
+    %next = arith.addi %acc, %c4 : i128
+    scf.yield %next : i128
+  }
+  return
+}

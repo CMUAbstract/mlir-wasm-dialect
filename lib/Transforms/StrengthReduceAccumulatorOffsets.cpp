@@ -16,7 +16,7 @@ namespace mlir::transforms {
 
 static std::optional<int64_t> getConstantIntThroughCasts(Value v) {
   if (IntegerAttr attr = getArithConstantIntegerAttr(v))
-    return attr.getValue().getSExtValue();
+    return attr.getValue().trySExtValue();
   if (auto cast = v.getDefiningOp<UnrealizedConversionCastOp>())
     if (cast.getNumOperands() == 1)
       return getConstantIntThroughCasts(cast.getOperand(0));
