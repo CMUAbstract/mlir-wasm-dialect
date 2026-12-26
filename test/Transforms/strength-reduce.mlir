@@ -1140,3 +1140,21 @@ func.func @iv_in_call_with_unused_result(%n: index) {
   }
   return
 }
+
+//===----------------------------------------------------------------------===//
+// Test 45: Negative — loop over a non-index type
+//===----------------------------------------------------------------------===//
+
+// CHECK-LABEL: func.func @i32_loop
+// CHECK:         scf.for %[[I:.*]] = %{{.*}} to %{{.*}} step %{{.*}} : i32 {
+// CHECK:           arith.muli %[[I]], %{{.*}} : i32
+func.func @i32_loop(%n: i32) {
+  %c0 = arith.constant 0 : i32
+  %c1 = arith.constant 1 : i32
+  %c4 = arith.constant 4 : i32
+  scf.for %i = %c0 to %n step %c1 : i32 {
+    %mul = arith.muli %i, %c4 : i32
+    func.call @use_i32(%mul) : (i32) -> ()
+  }
+  return
+}
