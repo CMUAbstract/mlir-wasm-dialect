@@ -7,9 +7,11 @@
 //===----------------------------------------------------------------------===//
 
 #include "WasmStackEmitter.h"
+#include "FunctionLinkage.h"
 #include "LoweringUtils.h"
 #include "NumericConversions.h"
 #include "WAMI/WAMIOps.h"
+#include "mlir/Dialect/UB/IR/UBOps.h"
 #include "mlir/IR/BuiltinOps.h"
 #include "mlir/Support/DebugStringHelper.h"
 #include "llvm/ADT/DenseSet.h"
@@ -96,13 +98,19 @@ private:
   void emitUnrealizedCast(UnrealizedConversionCastOp castOp);
   void emitIntFloatConversion(Operation *op);
   void emitExtendLowBits(wasmssa::ExtendLowBitsSOp extendOp);
-  template <typename Op>
-  void createMemoryAccess(Location loc, Type type, Type memoryType);
+  template <typename Op, typename AccessOp>
+  void createMemoryAccess(AccessOp accessOp, Type type, Type memoryType);
   void emitLoad(wami::LoadOp loadOp);
   void emitStore(wami::StoreOp storeOp);
+  void emitSymbolAddress(wami::SymbolAddressOp addressOp);
+  void emitFuncAddress(wami::FuncAddressOp addressOp);
+  void emitStackSave(wami::StackSaveOp saveOp);
+  void emitStackRestore(wami::StackRestoreOp restoreOp);
+  template <typename DstOp> void emitBulkMemoryOp(Operation *op);
   void emitGlobalGet(wasmssa::GlobalGetOp globalGetOp);
   void emitGlobalSet(wasmssa::GlobalSetOp globalSetOp);
   void emitCall(wasmssa::FuncCallOp callOp);
+  void emitCallIndirect(wami::CallIndirectOp callOp);
 
   void emitRefFunc(wami::RefFuncOp refFuncOp);
   void emitRefNull(wami::RefNullOp refNullOp);
@@ -148,13 +156,15 @@ LogicalResult WasmStackEmitter::emitFunction(wasmssa::FuncOp srcFunc) {
   StringAttr exportName;
   if (srcFunc.getExported())
     exportName = builder.getStringAttr(srcFunc.getSymName());
+  FailureOr<FunctionLinkage> linkage = FunctionLinkage::get(srcFunc);
+  if (failed(linkage))
+    return failure();
 
-  auto dstFunc = FuncOp::create(builder, loc, srcFunc.getName(),
-                                toWasmStackFunctionType(builder.getContext(),
-                                                        srcType.getInputs(),
-                                                        srcType.getResults()),
-                                exportName, /*local=*/false, /*weak=*/false,
-                                /*retain=*/false, /*init_priority=*/nullptr);
+  FunctionType dstType = toWasmStackFunctionType(
+      builder.getContext(), srcType.getInputs(), srcType.getResults());
+  auto dstFunc = FuncOp::create(builder, loc, srcFunc.getName(), dstType,
+                                exportName, linkage->isLocal, linkage->isWeak,
+                                linkage->isRetained, linkage->initPriority);
   builder.setInsertionPointToStart(&dstFunc.getBody().emplaceBlock());
 
   for (unsigned localIdx :
@@ -396,6 +406,16 @@ void WasmStackEmitter::emitOperation(Operation *op) {
           [&](auto) { emitSourceLocalAccess<LocalTeeOp>(op); })
       .Case([&](wami::LoadOp loadOp) { emitLoad(loadOp); })
       .Case([&](wami::StoreOp storeOp) { emitStore(storeOp); })
+      .Case([&](wami::SymbolAddressOp address) { emitSymbolAddress(address); })
+      .Case([&](wami::FuncAddressOp address) { emitFuncAddress(address); })
+      .Case([&](wami::StackSaveOp saveOp) { emitStackSave(saveOp); })
+      .Case([&](wami::StackRestoreOp restore) { emitStackRestore(restore); })
+      .Case<wami::MemoryCopyOp>(
+          [&](auto) { emitBulkMemoryOp<MemoryCopyOp>(op); })
+      .Case<wami::MemoryFillOp>(
+          [&](auto) { emitBulkMemoryOp<MemoryFillOp>(op); })
+      .Case<wami::TrapOp>(
+          [&](auto) { UnreachableOp::create(builder, op->getLoc()); })
       .Case<wami::SelectOp, wasmssa::SelectOp>(
           [&](auto selectOp) { emitSelect(selectOp); })
       .Case([&](wami::RefFuncOp refFuncOp) { emitRefFunc(refFuncOp); })
@@ -408,6 +428,7 @@ void WasmStackEmitter::emitOperation(Operation *op) {
       .Case([&](wasmssa::GlobalGetOp getOp) { emitGlobalGet(getOp); })
       .Case([&](wasmssa::GlobalSetOp setOp) { emitGlobalSet(setOp); })
       .Case([&](wasmssa::FuncCallOp callOp) { emitCall(callOp); })
+      .Case([&](wami::CallIndirectOp callOp) { emitCallIndirect(callOp); })
       .Case([&](UnrealizedConversionCastOp castOp) {
         emitUnrealizedCast(castOp);
       })
@@ -579,6 +600,11 @@ Block *WasmStackEmitter::emitTerminatorAndGetNext(Operation *terminator) {
     return nullptr;
   }
 
+  if (isa<ub::UnreachableOp>(terminator)) {
+    UnreachableOp::create(builder, loc);
+    return nullptr;
+  }
+
   fail(terminator, "unhandled terminator in stackification emitter");
   return nullptr;
 }
@@ -607,40 +633,47 @@ void WasmStackEmitter::emitExtendLowBits(wasmssa::ExtendLowBitsSOp extendOp) {
   materializeResult(loc, result);
 }
 
-template <typename Op>
-void WasmStackEmitter::createMemoryAccess(Location loc, Type type,
+template <typename Op, typename AccessOp>
+void WasmStackEmitter::createMemoryAccess(AccessOp accessOp, Type type,
                                           Type memoryType) {
-  unsigned naturalAlignment = memoryType.getIntOrFloatBitWidth() / 8;
-  Op::create(builder, loc, /*offset=*/builder.getI32IntegerAttr(0),
-             builder.getI32IntegerAttr(naturalAlignment), TypeAttr::get(type));
+  // WebAssembly rejects alignment hints above the natural alignment.
+  uint64_t naturalAlignment = memoryType.getIntOrFloatBitWidth() / 8;
+  uint64_t alignment = std::min(
+      accessOp.getAlignment().value_or(naturalAlignment), naturalAlignment);
+  Op::create(builder, accessOp.getLoc(),
+             /*offset=*/builder.getI32IntegerAttr(0),
+             builder.getI32IntegerAttr(alignment), TypeAttr::get(type));
 }
 
 void WasmStackEmitter::emitLoad(wami::LoadOp loadOp) {
-  Location loc = loadOp.getLoc();
   Value result = loadOp.getResult();
   Type type = result.getType();
   Type memoryType = loadOp.getMemoryType().value_or(type);
+  bool isSigned = loadOp.getSignExtend();
 
   if (!emitOperand(loadOp.getAddress()))
     return;
 
-  if (memoryType.isInteger(8))
-    createMemoryAccess<I32Load8UOp>(loc, type, memoryType);
+  if (memoryType.isInteger(8) && isSigned)
+    createMemoryAccess<I32Load8SOp>(loadOp, type, memoryType);
+  else if (memoryType.isInteger(8))
+    createMemoryAccess<I32Load8UOp>(loadOp, type, memoryType);
+  else if (memoryType.isInteger(16) && isSigned)
+    createMemoryAccess<I32Load16SOp>(loadOp, type, memoryType);
   else if (memoryType.isInteger(16))
-    createMemoryAccess<I32Load16UOp>(loc, type, memoryType);
+    createMemoryAccess<I32Load16UOp>(loadOp, type, memoryType);
   else if (type.isInteger(32))
-    createMemoryAccess<I32LoadOp>(loc, type, memoryType);
+    createMemoryAccess<I32LoadOp>(loadOp, type, memoryType);
   else if (type.isInteger(64))
-    createMemoryAccess<I64LoadOp>(loc, type, memoryType);
+    createMemoryAccess<I64LoadOp>(loadOp, type, memoryType);
   else if (type.isF32())
-    createMemoryAccess<F32LoadOp>(loc, type, memoryType);
+    createMemoryAccess<F32LoadOp>(loadOp, type, memoryType);
   else
-    createMemoryAccess<F64LoadOp>(loc, type, memoryType);
-  materializeResult(loc, result);
+    createMemoryAccess<F64LoadOp>(loadOp, type, memoryType);
+  materializeResult(loadOp.getLoc(), result);
 }
 
 void WasmStackEmitter::emitStore(wami::StoreOp storeOp) {
-  Location loc = storeOp.getLoc();
   Value value = storeOp.getValue();
   Type type = value.getType();
   Type memoryType = storeOp.getMemoryType().value_or(type);
@@ -649,17 +682,55 @@ void WasmStackEmitter::emitStore(wami::StoreOp storeOp) {
     return;
 
   if (memoryType.isInteger(8))
-    createMemoryAccess<I32Store8Op>(loc, type, memoryType);
+    createMemoryAccess<I32Store8Op>(storeOp, type, memoryType);
   else if (memoryType.isInteger(16))
-    createMemoryAccess<I32Store16Op>(loc, type, memoryType);
+    createMemoryAccess<I32Store16Op>(storeOp, type, memoryType);
   else if (type.isInteger(32))
-    createMemoryAccess<I32StoreOp>(loc, type, memoryType);
+    createMemoryAccess<I32StoreOp>(storeOp, type, memoryType);
   else if (type.isInteger(64))
-    createMemoryAccess<I64StoreOp>(loc, type, memoryType);
+    createMemoryAccess<I64StoreOp>(storeOp, type, memoryType);
   else if (type.isF32())
-    createMemoryAccess<F32StoreOp>(loc, type, memoryType);
+    createMemoryAccess<F32StoreOp>(storeOp, type, memoryType);
   else
-    createMemoryAccess<F64StoreOp>(loc, type, memoryType);
+    createMemoryAccess<F64StoreOp>(storeOp, type, memoryType);
+}
+
+void WasmStackEmitter::emitSymbolAddress(wami::SymbolAddressOp addressOp) {
+  Location loc = addressOp.getLoc();
+  DataAddressOp::create(builder, loc, addressOp.getSymbolAttr(),
+                        builder.getI32IntegerAttr(
+                            static_cast<int32_t>(addressOp.getSignedAddend())));
+  materializeResult(loc, addressOp.getResult());
+}
+
+void WasmStackEmitter::emitFuncAddress(wami::FuncAddressOp addressOp) {
+  Location loc = addressOp.getLoc();
+  TableIndexOp::create(builder, loc, addressOp.getFunctionAttr());
+  materializeResult(loc, addressOp.getResult());
+}
+
+void WasmStackEmitter::emitStackSave(wami::StackSaveOp saveOp) {
+  Location loc = saveOp.getLoc();
+  GlobalGetOp::create(
+      builder, loc,
+      builder.getAttr<FlatSymbolRefAttr>(runtime::stackPointerSymbol),
+      TypeAttr::get(builder.getI32Type()));
+  materializeResult(loc, saveOp.getResult());
+}
+
+void WasmStackEmitter::emitStackRestore(wami::StackRestoreOp restoreOp) {
+  if (!emitOperand(restoreOp.getStackPointer()))
+    return;
+  GlobalSetOp::create(
+      builder, restoreOp.getLoc(),
+      builder.getAttr<FlatSymbolRefAttr>(runtime::stackPointerSymbol),
+      TypeAttr::get(builder.getI32Type()));
+}
+
+template <typename DstOp>
+void WasmStackEmitter::emitBulkMemoryOp(Operation *op) {
+  if (emitOperands(op->getOperands()))
+    DstOp::create(builder, op->getLoc());
 }
 
 void WasmStackEmitter::emitGlobalGet(wasmssa::GlobalGetOp globalGetOp) {
@@ -687,6 +758,18 @@ void WasmStackEmitter::emitCall(wasmssa::FuncCallOp callOp) {
       builder.getContext(), callOp.getOperands().getTypes(),
       callOp.getResults().getTypes());
   CallOp::create(builder, loc, callOp.getCalleeAttr(), TypeAttr::get(funcType));
+  materializeResultsTopOfStackFirst(loc, callOp->getResults());
+}
+
+void WasmStackEmitter::emitCallIndirect(wami::CallIndirectOp callOp) {
+  Location loc = callOp.getLoc();
+  // The callee is the first SSA operand but the first value WebAssembly pops.
+  if (!emitOperands(callOp.getArgs()) || !emitOperand(callOp.getCallee()))
+    return;
+  CallIndirectOp::create(
+      builder, loc,
+      builder.getAttr<FlatSymbolRefAttr>(runtime::indirectFunctionTableSymbol),
+      TypeAttr::get(callOp.getCalleeType()));
   materializeResultsTopOfStackFirst(loc, callOp->getResults());
 }
 

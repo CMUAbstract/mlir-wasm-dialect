@@ -7,11 +7,13 @@
 //===----------------------------------------------------------------------===//
 
 #include "wasmstack/WasmStackPasses.h"
+#include "Stackification/FunctionLinkage.h"
 #include "Stackification/LocalAllocator.h"
 #include "Stackification/LoweringUtils.h"
 #include "Stackification/StackificationPlan.h"
 #include "Stackification/TreeWalker.h"
 #include "Stackification/WasmStackEmitter.h"
+#include "WAMI/WAMIDialect.h"
 #include "WAMI/WAMIOps.h"
 #include "wasmstack/WasmStackDialect.h"
 #include "wasmstack/WasmStackOps.h"
@@ -21,6 +23,7 @@
 #include "mlir/IR/BuiltinOps.h"
 #include "mlir/IR/SymbolTable.h"
 #include "llvm/ADT/Twine.h"
+#include "llvm/ADT/TypeSwitch.h"
 #include "llvm/Support/Debug.h"
 #include "llvm/Support/FormatVariadic.h"
 
@@ -125,24 +128,124 @@ static LogicalResult lowerGlobalInitializer(wasmssa::GlobalOp srcGlobal,
 /// allocations end at least one page below 2GiB.
 static constexpr int32_t maxLinearMemoryPages = (1 << 15) - 1;
 
-/// A default linear memory is emitted when data segments, memory accesses or
-/// the malloc/free runtime imports are present.
-static bool needsLinearMemory(ArrayRef<wasmssa::FuncImportOp> imports,
-                              ArrayRef<wasmssa::FuncOp> funcs, bool hasData) {
-  auto isAllocatorImport = [](wasmssa::FuncImportOp importOp) {
-    StringRef symName = importOp.getSymName();
-    return symName == "malloc" || symName == "free";
-  };
-  auto accessesMemory = [](wasmssa::FuncOp funcOp) {
-    return funcOp
-        ->walk([](Operation *op) {
-          return isa<wami::LoadOp, wami::StoreOp>(op) ? WalkResult::interrupt()
-                                                      : WalkResult::advance();
+namespace {
+/// What a module needs from its environment besides the functions it calls.
+struct RuntimeRequirements {
+  bool linearMemory = false;
+  bool stackPointer = false;
+  bool indirectFunctionTable = false;
+};
+} // namespace
+
+static bool holdsFunctionAddress(wami::GlobalOp globalOp) {
+  return llvm::any_of(
+      globalOp.getRelocationList(), [](wami::RelocationAttr relocation) {
+        return relocation.getKind() == wami::RelocationKind::Function;
+      });
+}
+
+static RuntimeRequirements collectRuntimeRequirements(mlir::ModuleOp module) {
+  RuntimeRequirements needs;
+  module.walk([&](Operation *op) {
+    llvm::TypeSwitch<Operation *>(op)
+        .Case([&](wasmssa::FuncImportOp importOp) {
+          StringRef symName = importOp.getSymName();
+          needs.linearMemory |= symName == "malloc" || symName == "free";
         })
-        .wasInterrupted();
-  };
-  return hasData || llvm::any_of(imports, isAllocatorImport) ||
-         llvm::any_of(funcs, accessesMemory);
+        .Case([&](wami::GlobalOp globalOp) {
+          needs.linearMemory = true;
+          needs.indirectFunctionTable |= holdsFunctionAddress(globalOp);
+        })
+        .Case<wami::DataOp, wami::LoadOp, wami::StoreOp, wami::MemoryCopyOp,
+              wami::MemoryFillOp>([&](auto) { needs.linearMemory = true; })
+        .Case<wami::StackSaveOp, wami::StackRestoreOp>(
+            [&](auto) { needs.stackPointer = true; })
+        .Case<wami::CallIndirectOp, wami::FuncAddressOp>(
+            [&](auto) { needs.indirectFunctionTable = true; });
+  });
+  return needs;
+}
+
+static LogicalResult rejectUserDefinition(mlir::ModuleOp module,
+                                          StringRef reservedSymbol) {
+  Operation *definition = SymbolTable::lookupSymbolIn(module, reservedSymbol);
+  if (!definition)
+    return success();
+  return definition->emitError("symbol '")
+         << reservedSymbol << "' is reserved for the linker runtime";
+}
+
+static LogicalResult declareRuntimeImports(const RuntimeRequirements &needs,
+                                           mlir::ModuleOp module,
+                                           OpBuilder &builder) {
+  Location loc = module.getLoc();
+  if (needs.stackPointer) {
+    if (failed(rejectUserDefinition(module, runtime::stackPointerSymbol)))
+      return failure();
+    wasmstack::GlobalImportOp::create(
+        builder, loc, runtime::stackPointerSymbol, runtime::importModule,
+        runtime::stackPointerSymbol, builder.getI32Type(),
+        /*is_mutable=*/true);
+  }
+  if (needs.indirectFunctionTable) {
+    if (failed(
+            rejectUserDefinition(module, runtime::indirectFunctionTableSymbol)))
+      return failure();
+    wasmstack::TableImportOp::create(
+        builder, loc, runtime::indirectFunctionTableSymbol,
+        runtime::importModule, runtime::indirectFunctionTableSymbol,
+        /*min_size=*/0);
+  }
+  return success();
+}
+
+static ArrayAttr lowerRelocations(wami::GlobalOp globalOp, OpBuilder &builder) {
+  SmallVector<Attribute> relocations;
+  for (wami::RelocationAttr relocation : globalOp.getRelocationList()) {
+    auto offset = static_cast<uint32_t>(relocation.getOffset());
+    if (relocation.getKind() == wami::RelocationKind::Function)
+      relocations.push_back(FunctionRelocAttr::get(builder.getContext(), offset,
+                                                   relocation.getSymbol()));
+    else
+      relocations.push_back(AddressRelocAttr::get(
+          builder.getContext(), offset, relocation.getSymbol(),
+          static_cast<int32_t>(relocation.getAddend())));
+  }
+  return relocations.empty() ? ArrayAttr() : builder.getArrayAttr(relocations);
+}
+
+static void lowerDataObject(wami::GlobalOp globalOp, OpBuilder &builder) {
+  Location loc = globalOp.getLoc();
+  if (globalOp.isDeclaration()) {
+    wasmstack::DataImportOp::create(builder, loc, globalOp.getSymName(),
+                                    globalOp.getWeak());
+    return;
+  }
+
+  bool isLocal = globalOp.getVisibility() == SymbolTable::Visibility::Private;
+  wasmstack::DataObjectOp::create(
+      builder, loc, globalOp.getSymName(), isLocal, globalOp.getWeak(),
+      globalOp.getConstant(), globalOp.getRetain(), *globalOp.getSize(),
+      *globalOp.getAlignment(), globalOp.getSectionAttr(),
+      globalOp.getInitializerAttr(), lowerRelocations(globalOp, builder));
+}
+
+static LogicalResult lowerFuncImport(wasmssa::FuncImportOp importOp,
+                                     OpBuilder &builder) {
+  FailureOr<FunctionLinkage> linkage = FunctionLinkage::get(importOp);
+  if (failed(linkage))
+    return failure();
+  if (linkage->initPriority)
+    return importOp.emitError("an imported function cannot be a constructor");
+  if (importOp->hasAttr(wami::WAMIDialect::getBindingAttrName()) &&
+      linkage->isLocal)
+    return importOp.emitError("an imported function cannot have local binding");
+
+  wasmstack::FuncImportOp::create(
+      builder, importOp.getLoc(), importOp.getSymName(),
+      importOp.getModuleName(), importOp.getImportName(), importOp.getType(),
+      linkage->isWeak);
+  return success();
 }
 
 namespace {
@@ -208,10 +311,14 @@ LogicalResult ConvertToWasmStack::convertModule(mlir::ModuleOp module) {
   auto typeFuncs = llvm::to_vector(module.getOps<wami::TypeFuncOp>());
   auto typeConts = llvm::to_vector(module.getOps<wami::TypeContOp>());
   auto tags = llvm::to_vector(module.getOps<wami::TagOp>());
-  if (imports.empty() && funcs.empty() && globals.empty() &&
-      dataSegments.empty() && typeFuncs.empty() && typeConts.empty() &&
-      tags.empty())
+  auto dataObjects = llvm::to_vector(module.getOps<wami::GlobalOp>());
+  bool hasInput = !imports.empty() || !funcs.empty() || !globals.empty() ||
+                  !dataSegments.empty() || !typeFuncs.empty() ||
+                  !typeConts.empty() || !tags.empty() || !dataObjects.empty();
+  if (!hasInput)
     return success();
+
+  RuntimeRequirements needs = collectRuntimeRequirements(module);
 
   OpBuilder builder(ctx);
   builder.setInsertionPointToEnd(module.getBody());
@@ -222,7 +329,7 @@ LogicalResult ConvertToWasmStack::convertModule(mlir::ModuleOp module) {
   builder.setInsertionPointToEnd(&wasmModule.getBody().front());
 
   wasmstack::MemoryOp memory;
-  if (needsLinearMemory(imports, funcs, !dataSegments.empty())) {
+  if (needs.linearMemory) {
     std::string memorySym = "__linear_memory";
     for (unsigned suffix = 1;
          SymbolTable::lookupSymbolIn(module, StringAttr::get(ctx, memorySym));
@@ -237,12 +344,13 @@ LogicalResult ConvertToWasmStack::convertModule(mlir::ModuleOp module) {
   }
 
   for (wasmssa::FuncImportOp importOp : imports) {
-    wasmstack::FuncImportOp::create(
-        builder, importOp.getLoc(), importOp.getSymNameAttr(),
-        importOp.getModuleNameAttr(), importOp.getImportNameAttr(),
-        TypeAttr::get(importOp.getType()));
+    if (failed(lowerFuncImport(importOp, builder)))
+      return failure();
     importOp.erase();
   }
+
+  if (failed(declareRuntimeImports(needs, module, builder)))
+    return failure();
 
   for (wami::TypeFuncOp typeFunc : typeFuncs) {
     wasmstack::TypeFuncOp::create(builder, typeFunc.getLoc(),
@@ -283,6 +391,11 @@ LogicalResult ConvertToWasmStack::convertModule(mlir::ModuleOp module) {
   for (wasmssa::FuncOp funcOp : funcs)
     if (failed(convertFunction(funcOp, builder)))
       return failure();
+
+  for (wami::GlobalOp globalOp : dataObjects) {
+    lowerDataObject(globalOp, builder);
+    globalOp.erase();
+  }
 
   assert((dataSegments.empty() || memory) &&
          "data segments imply a linear memory");

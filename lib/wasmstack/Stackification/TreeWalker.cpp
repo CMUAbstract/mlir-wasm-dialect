@@ -16,8 +16,8 @@
 namespace mlir::wasmstack {
 
 namespace {
-/// WebAssembly has no volatile semantics, so memory accesses can be reordered
-/// unless they have data dependencies.
+/// Memory accesses can be reordered unless they have data dependencies or one
+/// of them is volatile.
 struct DepInfo {
   bool readsMemory = false;
   bool writesMemory = false;
@@ -48,8 +48,15 @@ static DepInfo queryDependencies(Operation *op) {
     return info;
   }
 
-  if (isa<wami::LoadOp, wasmssa::LocalGetOp>(op)) {
+  if (isa<wasmssa::LocalGetOp>(op)) {
     info.readsMemory = true;
+    return info;
+  }
+
+  // Reporting a write keeps a volatile load ordered with every other access.
+  if (auto loadOp = dyn_cast<wami::LoadOp>(op)) {
+    info.readsMemory = true;
+    info.writesMemory = loadOp.getIsVolatile();
     return info;
   }
 
@@ -152,10 +159,13 @@ static bool mustMaterializeOnDemand(Operation *op, unsigned operandIdx,
 }
 
 /// Values crossing a region boundary through structured control flow are read
-/// from locals instead of relying on long-lived stack values.
+/// from locals instead of relying on long-lived stack values. So are the
+/// operands of an indirect call, whose callee is the first operand but must be
+/// pushed last.
 static bool requiresLocalBackedOperands(Operation *op) {
   return isa<wasmssa::BlockOp, wasmssa::LoopOp, wasmssa::IfOp,
-             wasmssa::BlockReturnOp, wasmssa::BranchIfOp>(op);
+             wasmssa::BlockReturnOp, wasmssa::BranchIfOp, wami::CallIndirectOp>(
+      op);
 }
 
 namespace {
