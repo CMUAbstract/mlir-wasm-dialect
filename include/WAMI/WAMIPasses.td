@@ -131,6 +131,78 @@ def WAMIConvertAll : Pass<"wami-convert-all", "ModuleOp"> {
   ];
 }
 
+def WAMILowerFrame : Pass<"wami-lower-frame", "func::FuncOp"> {
+  let summary = "Lower WAMI stack allocations to stack pointer arithmetic";
+  let description = [{
+    Gives every function that contains `wami.alloca` or `wami.dynamic_alloca`
+    a stack frame on the linear-memory stack and rewrites both ops into
+    arithmetic on the stack pointer, which is only accessed through
+    `wami.stack_save` and `wami.stack_restore`. The pass runs on the IR that
+    still uses `func`, `arith` and `scf` (or `cf`), before `wami-convert-*`.
+    Functions without stack allocations are left untouched.
+
+    The stack grows towards lower addresses and the stack pointer is 16-byte
+    aligned at every call, as required by the WebAssembly C ABI.
+
+    ```
+    higher addresses
+      caller stack pointer -> +--------------------------------+
+                              | padding up to the frame size   |
+                              | slot n-1                       |
+                              | ...                            |
+                              | slot 1                         |
+      frame base           -> | slot 0                         |
+                              +--------------------------------+
+                              | dynamic allocations, newest    |
+      stack pointer        -> | at the lowest address          |
+    lower addresses           +--------------------------------+
+    ```
+
+    * All `wami.alloca` ops of a function, wherever they are nested, share one
+      frame. Slots are laid out in the order the ops appear, each at the next
+      offset from the frame base that satisfies its alignment. The frame size
+      is rounded up to a multiple of 16.
+    * Prologue, at the start of the entry block:
+      `caller_sp = wami.stack_save`, `frame_base = caller_sp - frame_size`,
+      `wami.stack_restore frame_base`. When a slot is aligned to more than 16
+      bytes the frame size is rounded up to that alignment and the frame base
+      is additionally rounded down to it.
+    * Every `wami.alloca` becomes `frame_base + offset`.
+    * `wami.dynamic_alloca %n` becomes
+      `sp = wami.stack_save`, `address = sp - round_up(%n, 16)` (rounded down
+      to the requested alignment when it exceeds 16),
+      `wami.stack_restore address`.
+    * `wami.stack_restore caller_sp` is inserted before every `func.return`,
+      which releases the frame and all dynamic allocations. Paths that end in
+      `ub.unreachable` never return and get no epilogue.
+
+    Example:
+    ```mlir
+    func.func @f() -> i32 {
+      %slot = wami.alloca size 4 align 4 : i32
+      %value = wami.load %slot : i32
+      return %value : i32
+    }
+    ```
+    becomes
+    ```mlir
+    func.func @f() -> i32 {
+      %caller_sp = wami.stack_save : i32
+      %frame_size = arith.constant 16 : i32
+      %frame_base = arith.subi %caller_sp, %frame_size : i32
+      wami.stack_restore %frame_base
+      %value = wami.load %frame_base : i32
+      wami.stack_restore %caller_sp
+      return %value : i32
+    }
+    ```
+  }];
+  let dependentDialects = [
+    "arith::ArithDialect",
+    "wami::WAMIDialect"
+  ];
+}
+
 def WAMILowerLibmMath : Pass<"wami-lower-libm-math", "ModuleOp"> {
   let summary = "Lower math operations without an instruction to libm calls";
   let description = [{
