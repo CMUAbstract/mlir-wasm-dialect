@@ -94,7 +94,8 @@ def WasmStack_ContBindOp : WasmStack_Op<"cont.bind"> {
   let summary = "Bind arguments to continuation";
   let description = [{
     Binds arguments to a continuation, creating a new continuation with
-    fewer expected arguments.
+    fewer expected arguments. The continuation is on top of the stack, above
+    the bound arguments.
   }];
 
   let arguments = (ins

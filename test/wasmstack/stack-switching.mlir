@@ -13,6 +13,9 @@ wasmstack.module @stack_switching {
   // CHECK: wasmstack.type.cont @gen_cont = cont @gen_func
   wasmstack.type.cont @gen_cont = cont @gen_func
 
+  wasmstack.type.func @bound_func = () -> i32
+  wasmstack.type.cont @bound_cont = cont @bound_func
+
   // Define a tag for yielding values
   // CHECK: wasmstack.tag @yield : (i32) -> i32
   wasmstack.tag @yield : (i32) -> i32
@@ -63,19 +66,14 @@ wasmstack.module @stack_switching {
   // Example with cont.bind
   // CHECK-LABEL: wasmstack.func @partial_application
   wasmstack.func @partial_application : () -> i32 {
-    // Get function reference
-    wasmstack.ref.func @generator
-
-    // Create continuation
-    wasmstack.cont.new @gen_cont
-
-    // Bind the first argument
+    // Push the argument first; cont.bind consumes cont on top.
     wasmstack.i32.const 42
-    wasmstack.cont.bind @gen_cont -> @gen_cont
+    wasmstack.ref.func @generator
+    wasmstack.cont.new @gen_cont
+    wasmstack.cont.bind @gen_cont -> @bound_cont
 
-    // Now we have a continuation that needs no arguments
-    wasmstack.i32.const 0  // dummy
-    wasmstack.resume @gen_cont
+    // The bound continuation needs no arguments.
+    wasmstack.resume @bound_cont
     wasmstack.return
   }
 }

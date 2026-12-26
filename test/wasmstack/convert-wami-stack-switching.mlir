@@ -23,8 +23,12 @@
 
 // CHECK-LABEL: wasmstack.func @driver_bind
 // CHECK: wasmstack.cont.new @src_ct
+// CHECK-NEXT: wasmstack.local.set [[SRC:[0-9]+]] : !wasmstack.contref_nonnull<@src_ct>
 // CHECK: wasmstack.i32.const 7
-// CHECK: wasmstack.cont.bind @src_ct -> @dst_ct
+// CHECK-NEXT: wasmstack.local.set [[BOUND:[0-9]+]] : i32
+// CHECK: wasmstack.local.get [[BOUND]] : i32
+// CHECK-NEXT: wasmstack.local.get [[SRC]] : !wasmstack.contref_nonnull<@src_ct>
+// CHECK-NEXT: wasmstack.cont.bind @src_ct -> @dst_ct
 // CHECK: wasmstack.local.get [[ARG_BIND:[0-9]+]] : i32
 // CHECK: wasmstack.local.get [[CONT_BIND:[0-9]+]] : !wasmstack.contref_nonnull<@dst_ct>
 // CHECK-NEXT: wasmstack.resume @dst_ct (@switch_yield -> switch)
