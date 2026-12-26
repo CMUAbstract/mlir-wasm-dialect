@@ -108,8 +108,7 @@ static bool allUsesLeadToErasedOps(Value v,
   });
 }
 
-/// Whether the IV has no live use left once `erasedOps` are gone, so that
-/// dropping it does not increase register pressure.
+/// Whether the IV has no live use left once `erasedOps` are gone.
 static bool isIVDeadAfterErasure(Value iv,
                                  const DenseSet<Operation *> &erasedOps) {
   DenseSet<Value> visited;

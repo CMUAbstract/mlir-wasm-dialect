@@ -111,7 +111,9 @@ struct ReductionChain {
 } // namespace
 
 static bool isOrderingPredicate(arith::CmpIPredicate pred) {
-  return pred != arith::CmpIPredicate::eq && pred != arith::CmpIPredicate::ne;
+  using P = arith::CmpIPredicate;
+  return llvm::is_contained(
+      {P::slt, P::sle, P::sgt, P::sge, P::ult, P::ule, P::ugt, P::uge}, pred);
 }
 
 /// Try to match `val` as a commutative, associative reduction operation.

@@ -65,7 +65,6 @@ static void flattenAddiTree(Value v, SmallVectorImpl<Value> &nonConstLeaves,
     constSum += *cval;
     return;
   }
-  // Fold muli where both operands are effective constants.
   if (auto mulOp = v.getDefiningOp<arith::MulIOp>()) {
     auto lhsConst = getConstantIntThroughOneCast(mulOp.getLhs());
     auto rhsConst = getConstantIntThroughOneCast(mulOp.getRhs());

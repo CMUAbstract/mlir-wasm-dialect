@@ -58,13 +58,11 @@ static std::optional<int64_t> getConstantDifference(Value a, Value b,
     return std::nullopt;
   };
 
-  // addi: diff propagates directly (symmetric case).
   if (auto aa = a.getDefiningOp<arith::AddIOp>())
     if (auto ab = b.getDefiningOp<arith::AddIOp>())
       if (auto d = matchSharedOperandAddi(aa, ab))
         return d;
 
-  // Asymmetric addi: only one side is addi.
   // a = addi(X, Y): a - b = (X - b) + constY  or  (Y - b) + constX
   auto tryAsymAddi = [&](arith::AddIOp addOp, Value other,
                          bool addIsA) -> std::optional<int64_t> {
