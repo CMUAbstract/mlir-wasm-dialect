@@ -90,10 +90,14 @@ LogicalResult IndexSpace::analyze(ModuleOp module) {
     });
   }
 
-  module->walk([&](RefFuncOp refFunc) {
+  auto declareReferencedFunction = [&](RefFuncOp refFunc) {
     if (auto funcIdx = tryGetFuncIndex(refFunc.getFuncAttr().getValue()))
       refFuncDeclarationIndices.push_back(*funcIdx);
-  });
+  };
+  for (FuncOp func : body.getOps<FuncOp>())
+    func->walk(declareReferencedFunction);
+  for (GlobalOp global : body.getOps<GlobalOp>())
+    global->walk(declareReferencedFunction);
   llvm::sort(refFuncDeclarationIndices);
   refFuncDeclarationIndices.erase(llvm::unique(refFuncDeclarationIndices),
                                   refFuncDeclarationIndices.end());
