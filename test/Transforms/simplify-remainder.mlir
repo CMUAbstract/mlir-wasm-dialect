@@ -210,3 +210,44 @@ func.func @remsi_by_one(%x: i32) -> i32 {
   %rem = arith.remsi %x, %c1 : i32
   return %rem : i32
 }
+
+//===----------------------------------------------------------------------===//
+// A remainder of a rewritten remainder keeps its range
+//===----------------------------------------------------------------------===//
+
+// CHECK-LABEL: func.func @remsi_of_rewritten_rem
+// CHECK-NOT:     arith.rem
+// CHECK:         %[[AND:.*]] = arith.andi
+// CHECK-NOT:     arith.rem
+// CHECK:         return %[[AND]]
+func.func @remsi_of_rewritten_rem(%x: i32) -> i32 {
+  %c8 = arith.constant 8 : i32
+  %c12 = arith.constant 12 : i32
+  %inner = arith.remui %x, %c8 : i32
+  %outer = arith.remsi %inner, %c12 : i32
+  return %outer : i32
+}
+
+//===----------------------------------------------------------------------===//
+// Values that do not fit in int64_t
+//===----------------------------------------------------------------------===//
+
+// CHECK-LABEL: func.func @remsi_i128
+// CHECK:         arith.remsi
+func.func @remsi_i128(%x: i128) -> i128 {
+  %c3 = arith.constant 3 : i128
+  %rem = arith.remsi %x, %c3 : i128
+  return %rem : i128
+}
+
+// Twice the divisor exceeds the i64 range, so x < 2 * divisor holds.
+// CHECK-LABEL: func.func @remsi_large_divisor
+// CHECK-NOT:     arith.rem
+// CHECK:         arith.select
+func.func @remsi_large_divisor(%x: i64) -> i64 {
+  %max = arith.constant 9223372036854775807 : i64
+  %divisor = arith.constant 6000000000000000001 : i64
+  %nonneg = arith.andi %x, %max : i64
+  %rem = arith.remsi %nonneg, %divisor : i64
+  return %rem : i64
+}
