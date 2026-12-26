@@ -11,19 +11,12 @@
 
 namespace mlir::wasmstack {
 
-static Type localStorageType(Value value) {
-  Type type = value.getType();
-  if (auto localRef = dyn_cast<wasmssa::LocalRefType>(type))
-    type = localRef.getElementType();
-  return toWasmStackType(type);
-}
-
 LocalAllocator::LocalAllocator(wasmssa::FuncOp funcOp,
                                ArrayRef<Value> localOrder,
                                ArrayRef<Value> teeOrder) {
   auto assignNextIndex = [&](Value value) {
     if (localIndices.try_emplace(value, localTypes.size()).second)
-      localTypes.push_back(localStorageType(value));
+      localTypes.push_back(toWasmStackType(value.getType()));
   };
 
   llvm::for_each(funcOp.getBody().front().getArguments(), assignNextIndex);
