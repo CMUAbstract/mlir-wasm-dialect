@@ -15,8 +15,11 @@
 
 namespace mlir::wami {
 
-/// WebAssembly only has 32-bit and 64-bit integers.
+/// Returns the smallest WebAssembly integer type that holds `type`, or null if
+/// it is wider than 64 bits.
 static IntegerType wasmIntegerTypeFor(IntegerType type) {
+  if (type.getWidth() > 64)
+    return {};
   return IntegerType::get(type.getContext(), type.getWidth() <= 32 ? 32 : 64);
 }
 

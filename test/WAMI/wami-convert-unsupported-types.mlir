@@ -41,3 +41,19 @@ func.func @f16_constant() {
   %x = arith.constant 1.0 : f16
   return
 }
+
+// -----
+
+func.func @i128_constant() {
+  // expected-error @+1 {{failed to legalize operation 'arith.constant'}}
+  %x = arith.constant 73786976294838206465 : i128
+  return
+}
+
+// -----
+
+func.func @i128_from_i64(%a: i64) {
+  // expected-error @+1 {{failed to legalize operation 'arith.extui'}}
+  %x = arith.extui %a : i64 to i128
+  return
+}
