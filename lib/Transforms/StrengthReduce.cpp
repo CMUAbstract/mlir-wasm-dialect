@@ -293,15 +293,29 @@ static SmallVector<Candidate> collectIVScalingCandidates(scf::ForOp forOp) {
   return candidates;
 }
 
-/// Whether the step of `forOp` stays positive when multiplied by the positive
-/// `factor`. An index has 32 bits in WebAssembly.
+/// Whether `forOp` still runs the same iterations after its bounds and step are
+/// multiplied by the positive `factor`. An index has 32 bits in WebAssembly, so
+/// a product that wraps around would change the trip count.
 static bool canScaleBounds(scf::ForOp forOp, int64_t factor) {
   auto fitsScaled = [&](int64_t v) {
     int64_t scaled;
     return !llvm::MulOverflow(v, factor, scaled) && llvm::isInt<32>(scaled);
   };
   auto step = getConstantIntThroughCasts(forOp.getStep());
-  return step && fitsScaled(*step);
+  if (!step || !fitsScaled(*step))
+    return false;
+
+  auto lb = getConstantIntThroughCasts(forOp.getLowerBound());
+  if (lb && !fitsScaled(*lb))
+    return false;
+  // The IV exceeds the upper bound by up to step - 1 when the loop exits.
+  auto ub = getConstantIntThroughCasts(forOp.getUpperBound());
+  if (ub && (!fitsScaled(*ub) || !fitsScaled(*ub + *step - 1)))
+    return false;
+
+  // Bounds only known at run time are assumed to stay in range if the stride is
+  // small enough to be an address computation rather than, say, a hash.
+  return (lb && ub) || llvm::isUInt<16>(*step * factor);
 }
 
 /// Try bounds-based reduction: fold the multiply factor into the loop
@@ -335,11 +349,11 @@ static bool tryBoundsBasedReduction(IRRewriter &rewriter, scf::ForOp forOp,
   Value lb = forOp.getLowerBound();
   Value step = forOp.getStep();
 
-  Value factorIndex =
-      first.isShift() ? Value(arith::ConstantOp::create(
-                            rewriter, loc, rewriter.getIndexType(),
-                            rewriter.getIndexAttr(*factor)))
-                      : materializeAsIndex(rewriter, loc, first.factor);
+  Value factorIndex = first.isShift()
+                          ? Value(arith::ConstantOp::create(
+                                rewriter, loc, rewriter.getIndexType(),
+                                rewriter.getIndexAttr(*factor)))
+                          : materializeAsIndex(rewriter, loc, first.factor);
 
   Value newLb = lb;
   if (!isConstantZero(lb))

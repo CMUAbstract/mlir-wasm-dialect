@@ -1194,3 +1194,71 @@ func.func @dynamic_step(%n: index, %step: index) {
   }
   return
 }
+
+//===----------------------------------------------------------------------===//
+// Test 48: The scaled upper bound does not fit in an index
+//===----------------------------------------------------------------------===//
+
+// CHECK-LABEL: func.func @scaled_bound_beyond_index_range
+// CHECK:         %[[C3:.*]] = arith.constant 3 : index
+// CHECK:         scf.for %{{.*}} = %{{.*}} to %[[C3]] step %{{.*}} iter_args
+func.func @scaled_bound_beyond_index_range() {
+  %c0 = arith.constant 0 : index
+  %c1 = arith.constant 1 : index
+  %c3 = arith.constant 3 : index
+  %factor = arith.constant 1103515245 : i32
+  scf.for %i = %c0 to %c3 step %c1 {
+    %cast = arith.index_cast %i : index to i32
+    %mul = arith.muli %cast, %factor : i32
+    func.call @use_i32(%mul) : (i32) -> ()
+  }
+  return
+}
+
+//===----------------------------------------------------------------------===//
+// Test 49: The scaled upper bound fits, but the final IV value would not
+//===----------------------------------------------------------------------===//
+
+// CHECK-LABEL: func.func @scaled_final_iv_beyond_index_range
+// CHECK:         %[[UB:.*]] = arith.constant 32767 : index
+// CHECK:         scf.for %{{.*}} = %{{.*}} to %[[UB]] step %{{.*}} iter_args
+func.func @scaled_final_iv_beyond_index_range() {
+  %c0 = arith.constant 0 : index
+  %c2 = arith.constant 2 : index
+  %ub = arith.constant 32767 : index
+  %factor = arith.constant 65536 : i32
+  scf.for %i = %c0 to %ub step %c2 {
+    %cast = arith.index_cast %i : index to i32
+    %mul = arith.muli %cast, %factor : i32
+    func.call @use_i32(%mul) : (i32) -> ()
+  }
+  return
+}
+
+//===----------------------------------------------------------------------===//
+// Test 50: Large factors scale constant bounds whose product fits, but not
+// bounds only known at run time
+//===----------------------------------------------------------------------===//
+
+// CHECK-LABEL: func.func @large_factor
+// CHECK-SAME:    (%[[N:.*]]: index)
+// CHECK-DAG:     %[[C100:.*]] = arith.constant 100 : index
+// CHECK-DAG:     %[[FACTOR:.*]] = arith.constant 1000000 : index
+// CHECK:         %[[NEW_UB:.*]] = arith.muli %[[C100]], %[[FACTOR]] : index
+// CHECK:         scf.for %{{.*}} = %{{.*}} to %[[NEW_UB]] step %[[FACTOR]] {
+// CHECK:         scf.for %{{.*}} = %{{.*}} to %[[N]] step %{{.*}} iter_args
+func.func @large_factor(%n: index) {
+  %c0 = arith.constant 0 : index
+  %c1 = arith.constant 1 : index
+  %c100 = arith.constant 100 : index
+  %factor = arith.constant 1000000 : index
+  scf.for %i = %c0 to %c100 step %c1 {
+    %mul = arith.muli %i, %factor : index
+    func.call @use_index(%mul) : (index) -> ()
+  }
+  scf.for %i = %c0 to %n step %c1 {
+    %mul = arith.muli %i, %factor : index
+    func.call @use_index(%mul) : (index) -> ()
+  }
+  return
+}

@@ -24,7 +24,9 @@ def StrengthReduce : Pass<"strength-reduce", "ModuleOp"> {
     1. Bounds-based (preferred): Folds the multiply factor into the loop bounds,
        replacing lb/ub/step with lb*K/ub*K/step*K. Requires all candidates to
        share the same positive constant factor, a constant step, and the IV to
-       have no surviving uses.
+       have no surviving uses. Constant bounds must stay in the 32-bit range of
+       an index. Bounds only known at run time are assumed to do so if step*K is
+       below 2^16, that is, if the loop plausibly computes addresses.
 
     2. Accumulator-based (fallback): Converts each multiply into a loop-carried
        accumulator that increments by K*step each iteration. Handles multiple
