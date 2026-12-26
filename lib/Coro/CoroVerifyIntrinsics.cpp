@@ -22,10 +22,21 @@ namespace mlir::coro {
 #include "Coro/CoroPasses.h.inc"
 
 namespace {
+/// Types of the intrinsics called for a kind; null for those never called.
 struct KindUsage {
-  SmallVector<Type> spawnArgTypes;
-  SmallVector<Type> resumeArgTypes;
-  SmallVector<Type> resumePayloadTypes;
+  FunctionType spawnType;
+  FunctionType resumeType;
+
+  ArrayRef<Type> getSpawnArgTypes() const {
+    return spawnType ? spawnType.getInputs() : ArrayRef<Type>();
+  }
+  ArrayRef<Type> getResumeArgTypes() const {
+    return resumeType ? resumeType.getInputs().drop_front() : ArrayRef<Type>();
+  }
+  ArrayRef<Type> getResumePayloadTypes() const {
+    assert(resumeType && "coro.resume is never called");
+    return resumeType.getResults().drop_front(2);
+  }
 };
 } // namespace
 
@@ -41,23 +52,15 @@ verifyEachCall(Operation *root,
   return failure(result.wasInterrupted());
 }
 
-static LogicalResult verifySpawnCall(func::CallOp callOp, StringRef kind,
-                                     KindUsage &usage) {
+static LogicalResult verifySpawnCall(func::CallOp callOp, KindUsage &usage) {
   if (callOp.getNumResults() != 1 ||
       !callOp.getResult(0).getType().isInteger(64))
     return callOp.emitError("coro.spawn.* must return a single i64 handle");
-  if (!usage.spawnArgTypes.empty() &&
-      !llvm::equal(callOp.getOperandTypes(), usage.spawnArgTypes))
-    return callOp.emitError(
-               "inconsistent coro.spawn.* argument types for kind '")
-           << kind << "'";
-  usage.spawnArgTypes.assign(callOp.getOperandTypes().begin(),
-                             callOp.getOperandTypes().end());
+  usage.spawnType = callOp.getCalleeType();
   return success();
 }
 
-static LogicalResult verifyResumeCall(func::CallOp callOp, StringRef kind,
-                                      KindUsage &usage) {
+static LogicalResult verifyResumeCall(func::CallOp callOp, KindUsage &usage) {
   if (callOp.getNumOperands() < 1)
     return callOp.emitError("coro.resume.* requires a leading handle operand");
   if (!callOp.getOperand(0).getType().isInteger(64))
@@ -70,21 +73,7 @@ static LogicalResult verifyResumeCall(func::CallOp callOp, StringRef kind,
   if (!callOp.getResult(1).getType().isInteger(1))
     return callOp.emitError("coro.resume.* second result must be i1 done flag");
 
-  auto resumeArgTypes = llvm::drop_begin(callOp.getOperandTypes());
-  auto resumePayloadTypes = llvm::drop_begin(callOp.getResultTypes(), 2);
-  if (!usage.resumeArgTypes.empty() &&
-      !llvm::equal(resumeArgTypes, usage.resumeArgTypes))
-    return callOp.emitError(
-               "inconsistent coro.resume.* argument types for kind '")
-           << kind << "'";
-  if (!usage.resumePayloadTypes.empty() &&
-      !llvm::equal(resumePayloadTypes, usage.resumePayloadTypes))
-    return callOp.emitError(
-               "inconsistent coro.resume.* result types for kind '")
-           << kind << "'";
-  usage.resumeArgTypes.assign(resumeArgTypes.begin(), resumeArgTypes.end());
-  usage.resumePayloadTypes.assign(resumePayloadTypes.begin(),
-                                  resumePayloadTypes.end());
+  usage.resumeType = callOp.getCalleeType();
   return success();
 }
 
@@ -96,9 +85,9 @@ static LogicalResult verifyIntrinsicCall(func::CallOp callOp,
 
   switch (intrinsic->op) {
   case CoroIntrinsicOp::Spawn:
-    return verifySpawnCall(callOp, intrinsic->kind, usages[intrinsic->kind]);
+    return verifySpawnCall(callOp, usages[intrinsic->kind]);
   case CoroIntrinsicOp::Resume:
-    return verifyResumeCall(callOp, intrinsic->kind, usages[intrinsic->kind]);
+    return verifyResumeCall(callOp, usages[intrinsic->kind]);
   case CoroIntrinsicOp::Yield:
     return success();
   case CoroIntrinsicOp::IsDone:
@@ -122,17 +111,21 @@ static LogicalResult verifyImplSignature(ModuleOp module, func::FuncOp implFunc,
                                          StringRef kind,
                                          const KindUsage &usage) {
   FunctionType implType = implFunc.getFunctionType();
-  if (!usage.resumePayloadTypes.empty() &&
-      !llvm::equal(implType.getResults(), usage.resumePayloadTypes))
+  if (usage.resumeType &&
+      implType.getResults() != usage.getResumePayloadTypes())
     return module.emitError("coroutine implementation @")
            << implFunc.getSymName() << " result types do not match coro.resume."
            << kind;
 
-  if (usage.spawnArgTypes.empty() && usage.resumeArgTypes.empty())
-    return success();
-  if (!llvm::equal(
-          implType.getInputs(),
-          llvm::concat<const Type>(usage.spawnArgTypes, usage.resumeArgTypes)))
+  ArrayRef<Type> inputs = implType.getInputs();
+  ArrayRef<Type> spawnArgs = usage.getSpawnArgTypes();
+  ArrayRef<Type> resumeArgs = usage.getResumeArgTypes();
+  size_t numKnownInputs = spawnArgs.size() + resumeArgs.size();
+  bool allInputsKnown = usage.spawnType && usage.resumeType;
+  if (inputs.size() < numKnownInputs ||
+      (allInputsKnown && inputs.size() != numKnownInputs) ||
+      inputs.take_front(spawnArgs.size()) != spawnArgs ||
+      inputs.take_back(resumeArgs.size()) != resumeArgs)
     return module.emitError("coroutine implementation @")
            << implFunc.getSymName()
            << " input types must equal spawn args + resume args for kind '"
@@ -149,13 +142,15 @@ static LogicalResult verifyYieldsInImpl(func::FuncOp implFunc, StringRef kind,
     if (intrinsic->kind != kind)
       return callOp.emitError("coro.yield.* inside @")
              << implFunc.getSymName() << " must use suffix '" << kind << "'";
-    if (!llvm::equal(callOp.getOperandTypes(), usage.resumePayloadTypes))
+    if (!usage.resumeType)
+      return success();
+    if (!llvm::equal(callOp.getOperandTypes(), usage.getResumePayloadTypes()))
       return callOp.emitError("coro.yield.")
              << kind
              << " operand types must match coro.resume payload types for kind "
                 "'"
              << kind << "'";
-    if (!llvm::equal(callOp.getResultTypes(), usage.resumeArgTypes))
+    if (!llvm::equal(callOp.getResultTypes(), usage.getResumeArgTypes()))
       return callOp.emitError("coro.yield.")
              << kind
              << " result types must match coro.resume argument types for kind "
