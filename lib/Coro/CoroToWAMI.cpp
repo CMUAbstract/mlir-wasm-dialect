@@ -325,16 +325,39 @@ static void replaceResumeResults(wasmssa::FuncCallOp callOp,
     callOp.getResult(i).replaceAllUsesWith(helperCall.getResult(i));
 }
 
-/// Avoids reference-typed select materialization so runtimes without
-/// ref-select support can execute coroutines that have a single spawn site.
+/// Loads the slot's continuation, or null if `handle` is not the slot's, in
+/// which case the resume traps. Branches rather than selecting a reference so
+/// that runtimes without ref-select support can execute coroutines that have a
+/// single spawn site.
+static Value emitLoadContForHandle(OpBuilder &b, Location loc, Value handle,
+                                   const RuntimeSlot &slot) {
+  Value matches = emitHandleMatches(b, loc, handle, slot);
+  Type contType = slot.getNullableContType();
+  Block *before = b.getInsertionBlock();
+  Block *after = before->splitBlock(b.getInsertionPoint());
+
+  b.setInsertionPointToEnd(before);
+  auto ifOp = wasmssa::IfOp::create(b, loc, matches, /*inputs=*/ValueRange(),
+                                    /*target=*/after);
+  OpBuilder thenBuilder = OpBuilder::atBlockBegin(ifOp.createIfBlock());
+  wasmssa::BlockReturnOp::create(thenBuilder, loc,
+                                 loadSlotCont(thenBuilder, loc, slot));
+  OpBuilder elseBuilder = OpBuilder::atBlockBegin(ifOp.createElseBlock());
+  Value nullCont = wami::RefNullOp::create(elseBuilder, loc, contType);
+  wasmssa::BlockReturnOp::create(elseBuilder, loc, nullCont);
+
+  b.setInsertionPointToStart(after);
+  return after->addArgument(contType, loc);
+}
+
 static void lowerResumeSingleSlot(wasmssa::FuncCallOp callOp,
                                   const KindRuntime &runtime) {
   OpBuilder b(callOp);
   Location loc = callOp.getLoc();
   const RuntimeSlot &slot = runtime.slots.front();
-  Value oldCont = loadSlotCont(b, loc, slot);
+  Value cont = emitLoadContForHandle(b, loc, callOp.getOperand(0), slot);
   wasmssa::FuncCallOp helperCall =
-      emitResumeHelperCall(b, callOp, runtime, oldCont);
+      emitResumeHelperCall(b, callOp, runtime, cont);
   Value ready = createSlotStateConst(b, loc, SlotState::Ready);
   Value doneState = createSlotStateConst(b, loc, SlotState::Done);
   Value resumedState =

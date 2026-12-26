@@ -43,8 +43,15 @@ module {
 // CHECK: wami.ref.func @coro.impl.generator
 // CHECK: wami.cont.new
 // CHECK: wasmssa.global_set @coro_slot_1_cont
-// CHECK: wasmssa.global_get @coro_slot_1_cont
-// CHECK-NEXT: wasmssa.call @coro.rt.resume.generator
+// CHECK: %[[MATCHES:.*]] = wasmssa.eq
+// CHECK-NEXT: wasmssa.if %[[MATCHES]] : {
+// CHECK-NEXT: %[[CONT:.*]] = wasmssa.global_get @coro_slot_1_cont
+// CHECK-NEXT: wasmssa.block_return %[[CONT]]
+// CHECK-NEXT: } else {
+// CHECK-NEXT: %[[NULL:.*]] = wami.ref.null
+// CHECK-NEXT: wasmssa.block_return %[[NULL]]
+// CHECK: ^bb1(%[[RESUMED:.*]]: !wami.cont<@coro_ct_generator_b0, true>):
+// CHECK-NEXT: wasmssa.call @coro.rt.resume.generator(%[[RESUMED]],
 // CHECK: wasmssa.call @coro.rt.resume.generator
 // CHECK-NOT: wasmssa.call @coro.spawn.generator
 // CHECK-NOT: wasmssa.call @coro.resume.generator
