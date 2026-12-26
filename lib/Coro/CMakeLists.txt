@@ -1,6 +1,11 @@
 add_mlir_dialect_library(
   MLIRCoro
-  CoroPasses.cpp
+  CoroIntrinsics.cpp
+  CoroLLVMRuntime.cpp
+  CoroNormalize.cpp
+  CoroToLLVM.cpp
+  CoroToWAMI.cpp
+  CoroVerifyIntrinsics.cpp
   ADDITIONAL_HEADER_DIRS
   ${PROJECT_SOURCE_DIR}/include/Coro
   DEPENDS
