@@ -1437,3 +1437,30 @@ func.func @index_cast_to_i64(%offset: index) {
   }
   return
 }
+
+//===----------------------------------------------------------------------===//
+// Test 56: Negative — min(a + b, 10) may be below -2^29 because a + b may wrap
+// around
+//===----------------------------------------------------------------------===//
+
+// CHECK-LABEL: func.func @bound_from_wrapping_sum
+// CHECK:         %[[N:.*]] = arith.minsi
+// CHECK:         scf.for %{{.*}} = %{{.*}} to %[[N]] step %{{.*}} iter_args
+func.func @bound_from_wrapping_sum(%a_i32: i32, %b_i32: i32) {
+  %c0 = arith.constant 0 : index
+  %c1 = arith.constant 1 : index
+  %c10 = arith.constant 10 : index
+  %c8 = arith.constant 8 : index
+  %c1_i32 = arith.constant 1 : i32
+  %a_i31 = arith.shrui %a_i32, %c1_i32 : i32
+  %b_i31 = arith.shrui %b_i32, %c1_i32 : i32
+  %a = arith.index_cast %a_i31 : i32 to index
+  %b = arith.index_cast %b_i31 : i32 to index
+  %sum = arith.addi %a, %b : index
+  %n = arith.minsi %sum, %c10 : index
+  scf.for %i = %c0 to %n step %c1 {
+    %mul = arith.muli %i, %c8 : index
+    func.call @use_index(%mul) : (index) -> ()
+  }
+  return
+}
