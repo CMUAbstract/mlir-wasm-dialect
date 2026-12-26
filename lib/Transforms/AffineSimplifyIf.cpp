@@ -1,5 +1,4 @@
-//===- AffineSimplifyIf.cpp - Eliminate provable affine.if ops ---*- C++
-//-*-===//
+//===- AffineSimplifyIf.cpp - Eliminate provable affine.if ops ------------===//
 //
 // This file is licensed under the Apache License v2.0 with LLVM Exceptions.
 // See https://llvm.org/LICENSE.txt for license information.
