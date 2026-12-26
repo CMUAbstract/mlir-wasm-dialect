@@ -1158,3 +1158,39 @@ func.func @i32_loop(%n: i32) {
   }
   return
 }
+
+//===----------------------------------------------------------------------===//
+// Test 46: The product of step and factor does not fit in an index
+//===----------------------------------------------------------------------===//
+
+// CHECK-LABEL: func.func @scaled_step_beyond_index_range
+// CHECK-SAME:    (%[[N:.*]]: index)
+// CHECK:         scf.for %{{.*}} = %{{.*}} to %[[N]] step %{{.*}} iter_args
+func.func @scaled_step_beyond_index_range(%n: index) {
+  %c0 = arith.constant 0 : index
+  %step = arith.constant 32768 : index
+  %factor = arith.constant 65536 : i32
+  scf.for %i = %c0 to %n step %step {
+    %cast = arith.index_cast %i : index to i32
+    %mul = arith.muli %cast, %factor : i32
+    func.call @use_i32(%mul) : (i32) -> ()
+  }
+  return
+}
+
+//===----------------------------------------------------------------------===//
+// Test 47: A step only known at run time may overflow once scaled
+//===----------------------------------------------------------------------===//
+
+// CHECK-LABEL: func.func @dynamic_step
+// CHECK-SAME:    (%[[N:.*]]: index, %[[STEP:.*]]: index)
+// CHECK:         scf.for %{{.*}} = %{{.*}} to %[[N]] step %[[STEP]] iter_args
+func.func @dynamic_step(%n: index, %step: index) {
+  %c0 = arith.constant 0 : index
+  %c4 = arith.constant 4 : index
+  scf.for %i = %c0 to %n step %step {
+    %mul = arith.muli %i, %c4 : index
+    func.call @use_index(%mul) : (index) -> ()
+  }
+  return
+}
