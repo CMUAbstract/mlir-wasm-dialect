@@ -239,7 +239,6 @@ struct CmpIOpLowering : public OpConversionPattern<arith::CmpIOp> {
   }
 };
 
-/// Only ordered comparisons are supported.
 struct CmpFOpLowering : public OpConversionPattern<arith::CmpFOp> {
   using OpConversionPattern<arith::CmpFOp>::OpConversionPattern;
 
@@ -249,7 +248,7 @@ struct CmpFOpLowering : public OpConversionPattern<arith::CmpFOp> {
     switch (op.getPredicate()) {
     case arith::CmpFPredicate::OEQ:
       return replaceWithCmp<wasmssa::EqOp>(op, adaptor, rewriter);
-    case arith::CmpFPredicate::ONE:
+    case arith::CmpFPredicate::UNE:
       return replaceWithCmp<wasmssa::NeOp>(op, adaptor, rewriter);
     case arith::CmpFPredicate::OLT:
       return replaceWithCmp<wasmssa::LtOp>(op, adaptor, rewriter);
@@ -259,6 +258,18 @@ struct CmpFOpLowering : public OpConversionPattern<arith::CmpFOp> {
       return replaceWithCmp<wasmssa::GtOp>(op, adaptor, rewriter);
     case arith::CmpFPredicate::OGE:
       return replaceWithCmp<wasmssa::GeOp>(op, adaptor, rewriter);
+    case arith::CmpFPredicate::ONE: {
+      // WebAssembly ne is true if an operand is NaN, lt and gt are false.
+      Location loc = op.getLoc();
+      Type i32Type = rewriter.getI32Type();
+      Value isLess = wasmssa::LtOp::create(
+          rewriter, loc, i32Type, adaptor.getLhs(), adaptor.getRhs());
+      Value isGreater = wasmssa::GtOp::create(
+          rewriter, loc, i32Type, adaptor.getLhs(), adaptor.getRhs());
+      rewriter.replaceOpWithNewOp<wasmssa::OrOp>(op, i32Type, isLess,
+                                                 isGreater);
+      return success();
+    }
     default:
       return rewriter.notifyMatchFailure(op,
                                          "unsupported comparison predicate");
