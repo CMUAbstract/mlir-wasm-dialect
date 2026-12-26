@@ -22,6 +22,7 @@
 #include "mlir/IR/BuiltinOps.h"
 
 #include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/Sequence.h"
 
 namespace mlir::coro {
 
@@ -87,8 +88,9 @@ struct RuntimeObjectRef {
         ptr, ArrayRef<LLVM::GEPArg>{0, static_cast<int32_t>(field)});
   }
 
-  Value load(OpBuilder &b, Location loc, unsigned field, Type type) const {
-    return LLVM::LoadOp::create(b, loc, type, createFieldPtr(b, loc, field));
+  Value load(OpBuilder &b, Location loc, unsigned field) const {
+    return LLVM::LoadOp::create(b, loc, info.runtimeType.getBody()[field],
+                                createFieldPtr(b, loc, field));
   }
 
   void store(OpBuilder &b, Location loc, unsigned field, Value value) const {
@@ -96,10 +98,10 @@ struct RuntimeObjectRef {
   }
 
   SmallVector<Value> loadFields(OpBuilder &b, Location loc, unsigned base,
-                                ArrayRef<Type> types) const {
+                                unsigned count) const {
     SmallVector<Value> values;
-    for (auto [idx, type] : llvm::enumerate(types))
-      values.push_back(load(b, loc, base + idx, type));
+    for (unsigned field : llvm::seq(base, base + count))
+      values.push_back(load(b, loc, field));
     return values;
   }
 
@@ -129,8 +131,7 @@ SmallVector<Value> unpackLLVMValues(OpBuilder &b, Location loc, Value packed,
 /// Ensures the allocator, llvm.trap and llvm.coro.* functions the runtime
 /// calls.
 FailureOr<CoroLLVMRuntimeDecls>
-ensureCoroLLVMRuntimeDecls(ModuleOp module, Operation *diagOp,
-                           OpBuilder &moduleBuilder);
+ensureCoroLLVMRuntimeDecls(ModuleOp module, OpBuilder &moduleBuilder);
 
 void appendTrapBlock(Block *trapBlock, const CoroLLVMRuntimeDecls &decls,
                      Location loc);

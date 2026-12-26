@@ -16,7 +16,7 @@
 
 #include "llvm/ADT/Hashing.h"
 #include "llvm/ADT/STLExtras.h"
-#include "llvm/ADT/StringMap.h"
+#include <map>
 
 namespace mlir::coro {
 
@@ -55,11 +55,14 @@ static bool hasFuncDialectCoroSymbols(ModuleOp module) {
   });
 }
 
-static llvm::StringMap<CoroLLVMKindInfo> collectKindInfos(ModuleOp module) {
-  llvm::StringMap<CoroLLVMKindInfo> infosByKind;
+/// Ordered by kind so that the emitted module is deterministic.
+using KindInfoMap = std::map<std::string, CoroLLVMKindInfo, std::less<>>;
+
+static KindInfoMap collectKindInfos(ModuleOp module) {
+  KindInfoMap infosByKind;
   auto getInfo = [&](StringRef kind) -> CoroLLVMKindInfo & {
-    auto it = infosByKind.try_emplace(kind).first;
-    it->second.kind = it->first();
+    auto it = infosByKind.try_emplace(kind.str()).first;
+    it->second.kind = it->first;
     return it->second;
   };
   for (LLVM::LLVMFuncOp fn : module.getOps<LLVM::LLVMFuncOp>()) {
@@ -188,8 +191,7 @@ void ImplCoroutineRewriter::emitCoroPrologueAndSuspendBlock() {
   MLIRContext *ctx = implFn.getContext();
   Location loc = implFn.getLoc();
   auto ptrTy = LLVM::LLVMPointerType::get(ctx);
-  implFn->setAttr(
-      "passthrough",
+  implFn.setPassthroughAttr(
       ArrayAttr::get(ctx, {StringAttr::get(ctx, "presplitcoroutine")}));
 
   OpBuilder eb = OpBuilder::atBlockBegin(&implFn.getBody().front());
@@ -275,8 +277,8 @@ void ImplCoroutineRewriter::lowerYield(LLVM::CallOp yieldCall) {
   yieldCall.erase();
 
   OpBuilder rb = OpBuilder::atBlockBegin(resumeBlock);
-  SmallVector<Value> resumeValues =
-      rt.loadFields(rb, implLoc, info.resumeArgsBase, info.resumeArgTypes);
+  SmallVector<Value> resumeValues = rt.loadFields(
+      rb, implLoc, info.resumeArgsBase, info.resumeArgTypes.size());
   SmallVector<Value> contArgs;
   if (Value packed =
           packLLVMValues(rb, implLoc, info.yieldResumePackedType, resumeValues))
@@ -370,8 +372,8 @@ static LogicalResult rewriteImplAsCoroutine(const CoroLLVMKindInfo &info,
   return success();
 }
 
-static void redirectIntrinsicCallsToHelpers(
-    ModuleOp module, const llvm::StringMap<CoroLLVMKindInfo> &infosByKind) {
+static void redirectIntrinsicCallsToHelpers(ModuleOp module,
+                                            const KindInfoMap &infosByKind) {
   SmallVector<LLVM::CallOp> calls;
   module.walk([&](LLVM::CallOp callOp) { calls.push_back(callOp); });
   for (LLVM::CallOp callOp : calls) {
@@ -425,32 +427,24 @@ public:
       return;
     }
 
-    llvm::StringMap<CoroLLVMKindInfo> infosByKind = collectKindInfos(module);
+    KindInfoMap infosByKind = collectKindInfos(module);
     if (infosByKind.empty())
       return;
 
     OpBuilder moduleBuilder(module.getContext());
     moduleBuilder.setInsertionPointToStart(module.getBody());
     FailureOr<CoroLLVMRuntimeDecls> runtimeDecls =
-        ensureCoroLLVMRuntimeDecls(module, module, moduleBuilder);
+        ensureCoroLLVMRuntimeDecls(module, moduleBuilder);
     if (failed(runtimeDecls))
       return signalPassFailure();
 
-    SmallVector<CoroLLVMKindInfo *> orderedKinds;
-    for (auto &entry : infosByKind)
-      orderedKinds.push_back(&entry.second);
-    llvm::sort(orderedKinds,
-               [](const CoroLLVMKindInfo *a, const CoroLLVMKindInfo *b) {
-                 return a->kind < b->kind;
-               });
-
-    for (CoroLLVMKindInfo *info : orderedKinds) {
-      if (failed(validateKindAndComputeLayout(module, *info)))
+    for (auto &[kind, info] : infosByKind) {
+      if (failed(validateKindAndComputeLayout(module, info)))
         return signalPassFailure();
     }
-    for (CoroLLVMKindInfo *info : orderedKinds) {
-      if (failed(rewriteImplAsCoroutine(*info, *runtimeDecls)) ||
-          failed(buildKindHelpers(module, *info, *runtimeDecls, moduleBuilder)))
+    for (auto &[kind, info] : infosByKind) {
+      if (failed(rewriteImplAsCoroutine(info, *runtimeDecls)) ||
+          failed(buildKindHelpers(module, info, *runtimeDecls, moduleBuilder)))
         return signalPassFailure();
     }
     redirectIntrinsicCallsToHelpers(module, infosByKind);

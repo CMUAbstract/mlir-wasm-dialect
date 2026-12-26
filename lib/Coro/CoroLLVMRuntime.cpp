@@ -90,17 +90,16 @@ ensureLLVMFunctionDecl(ModuleOp module, Operation *diagOp, StringRef symName,
 }
 
 FailureOr<CoroLLVMRuntimeDecls>
-ensureCoroLLVMRuntimeDecls(ModuleOp module, Operation *diagOp,
-                           OpBuilder &moduleBuilder) {
+ensureCoroLLVMRuntimeDecls(ModuleOp module, OpBuilder &moduleBuilder) {
   MLIRContext *ctx = module.getContext();
-  Location loc = diagOp->getLoc();
+  Location loc = module.getLoc();
   auto ptrTy = LLVM::LLVMPointerType::get(ctx);
   auto i32Ty = IntegerType::get(ctx, 32);
   auto voidTy = LLVM::LLVMVoidType::get(ctx);
   auto voidOfPtrTy = LLVM::LLVMFunctionType::get(voidTy, {ptrTy});
   auto ensureDecl = [&](StringRef symName, LLVM::LLVMFunctionType type,
                         LLVMDeclKind declKind) {
-    return ensureLLVMFunctionDecl(module, diagOp, symName, type, moduleBuilder,
+    return ensureLLVMFunctionDecl(module, module, symName, type, moduleBuilder,
                                   declKind);
   };
 
@@ -133,7 +132,7 @@ ensureCoroLLVMRuntimeDecls(ModuleOp module, Operation *diagOp,
         moduleBuilder.getI32IntegerAttr(initialHeapPointer), /*alignment=*/0,
         /*addrSpace=*/0);
   } else if (heapGlobal.getGlobalType() != i32Ty || heapGlobal.getConstant()) {
-    return diagOp->emitError("existing @")
+    return module.emitError("existing @")
            << heapGlobalSym << " has incompatible type/constness";
   }
 
@@ -202,7 +201,7 @@ static ValidatedHandle emitHandleValidation(Block *entry, Block *trapBlock,
   LLVM::CondBrOp::create(b, loc, isNull, trapBlock, checkMagicBlock);
 
   b.setInsertionPointToStart(checkMagicBlock);
-  Value magic = rt.load(b, loc, MagicField, b.getI64Type());
+  Value magic = rt.load(b, loc, MagicField);
   Value magicOk = LLVM::ICmpOp::create(b, loc, LLVM::ICmpPredicate::eq, magic,
                                        createLLVMConstU64(b, loc, info.magic));
   LLVM::CondBrOp::create(b, loc, magicOk, validBlock, trapBlock);
@@ -251,14 +250,13 @@ static void buildResumeHelperBody(LLVM::LLVMFuncOp helper,
 
   Value handle = entry->getArgument(0);
   auto resumeArgs = entry->getArguments().drop_front();
-  auto ptrTy = LLVM::LLVMPointerType::get(helper.getContext());
   ValidatedHandle validated = emitHandleValidation(
       entry, trapBlock, checkMagicBlock, runBlock, loc, info);
   const RuntimeObjectRef &rt = validated.rt;
   auto emitReturnPayloads = [&](Value done) {
     SmallVector<Value> resumeResults{handle, done};
     llvm::append_range(resumeResults, rt.loadFields(b, loc, info.payloadsBase,
-                                                    info.payloadTypes));
+                                                    info.payloadTypes.size()));
     LLVM::ReturnOp::create(
         b, loc,
         packLLVMValues(b, loc, helper.getFunctionType().getReturnType(),
@@ -266,7 +264,7 @@ static void buildResumeHelperBody(LLVM::LLVMFuncOp helper,
   };
 
   b.setInsertionPointToStart(runBlock);
-  Value doneBeforeResume = rt.load(b, loc, DoneField, b.getI1Type());
+  Value doneBeforeResume = rt.load(b, loc, DoneField);
   LLVM::CondBrOp::create(b, loc, doneBeforeResume, doneFastBlock, startBlock);
 
   b.setInsertionPointToStart(doneFastBlock);
@@ -274,7 +272,7 @@ static void buildResumeHelperBody(LLVM::LLVMFuncOp helper,
 
   b.setInsertionPointToStart(startBlock);
   rt.storeFields(b, loc, info.resumeArgsBase, resumeArgs);
-  Value frame = rt.load(b, loc, FrameField, ptrTy);
+  Value frame = rt.load(b, loc, FrameField);
   Value isFirstStart = LLVM::ICmpOp::create(b, loc, LLVM::ICmpPredicate::eq,
                                             frame, validated.nullPtr);
   LLVM::CondBrOp::create(b, loc, isFirstStart, firstStartBlock,
@@ -282,7 +280,7 @@ static void buildResumeHelperBody(LLVM::LLVMFuncOp helper,
 
   b.setInsertionPointToStart(firstStartBlock);
   SmallVector<Value> implArgs =
-      rt.loadFields(b, loc, SpawnArgsBase, info.spawnArgTypes);
+      rt.loadFields(b, loc, SpawnArgsBase, info.spawnArgTypes.size());
   llvm::append_range(implArgs, resumeArgs);
   implArgs.push_back(rt.ptr);
   LLVM::CallOp::create(b, loc, TypeRange{info.implPayloadPackedType},
@@ -290,12 +288,11 @@ static void buildResumeHelperBody(LLVM::LLVMFuncOp helper,
   LLVM::BrOp::create(b, loc, collectBlock);
 
   b.setInsertionPointToStart(resumeExistingBlock);
-  LLVM::CallOp::create(b, loc, decls.coroResumeFn,
-                       rt.load(b, loc, FrameField, ptrTy));
+  LLVM::CallOp::create(b, loc, decls.coroResumeFn, rt.load(b, loc, FrameField));
   LLVM::BrOp::create(b, loc, collectBlock);
 
   b.setInsertionPointToStart(collectBlock);
-  emitReturnPayloads(rt.load(b, loc, DoneField, b.getI1Type()));
+  emitReturnPayloads(rt.load(b, loc, DoneField));
 
   appendTrapBlock(trapBlock, decls, loc);
 }
@@ -315,7 +312,7 @@ static void buildIsDoneHelperBody(LLVM::LLVMFuncOp helper,
                                              retBlock, loc, info)
                             .rt;
   b.setInsertionPointToStart(retBlock);
-  LLVM::ReturnOp::create(b, loc, rt.load(b, loc, DoneField, b.getI1Type()));
+  LLVM::ReturnOp::create(b, loc, rt.load(b, loc, DoneField));
 
   appendTrapBlock(trapBlock, decls, loc);
 }
@@ -337,8 +334,7 @@ static void buildCancelHelperBody(LLVM::LLVMFuncOp helper,
                                             freeBlock, loc, info);
 
   b.setInsertionPointToStart(freeBlock);
-  Value frame = rt.load(b, loc, FrameField,
-                        LLVM::LLVMPointerType::get(helper.getContext()));
+  Value frame = rt.load(b, loc, FrameField);
   Value neverStarted =
       LLVM::ICmpOp::create(b, loc, LLVM::ICmpPredicate::eq, frame, nullPtr);
   LLVM::CondBrOp::create(b, loc, neverStarted, retBlock, destroyBlock);

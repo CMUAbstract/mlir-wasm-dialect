@@ -136,17 +136,18 @@ ensureWamiTypeCont(ModuleOp module, Operation *diagOp, StringRef symName,
   return FlatSymbolRefAttr::get(module.getContext(), symName);
 }
 
-static FailureOr<FlatSymbolRefAttr>
-ensureWamiTag(ModuleOp module, Operation *diagOp, StringRef symName,
-              FunctionType tagType, OpBuilder &moduleBuilder) {
-  auto existing = lookupExistingSymbol<wami::TagOp>(module, diagOp, symName);
+static FailureOr<FlatSymbolRefAttr> ensureWamiTag(ModuleOp module,
+                                                  StringRef symName,
+                                                  FunctionType tagType,
+                                                  OpBuilder &moduleBuilder) {
+  auto existing = lookupExistingSymbol<wami::TagOp>(module, module, symName);
   if (failed(existing))
     return failure();
   if (!*existing)
-    wami::TagOp::create(moduleBuilder, diagOp->getLoc(), symName, tagType,
+    wami::TagOp::create(moduleBuilder, module.getLoc(), symName, tagType,
                         /*export_name=*/nullptr);
   else if (existing->getType() != tagType)
-    return diagOp->emitError("symbol @")
+    return module.emitError("symbol @")
            << symName << " has mismatched wami.tag signature";
   return FlatSymbolRefAttr::get(module.getContext(), symName);
 }
@@ -238,11 +239,11 @@ ensureSlotContGlobal(ModuleOp module, Operation *diagOp, StringRef symName,
 /// Ensures `coro.rt.resume.<kind>(cont, resume args...) -> (done, next cont,
 /// payloads...)`, which resumes `cont` until it yields or returns.
 static FailureOr<FlatSymbolRefAttr>
-ensureCoroResumeHelper(ModuleOp module, Operation *diagOp, StringRef kind,
+ensureCoroResumeHelper(ModuleOp module, StringRef kind,
                        const RuntimeSlot &signature, FlatSymbolRefAttr tagSym,
                        OpBuilder &moduleBuilder) {
   MLIRContext *ctx = module.getContext();
-  Location loc = diagOp->getLoc();
+  Location loc = module.getLoc();
   ArrayRef<Type> payloadTypes = signature.payloadTypes;
   Type contNullableType = signature.getNullableContType();
 
@@ -254,12 +255,12 @@ ensureCoroResumeHelper(ModuleOp module, Operation *diagOp, StringRef kind,
 
   std::string helperSym = "coro.rt.resume." + sanitizeSymbolPiece(kind);
   auto existing =
-      lookupExistingSymbol<wasmssa::FuncOp>(module, diagOp, helperSym);
+      lookupExistingSymbol<wasmssa::FuncOp>(module, module, helperSym);
   if (failed(existing))
     return failure();
   if (*existing) {
     if (existing->getFunctionType() != helperType)
-      return diagOp->emitError("symbol @")
+      return module.emitError("symbol @")
              << helperSym << " has mismatched helper signature";
     return FlatSymbolRefAttr::get(ctx, helperSym);
   }
@@ -282,8 +283,8 @@ ensureCoroResumeHelper(ModuleOp module, Operation *diagOp, StringRef kind,
       wasmssa::BlockOp::create(entryBuilder, loc, ValueRange(), onSuspend);
   OpBuilder resumeBuilder =
       OpBuilder::atBlockBegin(&blockOp.getBody().emplaceBlock());
-  ArrayAttr handlers =
-      ArrayAttr::get(ctx, {wami::OnLabelHandlerAttr::get(ctx, tagSym, 0)});
+  ArrayAttr handlers = ArrayAttr::get(
+      ctx, {wami::OnLabelHandlerAttr::get(ctx, tagSym, /*level=*/0)});
   auto resumeOp = wami::ResumeOp::create(
       resumeBuilder, loc, payloadTypes, helperArgs.front(),
       ArrayRef<Value>(helperArgs).drop_front(), signature.resumeContType,
@@ -537,13 +538,12 @@ LogicalResult CoroWAMILowering::materializeKindRuntime(StringRef kind,
 
   auto tagType = FunctionType::get(module.getContext(), signature.payloadTypes,
                                    signature.resumeArgTypes);
-  FailureOr<FlatSymbolRefAttr> tagSym =
-      ensureWamiTag(module, module, "coro_tag_" + sanitizeSymbolPiece(kind),
-                    tagType, moduleBuilder);
+  FailureOr<FlatSymbolRefAttr> tagSym = ensureWamiTag(
+      module, "coro_tag_" + sanitizeSymbolPiece(kind), tagType, moduleBuilder);
   if (failed(tagSym))
     return failure();
-  FailureOr<FlatSymbolRefAttr> helperSym = ensureCoroResumeHelper(
-      module, module, kind, signature, *tagSym, moduleBuilder);
+  FailureOr<FlatSymbolRefAttr> helperSym =
+      ensureCoroResumeHelper(module, kind, signature, *tagSym, moduleBuilder);
   if (failed(helperSym))
     return failure();
   runtime.tagSym = *tagSym;
