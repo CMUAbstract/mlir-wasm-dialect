@@ -18,6 +18,7 @@
 #include "mlir/Dialect/SCF/IR/SCF.h"
 #include "mlir/IR/BuiltinOps.h"
 #include "mlir/IR/PatternMatch.h"
+#include "mlir/Interfaces/InferIntRangeInterface.h"
 
 #include "llvm/ADT/SmallVector.h"
 
@@ -32,38 +33,40 @@ struct Candidate {
   arith::AddIOp op;
   /// Sorted canonically, so that equal term sets compare equal.
   SmallVector<Value> nonConstTerms;
-  int64_t constSum = 0;
+  APInt constSum;
 };
 } // namespace
 
 /// unrealized_conversion_cast(arith.constant) appears after
 /// applyPartialConversion for index-to-i32 conversions.
-static std::optional<int64_t> getConstantIntThroughOneCast(Value v) {
+static std::optional<APInt> getConstantIntThroughOneCast(Value v,
+                                                         unsigned width) {
   if (auto castOp = v.getDefiningOp<UnrealizedConversionCastOp>())
     if (castOp.getNumOperands() == 1)
       v = castOp.getOperand(0);
   if (IntegerAttr attr = getArithConstantIntegerAttr(v))
-    return attr.getValue().getSExtValue();
+    return attr.getValue().sextOrTrunc(width);
   return std::nullopt;
 }
 
 /// An arith.muli of two effective constants is folded into `constSum` as
 /// well, so that reassociation can group addresses that differ only by a
-/// constant offset.
+/// constant offset. The sum wraps around like the additions it replaces.
 static void flattenAddiTree(Value v, SmallVectorImpl<Value> &nonConstLeaves,
-                            int64_t &constSum) {
+                            APInt &constSum) {
   if (auto addOp = v.getDefiningOp<arith::AddIOp>()) {
     flattenAddiTree(addOp.getLhs(), nonConstLeaves, constSum);
     flattenAddiTree(addOp.getRhs(), nonConstLeaves, constSum);
     return;
   }
-  if (auto cval = getConstantIntThroughOneCast(v)) {
+  unsigned width = constSum.getBitWidth();
+  if (auto cval = getConstantIntThroughOneCast(v, width)) {
     constSum += *cval;
     return;
   }
   if (auto mulOp = v.getDefiningOp<arith::MulIOp>()) {
-    auto lhsConst = getConstantIntThroughOneCast(mulOp.getLhs());
-    auto rhsConst = getConstantIntThroughOneCast(mulOp.getRhs());
+    auto lhsConst = getConstantIntThroughOneCast(mulOp.getLhs(), width);
+    auto rhsConst = getConstantIntThroughOneCast(mulOp.getRhs(), width);
     if (lhsConst && rhsConst) {
       constSum += *lhsConst * *rhsConst;
       return;
@@ -164,8 +167,8 @@ static SmallVector<Candidate> collectCandidates(scf::ForOp forOp) {
     if (!addOp)
       continue;
 
-    Candidate c;
-    c.op = addOp;
+    unsigned width = ConstantIntRanges::getStorageBitwidth(addOp.getType());
+    Candidate c{addOp, {}, APInt::getZero(width)};
     flattenAddiTree(addOp.getResult(), c.nonConstTerms, c.constSum);
 
     // Canonicalization handles pure-constant expressions.
@@ -225,7 +228,7 @@ static void reassociateLoop(IRRewriter &rewriter, scf::ForOp forOp) {
     for (size_t idx : group) {
       Candidate &c = candidates[idx];
       Value replacement = anchor;
-      if (c.constSum != 0) {
+      if (!c.constSum.isZero()) {
         rewriter.setInsertionPoint(c.op);
         Value constVal = arith::ConstantOp::create(
             rewriter, c.op.getLoc(),
