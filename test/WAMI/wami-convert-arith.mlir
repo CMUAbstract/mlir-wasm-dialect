@@ -284,8 +284,19 @@ func.func @test_cmpf_oeq(%arg0: f32, %arg1: f32) -> i32 {
 
 // CHECK-LABEL: func @test_cmpf_one
 func.func @test_cmpf_one(%arg0: f32, %arg1: f32) -> i32 {
-  // CHECK: wasmssa.ne %{{.*}} %{{.*}} : f32 -> i32
+  // CHECK-NOT: wasmssa.ne
+  // CHECK: %[[LT:.*]] = wasmssa.lt %[[A:.*]] %[[B:.*]] : f32 -> i32
+  // CHECK: %[[GT:.*]] = wasmssa.gt %[[A]] %[[B]] : f32 -> i32
+  // CHECK: wasmssa.or %[[LT]] %[[GT]] : i32
   %0 = arith.cmpf one, %arg0, %arg1 : f32
+  %1 = arith.extui %0 : i1 to i32
+  return %1 : i32
+}
+
+// CHECK-LABEL: func @test_cmpf_une
+func.func @test_cmpf_une(%arg0: f32, %arg1: f32) -> i32 {
+  // CHECK: wasmssa.ne %{{.*}} %{{.*}} : f32 -> i32
+  %0 = arith.cmpf une, %arg0, %arg1 : f32
   %1 = arith.extui %0 : i1 to i32
   return %1 : i32
 }
