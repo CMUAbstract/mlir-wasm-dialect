@@ -12,8 +12,11 @@ add_mlir_library(
   StrengthReduceAccumulatorOffsets.cpp
   ControlFlow/EraseUnreachableBlocks.cpp
   ControlFlow/ScfIndexSwitchToIf.cpp
+  TypeLegalization/ExpandF128.cpp
+  TypeLegalization/ExpandWideInts.cpp
   TypeLegalization/LegalizeIntWidths.cpp
   TypeLegalization/UbPoisonToZero.cpp
+  TypeLegalization/WordPairExpansion.cpp
   ADDITIONAL_HEADER_DIRS
   ${PROJECT_SOURCE_DIR}/include/Transforms
   DEPENDS
