@@ -39,3 +39,10 @@ wasmssa.func @widening_cast(%p: !wasmssa<local ref to i32>) -> i64 {
   %e = wasmssa.add %c %d : i64
   wasmssa.return %e : i64
 }
+
+// -----
+
+wasmssa.func @foreign_terminator() {
+  // expected-error @+1 {{unhandled terminator in stackification emitter}}
+  llvm.unreachable
+}
