@@ -53,6 +53,8 @@ private:
   /// Value types, bottom to top.
   SmallVector<Type, 16> valueStack;
   SmallVector<ControlFrame, 8> controlStack;
+  /// FIXME: A frame that reuses the label of an enclosing frame replaces its
+  /// entry and erases it on exit, so the outer label becomes unresolvable.
   llvm::StringMap<size_t> labelToFrameIndex;
   /// Whether the stack is polymorphic because control cannot reach here.
   bool unreachable = false;
@@ -197,7 +199,7 @@ LogicalResult StackVerifier::verifyFrame(Operation *op, StringRef label,
     labelToFrameIndex[label] = controlStack.size();
   controlStack.push_back({op, label, llvm::to_vector(branchTypes),
                           llvm::to_vector(results), valueStack.size()});
-  valueStack.append(params.begin(), params.end());
+  llvm::append_range(valueStack, params);
 
   if (!body.empty())
     for (Operation &nested : body.front())
@@ -228,7 +230,7 @@ LogicalResult StackVerifier::popControlFrame() {
     labelToFrameIndex.erase(frame.label);
 
   valueStack.resize(frame.stackHeightAtEntry);
-  valueStack.append(results.begin(), results.end());
+  llvm::append_range(valueStack, results);
 
   controlStack.pop_back();
   unreachable = !controlStack.empty() && controlStack.back().unreachable;
@@ -270,10 +272,12 @@ LogicalResult StackVerifier::verifyStackOp(Operation *op) {
       })
       .Case([&](SuspendOp suspend) { return verifySuspend(suspend); })
       .Case([&](SwitchOp switchOp) { return verifySwitch(switchOp); })
+      // FIXME: call_indirect reports no effect and is not handled above, so its
+      // table index, arguments and results are not checked.
       .Case([&](StackEffectOpInterface fixedEffect) {
         if (failed(popValues(fixedEffect.getStackInputTypes())))
           return failure();
-        valueStack.append(fixedEffect.getStackOutputTypes());
+        llvm::append_range(valueStack, fixedEffect.getStackOutputTypes());
         return success();
       })
       .Default([](Operation *) { return success(); });
@@ -299,20 +303,20 @@ LogicalResult StackVerifier::verifyIf(IfOp op) {
 
   StringRef label = op.getLabel().value_or(StringRef());
   size_t heightBeforeArms = valueStack.size();
-  bool wasUnreachable = unreachable;
+  bool unreachableAtIfEntry = unreachable;
   if (failed(
           verifyFrame(op, label, params, results, results, op.getThenBody())))
     return failure();
 
   if (op.getElseBody().empty()) {
-    if (!results.empty() && !wasUnreachable)
+    if (!results.empty() && !unreachableAtIfEntry)
       return op.emitError(
           "if without else cannot produce results unless unreachable");
     return success();
   }
 
   valueStack.resize(heightBeforeArms);
-  unreachable = wasUnreachable;
+  unreachable = unreachableAtIfEntry;
   return verifyFrame(op, label, params, results, results, op.getElseBody());
 }
 
@@ -371,8 +375,7 @@ LogicalResult StackVerifier::verifyBrTable(BrTableOp op) {
       return op.emitError("branch table targets have inconsistent arities");
     for (auto [targetType, expectedType] :
          llvm::zip_equal(targetTypes, expectedTypes))
-      if (!isSubtype(targetType, expectedType) ||
-          !isSubtype(expectedType, targetType))
+      if (targetType != expectedType)
         return op.emitError("branch table targets have inconsistent types");
   }
 
@@ -477,8 +480,7 @@ LogicalResult StackVerifier::verifyResumeLike(Operation *op,
   }
 
   if (isa<ResumeOp>(op))
-    valueStack.append(contSig->getResults().begin(),
-                      contSig->getResults().end());
+    llvm::append_range(valueStack, contSig->getResults());
   return success();
 }
 
@@ -533,7 +535,7 @@ LogicalResult StackVerifier::verifySuspend(SuspendOp op) {
       resolveTagSig(op, op.getTagAttr(), "suspend");
   if (failed(tagSig) || failed(popValues(tagSig->getInputs())))
     return failure();
-  valueStack.append(tagSig->getResults().begin(), tagSig->getResults().end());
+  llvm::append_range(valueStack, tagSig->getResults());
   return success();
 }
 
