@@ -413,11 +413,10 @@ static void eraseUnusedIntrinsicDecls(ModuleOp module) {
 }
 
 namespace {
-class CoroToLLVM : public impl::CoroToLLVMBase<CoroToLLVM> {
-public:
-  using impl::CoroToLLVMBase<CoroToLLVM>::CoroToLLVMBase;
+struct CoroToLLVM final : impl::CoroToLLVMBase<CoroToLLVM> {
+  using CoroToLLVMBase::CoroToLLVMBase;
 
-  void runOnOperation() final {
+  void runOnOperation() override {
     ModuleOp module = getOperation();
     if (module.getOps<LLVM::LLVMFuncOp>().empty()) {
       if (hasFuncDialectCoroSymbols(module)) {

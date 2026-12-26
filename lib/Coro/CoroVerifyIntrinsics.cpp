@@ -166,13 +166,11 @@ static LogicalResult verifyYieldsInImpl(func::FuncOp implFunc, StringRef kind,
 }
 
 namespace {
-class CoroVerifyIntrinsics
-    : public impl::CoroVerifyIntrinsicsBase<CoroVerifyIntrinsics> {
-public:
-  using impl::CoroVerifyIntrinsicsBase<
-      CoroVerifyIntrinsics>::CoroVerifyIntrinsicsBase;
+struct CoroVerifyIntrinsics final
+    : impl::CoroVerifyIntrinsicsBase<CoroVerifyIntrinsics> {
+  using CoroVerifyIntrinsicsBase::CoroVerifyIntrinsicsBase;
 
-  void runOnOperation() final {
+  void runOnOperation() override {
     ModuleOp module = getOperation();
 
     llvm::StringMap<func::FuncOp> implFuncs;

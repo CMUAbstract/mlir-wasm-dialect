@@ -554,8 +554,9 @@ LogicalResult StackVerifier::verifyFunction(FuncOp funcOp) {
 
 namespace {
 
-struct VerifyWasmStackPass
-    : public impl::VerifyWasmStackBase<VerifyWasmStackPass> {
+struct VerifyWasmStack final : impl::VerifyWasmStackBase<VerifyWasmStack> {
+  using VerifyWasmStackBase::VerifyWasmStackBase;
+
   void runOnOperation() override {
     mlir::ModuleOp moduleOp = getOperation();
     auto verifyFunctionsIn = [](auto container) {

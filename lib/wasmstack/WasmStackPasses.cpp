@@ -142,13 +142,11 @@ static bool needsLinearMemory(ArrayRef<wasmssa::FuncImportOp> imports,
 }
 
 namespace {
-class ConvertToWasmStack
-    : public impl::ConvertToWasmStackBase<ConvertToWasmStack> {
-public:
-  using impl::ConvertToWasmStackBase<
-      ConvertToWasmStack>::ConvertToWasmStackBase;
+struct ConvertToWasmStack final
+    : impl::ConvertToWasmStackBase<ConvertToWasmStack> {
+  using ConvertToWasmStackBase::ConvertToWasmStackBase;
 
-  void runOnOperation() final {
+  void runOnOperation() override {
     if (failed(convertModule(getOperation())))
       signalPassFailure();
   }

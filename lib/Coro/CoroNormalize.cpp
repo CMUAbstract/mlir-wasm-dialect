@@ -18,11 +18,10 @@ namespace mlir::coro {
 #include "Coro/CoroPasses.h.inc"
 
 namespace {
-class CoroNormalize : public impl::CoroNormalizeBase<CoroNormalize> {
-public:
-  using impl::CoroNormalizeBase<CoroNormalize>::CoroNormalizeBase;
+struct CoroNormalize final : impl::CoroNormalizeBase<CoroNormalize> {
+  using CoroNormalizeBase::CoroNormalizeBase;
 
-  void runOnOperation() final {
+  void runOnOperation() override {
     for (func::FuncOp funcOp : getOperation().getOps<func::FuncOp>()) {
       if (!isCoroIntrinsicSymbol(funcOp.getSymName()))
         continue;

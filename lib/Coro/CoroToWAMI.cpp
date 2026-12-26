@@ -743,11 +743,10 @@ static void eraseUnusedCoroImports(ModuleOp module) {
 }
 
 namespace {
-class CoroToWAMI : public impl::CoroToWAMIBase<CoroToWAMI> {
-public:
-  using impl::CoroToWAMIBase<CoroToWAMI>::CoroToWAMIBase;
+struct CoroToWAMI final : impl::CoroToWAMIBase<CoroToWAMI> {
+  using CoroToWAMIBase::CoroToWAMIBase;
 
-  void runOnOperation() final {
+  void runOnOperation() override {
     ModuleOp module = getOperation();
     llvm::StringMap<wasmssa::FuncOp> implFuncs;
     for (wasmssa::FuncOp funcOp : module.getOps<wasmssa::FuncOp>()) {

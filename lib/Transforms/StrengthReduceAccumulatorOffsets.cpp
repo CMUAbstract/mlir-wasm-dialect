@@ -12,8 +12,7 @@
 #include "mlir/Dialect/Arith/IR/Arith.h"
 #include "mlir/IR/BuiltinOps.h"
 
-using namespace mlir;
-using namespace mlir::transforms;
+namespace mlir::transforms {
 
 static std::optional<int64_t> getConstantIntThroughCasts(Value v) {
   if (IntegerAttr attr = getArithConstantIntegerAttr(v))
@@ -192,8 +191,7 @@ static SmallVector<InvariantAdd> collectInvariantAdds(BlockArgument iterArg,
   return adds;
 }
 
-void mlir::transforms::absorbInvariantIntoAccumulators(IRRewriter &rewriter,
-                                                       scf::ForOp forOp) {
+void absorbInvariantIntoAccumulators(IRRewriter &rewriter, scf::ForOp forOp) {
   auto yieldOp = cast<scf::YieldOp>(forOp.getBody()->getTerminator());
 
   for (auto [idx, iterArg] : llvm::enumerate(forOp.getRegionIterArgs())) {
@@ -241,3 +239,5 @@ void mlir::transforms::absorbInvariantIntoAccumulators(IRRewriter &rewriter,
     }
   }
 }
+
+} // namespace mlir::transforms

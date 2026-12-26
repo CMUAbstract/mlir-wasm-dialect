@@ -73,56 +73,51 @@ static LogicalResult reconcileAllUnrealizedCasts(ModuleOp module) {
 
 namespace {
 
-class WAMIConvertArith : public impl::WAMIConvertArithBase<WAMIConvertArith> {
-public:
-  using impl::WAMIConvertArithBase<WAMIConvertArith>::WAMIConvertArithBase;
+struct WAMIConvertArith final : impl::WAMIConvertArithBase<WAMIConvertArith> {
+  using WAMIConvertArithBase::WAMIConvertArithBase;
 
-  void runOnOperation() final {
+  void runOnOperation() override {
     if (failed(convertDialects<arith::ArithDialect>(
             getOperation(), populateWAMIConvertArithPatterns)))
       signalPassFailure();
   }
 };
 
-class WAMIConvertMath : public impl::WAMIConvertMathBase<WAMIConvertMath> {
-public:
-  using impl::WAMIConvertMathBase<WAMIConvertMath>::WAMIConvertMathBase;
+struct WAMIConvertMath final : impl::WAMIConvertMathBase<WAMIConvertMath> {
+  using WAMIConvertMathBase::WAMIConvertMathBase;
 
-  void runOnOperation() final {
+  void runOnOperation() override {
     if (failed(convertDialects<math::MathDialect>(
             getOperation(), populateWAMIConvertMathPatterns)))
       signalPassFailure();
   }
 };
 
-class WAMIConvertFunc : public impl::WAMIConvertFuncBase<WAMIConvertFunc> {
-public:
-  using impl::WAMIConvertFuncBase<WAMIConvertFunc>::WAMIConvertFuncBase;
+struct WAMIConvertFunc final : impl::WAMIConvertFuncBase<WAMIConvertFunc> {
+  using WAMIConvertFuncBase::WAMIConvertFuncBase;
 
-  void runOnOperation() final {
+  void runOnOperation() override {
     if (failed(convertDialects<func::FuncDialect>(
             getOperation(), populateWAMIConvertFuncPatterns)))
       signalPassFailure();
   }
 };
 
-class WAMIConvertScf : public impl::WAMIConvertScfBase<WAMIConvertScf> {
-public:
-  using impl::WAMIConvertScfBase<WAMIConvertScf>::WAMIConvertScfBase;
+struct WAMIConvertScf final : impl::WAMIConvertScfBase<WAMIConvertScf> {
+  using WAMIConvertScfBase::WAMIConvertScfBase;
 
-  void runOnOperation() final {
+  void runOnOperation() override {
     if (failed(convertDialects<scf::SCFDialect>(
             getOperation(), populateWAMIConvertScfPatterns)))
       signalPassFailure();
   }
 };
 
-class WAMIConvertMemref
-    : public impl::WAMIConvertMemrefBase<WAMIConvertMemref> {
-public:
-  using impl::WAMIConvertMemrefBase<WAMIConvertMemref>::WAMIConvertMemrefBase;
+struct WAMIConvertMemref final
+    : impl::WAMIConvertMemrefBase<WAMIConvertMemref> {
+  using WAMIConvertMemrefBase::WAMIConvertMemrefBase;
 
-  void runOnOperation() final {
+  void runOnOperation() override {
     ModuleOp module = getOperation();
     WAMIBaseAddressAnalysis baseAddressAnalysis(module);
     if (failed(convertDialects<memref::MemRefDialect>(
@@ -135,11 +130,10 @@ public:
   }
 };
 
-class WAMIConvertAll : public impl::WAMIConvertAllBase<WAMIConvertAll> {
-public:
-  using impl::WAMIConvertAllBase<WAMIConvertAll>::WAMIConvertAllBase;
+struct WAMIConvertAll final : impl::WAMIConvertAllBase<WAMIConvertAll> {
+  using WAMIConvertAllBase::WAMIConvertAllBase;
 
-  void runOnOperation() final {
+  void runOnOperation() override {
     ModuleOp module = getOperation();
     WAMIBaseAddressAnalysis baseAddressAnalysis(module);
     auto populateAllPatterns = [&](TypeConverter &typeConverter,
