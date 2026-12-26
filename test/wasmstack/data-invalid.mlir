@@ -61,3 +61,16 @@ wasmstack.module {
   // expected-error @+1 {{base @base must be initialized to the offset of the segment}}
   wasmstack.data @memory offset = 2048 "efgh" base @base
 }
+
+// -----
+
+wasmstack.module {
+  wasmstack.memory @memory min = 1
+  wasmstack.global @base : i32 {
+    wasmstack.i32.const 1024
+    wasmstack.i32.const 4
+    wasmstack.i32.add
+  }
+  // expected-error @+1 {{base @base must be initialized to the offset of the segment}}
+  wasmstack.data @memory offset = 1024 "abcd" base @base
+}
