@@ -64,9 +64,10 @@ struct CoroLLVMKindInfo {
   unsigned payloadsBase = SpawnArgsBase;
   uint64_t magic = 0;
 
-  /// Returns the symbol of the helper implementing `coro.<intrinsicName>.*`.
-  std::string getHelperSymbol(StringRef intrinsicName) const {
-    return ("coro.rt.llvm." + intrinsicName + "." + sanitizeSymbolPiece(kind))
+  /// Returns the symbol of the helper implementing `coro.<op>.<kind>`.
+  std::string getHelperSymbol(CoroIntrinsicOp op) const {
+    return ("coro.rt.llvm." + getCoroIntrinsicOpName(op) + "." +
+            sanitizeSymbolPiece(kind))
         .str();
   }
 };

@@ -357,25 +357,25 @@ static void buildCancelHelperBody(LLVM::LLVMFuncOp helper,
 LogicalResult buildKindHelpers(ModuleOp module, const CoroLLVMKindInfo &info,
                                const CoroLLVMRuntimeDecls &decls,
                                OpBuilder &moduleBuilder) {
-  auto ensureHelper = [&](LLVM::LLVMFuncOp decl, StringRef intrinsicName) {
-    return ensureLLVMFunctionDecl(
-        module, decl, info.getHelperSymbol(intrinsicName),
-        decl.getFunctionType(), moduleBuilder, LLVMDeclKind::PrivateHelper);
+  auto ensureHelper = [&](LLVM::LLVMFuncOp decl, CoroIntrinsicOp op) {
+    return ensureLLVMFunctionDecl(module, decl, info.getHelperSymbol(op),
+                                  decl.getFunctionType(), moduleBuilder,
+                                  LLVMDeclKind::PrivateHelper);
   };
-  auto spawnHelper = ensureHelper(info.spawnDecl, "spawn");
-  auto resumeHelper = ensureHelper(info.resumeDecl, "resume");
+  auto spawnHelper = ensureHelper(info.spawnDecl, CoroIntrinsicOp::Spawn);
+  auto resumeHelper = ensureHelper(info.resumeDecl, CoroIntrinsicOp::Resume);
   if (failed(spawnHelper) || failed(resumeHelper))
     return failure();
   LLVM::LLVMFuncOp isDoneHelper;
   if (info.isDoneDecl) {
-    auto helper = ensureHelper(info.isDoneDecl, "is_done");
+    auto helper = ensureHelper(info.isDoneDecl, CoroIntrinsicOp::IsDone);
     if (failed(helper))
       return failure();
     isDoneHelper = *helper;
   }
   LLVM::LLVMFuncOp cancelHelper;
   if (info.cancelDecl) {
-    auto helper = ensureHelper(info.cancelDecl, "cancel");
+    auto helper = ensureHelper(info.cancelDecl, CoroIntrinsicOp::Cancel);
     if (failed(helper))
       return failure();
     cancelHelper = *helper;

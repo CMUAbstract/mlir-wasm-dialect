@@ -8,12 +8,28 @@
 
 #include "CoroIntrinsics.h"
 
-#include "llvm/ADT/StringSwitch.h"
 #include "llvm/ADT/Twine.h"
+#include "llvm/Support/ErrorHandling.h"
 
 namespace mlir::coro {
 
 static constexpr StringLiteral implSymbolPrefix("coro.impl.");
+
+StringRef getCoroIntrinsicOpName(CoroIntrinsicOp op) {
+  switch (op) {
+  case CoroIntrinsicOp::Spawn:
+    return "spawn";
+  case CoroIntrinsicOp::Resume:
+    return "resume";
+  case CoroIntrinsicOp::Yield:
+    return "yield";
+  case CoroIntrinsicOp::IsDone:
+    return "is_done";
+  case CoroIntrinsicOp::Cancel:
+    return "cancel";
+  }
+  llvm_unreachable("unknown coro intrinsic op");
+}
 
 std::optional<CoroIntrinsicRef> parseCoroIntrinsicName(StringRef name) {
   if (!name.consume_front("coro."))
@@ -21,16 +37,13 @@ std::optional<CoroIntrinsicRef> parseCoroIntrinsicName(StringRef name) {
   auto [opName, kind] = name.split('.');
   if (kind.empty())
     return std::nullopt;
-  auto op = llvm::StringSwitch<std::optional<CoroIntrinsicOp>>(opName)
-                .Case("spawn", CoroIntrinsicOp::Spawn)
-                .Case("resume", CoroIntrinsicOp::Resume)
-                .Case("yield", CoroIntrinsicOp::Yield)
-                .Case("is_done", CoroIntrinsicOp::IsDone)
-                .Case("cancel", CoroIntrinsicOp::Cancel)
-                .Default(std::nullopt);
-  if (!op)
-    return std::nullopt;
-  return CoroIntrinsicRef{*op, kind};
+  for (CoroIntrinsicOp op :
+       {CoroIntrinsicOp::Spawn, CoroIntrinsicOp::Resume, CoroIntrinsicOp::Yield,
+        CoroIntrinsicOp::IsDone, CoroIntrinsicOp::Cancel}) {
+    if (opName == getCoroIntrinsicOpName(op))
+      return CoroIntrinsicRef{op, kind};
+  }
+  return std::nullopt;
 }
 
 bool isCoroIntrinsicSymbol(StringRef name) {

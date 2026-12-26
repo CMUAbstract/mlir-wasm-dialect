@@ -36,6 +36,9 @@ struct CoroIntrinsicRef {
   StringRef kind;
 };
 
+/// Returns `<op>` as spelled in `coro.<op>.<kind>`.
+StringRef getCoroIntrinsicOpName(CoroIntrinsicOp op);
+
 /// Parses `coro.<op>.<kind>`.
 std::optional<CoroIntrinsicRef> parseCoroIntrinsicName(StringRef name);
 

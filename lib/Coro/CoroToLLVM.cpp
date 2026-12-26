@@ -383,33 +383,16 @@ static void redirectIntrinsicCallsToHelpers(
       continue;
     const CoroLLVMKindInfo &info = it->second;
 
-    StringRef helperIntrinsicName;
-    switch (intrinsic->op) {
-    case CoroIntrinsicOp::Spawn:
-      helperIntrinsicName = "spawn";
-      break;
-    case CoroIntrinsicOp::Resume:
-      helperIntrinsicName = "resume";
-      break;
-    case CoroIntrinsicOp::IsDone:
-      if (!info.isDoneDecl)
-        continue;
-      helperIntrinsicName = "is_done";
-      break;
-    case CoroIntrinsicOp::Cancel:
-      if (!info.cancelDecl)
-        continue;
-      helperIntrinsicName = "cancel";
-      break;
-    case CoroIntrinsicOp::Yield:
+    if (intrinsic->op == CoroIntrinsicOp::Yield ||
+        (intrinsic->op == CoroIntrinsicOp::IsDone && !info.isDoneDecl) ||
+        (intrinsic->op == CoroIntrinsicOp::Cancel && !info.cancelDecl))
       continue;
-    }
 
     OpBuilder b(callOp);
     auto helperCall = LLVM::CallOp::create(
         b, callOp.getLoc(), callOp.getResultTypes(),
         SymbolRefAttr::get(module.getContext(),
-                           info.getHelperSymbol(helperIntrinsicName)),
+                           info.getHelperSymbol(intrinsic->op)),
         callOp.getOperands());
     if (callOp.getNumResults() == 1)
       callOp.getResult().replaceAllUsesWith(helperCall.getResult());
