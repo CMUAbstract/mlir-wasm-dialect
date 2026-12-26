@@ -33,10 +33,6 @@ public:
 private:
   void emitOperation(Operation *op);
 
-  /// Emits `op` and drops its stack-resident results when none of them is
-  /// used.
-  void emitOperationAndDropUnused(Operation *op);
-
   /// Emits `entry` and every block reached by following terminators.
   void emitBlocksFollowingTerminators(Block &entry);
 
@@ -68,7 +64,8 @@ private:
 
   /// Applies the stackification plan to `result`, which is on top of the
   /// stack: tee-backed results stay there and are mirrored to their local,
-  /// local-only results are popped into their local, all others stay.
+  /// local-only results are popped into their local, unused ones are dropped,
+  /// all others stay.
   void materializeResult(Location loc, Value result);
 
   /// WebAssembly pushes multi-value results with the last result on top.
@@ -173,7 +170,7 @@ void WasmStackEmitter::emitBlocksFollowingTerminators(Block &entry) {
   DenseSet<Block *> visited = {&entry};
   for (Block *block = &entry; block;) {
     for (Operation &op : block->without_terminator()) {
-      emitOperationAndDropUnused(&op);
+      emitOperation(&op);
       if (hasFailed)
         return;
     }
@@ -193,18 +190,6 @@ void WasmStackEmitter::spillOrKeepIncomingBlockArguments(Block &block) {
     else
       emittedToStack.insert(arg);
   }
-}
-
-void WasmStackEmitter::emitOperationAndDropUnused(Operation *op) {
-  bool hasUnusedResults = op->getNumResults() > 0 && op->use_empty();
-  emitOperation(op);
-  if (hasFailed || !hasUnusedResults)
-    return;
-
-  // The last result is on top of the stack.
-  for (Value result : llvm::reverse(op->getResults()))
-    if (emittedToStack.erase(result))
-      DropOp::create(builder, op->getLoc(), toWasmStackType(result.getType()));
 }
 
 void WasmStackEmitter::fail(Operation *op, const Twine &message) {
@@ -258,7 +243,9 @@ bool WasmStackEmitter::emitBinaryOperands(Operation *op,
 
 void WasmStackEmitter::materializeResult(Location loc, Value result) {
   std::optional<unsigned> localIdx = allocator.getLocalIndex(result);
-  if (!localIdx) {
+  if (!localIdx && result.use_empty()) {
+    DropOp::create(builder, loc, toWasmStackType(result.getType()));
+  } else if (!localIdx) {
     emittedToStack.insert(result);
   } else if (plan.isTee(result)) {
     emitLocalAccess<LocalTeeOp>(loc, *localIdx);
@@ -823,7 +810,7 @@ void WasmStackEmitter::emitBarrier(wami::BarrierOp barrierOp) {
   Location loc = barrierOp.getLoc();
   Block &entry = barrierOp.getBody().front();
   for (Operation &op : entry.without_terminator()) {
-    emitOperationAndDropUnused(&op);
+    emitOperation(&op);
     if (hasFailed)
       return;
   }
