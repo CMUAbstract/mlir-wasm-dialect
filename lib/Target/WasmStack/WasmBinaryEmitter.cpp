@@ -414,16 +414,17 @@ static void emitLinkingSection(SectionSink &sink, const IndexSpace &indexSpace,
                          symbolTable);
 
   if (auto segments = moduleOps<DataOp>(module); !segments.empty()) {
-    // No WebAssembly memory access has a larger natural alignment.
-    constexpr int maxLog2Align = 4;
     BinaryWriter segmentInfo;
     segmentInfo.writeULEB128(llvm::range_size(segments));
     for (auto [segmentIndex, segment] : llvm::enumerate(segments)) {
       // Linkers do not store the contents of .bss segments.
       StringRef prefix = segment.getData().empty() ? ".bss." : ".data.";
       segmentInfo.writeString((prefix + Twine(segmentIndex)).str());
-      segmentInfo.writeULEB128(
-          std::min(llvm::countr_zero(segment.getOffset()), maxLog2Align));
+      // The offset meets the alignment that the source asked for. Offset 0
+      // meets any, so use the largest natural alignment of a memory access
+      // there.
+      uint32_t offset = segment.getOffset();
+      segmentInfo.writeULEB128(offset == 0 ? 4 : llvm::countr_zero(offset));
       segmentInfo.writeULEB128(0); // flags
     }
     writeLinkingSubsection(section, wc::LinkingSubsection::WASM_SEGMENT_INFO,
