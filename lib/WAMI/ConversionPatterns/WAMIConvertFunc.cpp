@@ -6,12 +6,14 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include "../WasmNumericTypes.h"
 #include "WAMIConversionPatterns.h"
 #include "WAMIConversionUtils.h"
 
 #include "WAMI/WAMIDialect.h"
 #include "WAMI/WAMIOps.h"
 #include "mlir/Dialect/Func/IR/FuncOps.h"
+#include "mlir/Dialect/UB/IR/UBOps.h"
 #include "mlir/Dialect/WasmSSA/IR/WasmSSA.h"
 
 namespace mlir::wami {
@@ -149,12 +151,43 @@ struct CallOpLowering : public OpConversionPattern<func::CallOp> {
   }
 };
 
+/// ub.unreachable ends a function whose last operation never completes (a
+/// noreturn call, an infinite loop, wami.trap). WebAssembly still requires the
+/// function body to be well typed, so the terminator becomes a trap followed
+/// by a return of placeholder values that is never executed.
+struct UnreachableOpLowering : public OpConversionPattern<ub::UnreachableOp> {
+  using OpConversionPattern<ub::UnreachableOp>::OpConversionPattern;
+
+  LogicalResult
+  matchAndRewrite(ub::UnreachableOp op, OpAdaptor adaptor,
+                  ConversionPatternRewriter &rewriter) const override {
+    auto function = dyn_cast<FunctionOpInterface>(op->getParentOp());
+    if (!function)
+      return rewriter.notifyMatchFailure(
+          op, "ub.unreachable is supported as a function terminator only");
+    SmallVector<Type> resultTypes;
+    if (failed(getTypeConverter()->convertTypes(function.getResultTypes(),
+                                                resultTypes)) ||
+        !llvm::all_of(resultTypes, isWasmNumericType))
+      return rewriter.notifyMatchFailure(op, "unsupported result type");
+
+    Location loc = op.getLoc();
+    if (!isa_and_present<TrapOp>(op->getPrevNode()))
+      TrapOp::create(rewriter, loc);
+    SmallVector<Value> neverReturned;
+    for (Type resultType : resultTypes)
+      neverReturned.push_back(createZeroConstant(resultType, loc, rewriter));
+    rewriter.replaceOpWithNewOp<wasmssa::ReturnOp>(op, neverReturned);
+    return success();
+  }
+};
+
 } // namespace
 
 void populateWAMIConvertFuncPatterns(TypeConverter &typeConverter,
                                      RewritePatternSet &patterns) {
-  patterns.add<FuncOpLowering, ReturnOpLowering, CallOpLowering>(
-      typeConverter, patterns.getContext());
+  patterns.add<FuncOpLowering, ReturnOpLowering, CallOpLowering,
+               UnreachableOpLowering>(typeConverter, patterns.getContext());
 }
 
 } // namespace mlir::wami
