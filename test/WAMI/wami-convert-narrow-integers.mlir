@@ -116,6 +116,31 @@ func.func @masked_value_fits(%a: i32) -> i32 {
   return %2 : i32
 }
 
+// A mask or constant that includes the sign bit does not avoid the extension.
+// CHECK-LABEL: wasmssa.func @masked_value_with_sign_bit
+// CHECK: %[[MASK:.*]] = wasmssa.const 255 : i32
+// CHECK: %[[MASKED:.*]] = wasmssa.and %{{.*}} %[[MASK]] : i32
+// CHECK: %[[C24:.*]] = wasmssa.const 24 : i32
+// CHECK: %[[SHL:.*]] = wasmssa.shl %[[MASKED]] by %[[C24]] bits
+// CHECK: %[[SEXT:.*]] = wasmssa.shr_s %[[SHL]] by %[[C24]] bits
+// CHECK: wasmssa.return %[[SEXT]]
+func.func @masked_value_with_sign_bit(%a: i32) -> i32 {
+  %0 = arith.trunci %a : i32 to i8
+  %1 = arith.extsi %0 : i8 to i32
+  return %1 : i32
+}
+
+// CHECK-LABEL: wasmssa.func @compare_with_negative_constant
+// CHECK: %[[C254:.*]] = wasmssa.const 254 : i32
+// CHECK: %[[SHL:.*]] = wasmssa.shl %[[C254]]
+// CHECK: %[[SEXT:.*]] = wasmssa.shr_s %[[SHL]]
+// CHECK: wasmssa.lt_si %{{.*}} %[[SEXT]]
+func.func @compare_with_negative_constant(%a: i8) -> i1 {
+  %c = arith.constant -2 : i8
+  %0 = arith.cmpi slt, %a, %c : i8
+  return %0 : i1
+}
+
 // CHECK-LABEL: wasmssa.func @negative_constant
 // CHECK: wasmssa.const 254 : i32
 // SPLIT-LABEL: wasmssa.func @negative_constant
