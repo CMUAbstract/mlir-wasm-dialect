@@ -223,7 +223,7 @@ struct ConstantOpLowering : public OpConversionPattern<arith::ConstantOp> {
     // Convert index type to i32 (WebAssembly uses 32-bit addresses)
     if (auto intAttr = dyn_cast<IntegerAttr>(value)) {
       if (intAttr.getType().isIndex()) {
-        APInt indexValue = intAttr.getValue();
+        const APInt &indexValue = intAttr.getValue();
         if (!indexValue.isSignedIntN(32))
           return rewriter.notifyMatchFailure(
               op, "index constant exceeds 32-bit range");

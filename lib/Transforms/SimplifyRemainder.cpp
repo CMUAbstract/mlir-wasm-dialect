@@ -58,7 +58,7 @@ public:
       if (!intAttr)
         continue;
 
-      auto divisor = intAttr.getValue();
+      const auto &divisor = intAttr.getValue();
       // Leave rem x, 1 for existing constant folds.
       if (divisor.isOne())
         continue;
@@ -95,16 +95,16 @@ public:
       const auto &range = rangeState->getValue().getValue();
       int64_t smin = range.smin().getSExtValue();
       int64_t smax = range.smax().getSExtValue();
-      int64_t N = intAttr.getValue().getSExtValue();
+      int64_t n = intAttr.getValue().getSExtValue();
 
-      if (N <= 0)
+      if (n <= 0)
         continue;
 
-      if (smin >= 0 && smax < N) {
+      if (smin >= 0 && smax < n) {
         // Case 2: Eliminate — rem is a no-op.
         rewriter.replaceAllUsesWith(op->getResult(0), lhs);
         rewriter.eraseOp(op);
-      } else if (smin >= 0 && smax < 2 * N) {
+      } else if (smin >= 0 && smax < 2 * n) {
         // Case 3: Select — conditional subtraction.
         auto cmp = arith::CmpIOp::create(rewriter, loc,
                                          arith::CmpIPredicate::slt, lhs, rhs);

@@ -86,8 +86,10 @@ each commit. To check all files manually:
 pre-commit run --all-files
 ```
 
-To run clang-tidy locally (requires a build with `compile_commands.json` and
-the TableGen-generated headers, so build before running it):
+CI also runs clang-tidy over every translation unit and fails on any finding.
+The rule set in `.clang-tidy` tracks the one MLIR uses. To run it locally
+(requires a build with `compile_commands.json` and the TableGen-generated
+headers, so build before running it):
 
 ```sh
 cmake -G Ninja -S . -B build \

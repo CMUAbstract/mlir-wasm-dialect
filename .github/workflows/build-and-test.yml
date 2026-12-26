@@ -171,10 +171,9 @@ jobs:
             ghcr.io/byeongjee/wami-toolchain:latest
 
   clang-tidy:
-    name: clang-tidy (advisory)
+    name: clang-tidy
     needs: build-and-test
     runs-on: ubuntu-24.04
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v6
 
@@ -197,8 +196,7 @@ jobs:
 
       # Only translation units are passed: headers have no entry in
       # compile_commands.json and are reported through HeaderFilterRegex.
-      # Warnings never fail this step (WarningsAsErrors is empty), but a
-      # compile error does, so a job that cannot parse the code is visible.
+      # .clang-tidy sets WarningsAsErrors, so any finding fails this job.
       - name: Run clang-tidy
         run: |
           set -o pipefail
