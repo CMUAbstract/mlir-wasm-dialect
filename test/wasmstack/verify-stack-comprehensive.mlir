@@ -866,7 +866,7 @@ wasmstack.module @polymorphic_stack {
     wasmstack.return
     // After return, stack is polymorphic
     wasmstack.add : i64
-    wasmstack.f32.const 1.0
+    wasmstack.drop : i64
     wasmstack.return
   }
 
@@ -879,6 +879,7 @@ wasmstack.module @polymorphic_stack {
       wasmstack.br_table [@exit] default @exit
       // Polymorphic after br_table
       wasmstack.add : f64
+      wasmstack.drop : f64
     }
     wasmstack.return
   }

@@ -93,3 +93,43 @@ wasmstack.module @if_without_else {
     }
   }
 }
+
+// -----
+
+wasmstack.module @values_pushed_in_dead_code_are_checked {
+  wasmstack.func @valid : () -> i32 {
+    wasmstack.f32.const 1.0
+    wasmstack.unreachable
+    wasmstack.i32.const 1
+    wasmstack.add : i32
+  }
+
+  wasmstack.func @wrong_type : () -> () {
+    wasmstack.unreachable
+    wasmstack.f32.const 1.0
+    // expected-error @+1 {{type mismatch: expected 'i32' but got 'f32'}}
+    wasmstack.drop : i32
+  }
+}
+
+// -----
+
+wasmstack.module @block_nested_in_dead_code_is_checked {
+  wasmstack.func @f : () -> () {
+    wasmstack.unreachable
+    // expected-error @+1 {{stack height mismatch at frame exit: expected 0 values but got 1}}
+    wasmstack.block @c : ([]) -> [] {
+      wasmstack.i32.const 1
+    }
+  }
+}
+
+// -----
+
+wasmstack.module @dead_code_result_type {
+  // expected-error @+1 {{frame result type mismatch at index 1: expected 'i32' but got 'f32'}}
+  wasmstack.func @f : () -> (i64, i32) {
+    wasmstack.unreachable
+    wasmstack.f32.const 1.0
+  }
+}
