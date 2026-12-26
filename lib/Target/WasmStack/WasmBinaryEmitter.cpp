@@ -360,7 +360,7 @@ static std::optional<uint32_t> emitDataSection(SectionSink &sink,
           segment.getOffset());
       section.writeFixedSLEB128(0);
     } else {
-      section.writeSLEB128(segment.getOffset());
+      section.writeSLEB128(static_cast<int32_t>(segment.getOffset()));
     }
     section.writeByte(wc::Opcode::End);
     section.writeString(segment.getData());
