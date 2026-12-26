@@ -107,7 +107,7 @@ def WasmStack_BrTableOp : WasmStack_Op<"br_table"> {
   }];
 
   let arguments = (ins
-    ArrayAttr:$targets,
+    FlatSymbolRefArrayAttr:$targets,
     FlatSymbolRefAttr:$default_target
   );
   let assemblyFormat = "$targets `default` $default_target attr-dict";
