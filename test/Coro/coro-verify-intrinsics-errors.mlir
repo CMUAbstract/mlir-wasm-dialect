@@ -103,3 +103,24 @@ module {
     return
   }
 }
+
+// -----
+
+// The kind that is called first is reported first.
+// expected-error @+1 {{missing coroutine implementation symbol @coro.impl.k0}}
+module {
+  func.func private @coro.spawn.k0() -> i64
+  func.func private @coro.spawn.k1() -> i64
+  func.func private @coro.spawn.k2() -> i64
+  func.func private @coro.spawn.k3() -> i64
+  func.func private @coro.spawn.k4() -> i64
+
+  func.func @main() {
+    %h0 = func.call @coro.spawn.k0() : () -> i64
+    %h1 = func.call @coro.spawn.k1() : () -> i64
+    %h2 = func.call @coro.spawn.k2() : () -> i64
+    %h3 = func.call @coro.spawn.k3() : () -> i64
+    %h4 = func.call @coro.spawn.k4() : () -> i64
+    return
+  }
+}

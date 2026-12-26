@@ -13,8 +13,8 @@
 #include "mlir/Dialect/Func/IR/FuncOps.h"
 #include "mlir/IR/BuiltinOps.h"
 
+#include "llvm/ADT/MapVector.h"
 #include "llvm/ADT/STLExtras.h"
-#include "llvm/ADT/StringMap.h"
 
 namespace mlir::coro {
 
@@ -77,8 +77,9 @@ static LogicalResult verifyResumeCall(func::CallOp callOp, KindUsage &usage) {
   return success();
 }
 
-static LogicalResult verifyIntrinsicCall(func::CallOp callOp,
-                                         llvm::StringMap<KindUsage> &usages) {
+static LogicalResult
+verifyIntrinsicCall(func::CallOp callOp,
+                    llvm::MapVector<StringRef, KindUsage> &usages) {
   auto intrinsic = getCalledCoroIntrinsic(callOp);
   if (!intrinsic)
     return success();
@@ -168,7 +169,7 @@ struct CoroVerifyIntrinsics final
   void runOnOperation() override {
     ModuleOp module = getOperation();
 
-    llvm::StringMap<func::FuncOp> implFuncs;
+    llvm::MapVector<StringRef, func::FuncOp> implFuncs;
     for (func::FuncOp funcOp : module.getOps<func::FuncOp>()) {
       if (isCoroIntrinsicSymbol(funcOp.getSymName()) &&
           !funcOp.isDeclaration()) {
@@ -179,14 +180,14 @@ struct CoroVerifyIntrinsics final
         implFuncs[*kind] = funcOp;
     }
 
-    llvm::StringMap<KindUsage> usages;
+    llvm::MapVector<StringRef, KindUsage> usages;
     if (failed(verifyEachCall(module, [&](func::CallOp callOp) {
           return verifyIntrinsicCall(callOp, usages);
         })))
       return signalPassFailure();
 
     for (auto &[kind, usage] : usages) {
-      auto implIt = implFuncs.find(kind);
+      auto *implIt = implFuncs.find(kind);
       if (implIt == implFuncs.end()) {
         module.emitError("missing coroutine implementation symbol @")
             << buildImplSymbolForKind(kind) << " for kind '" << kind << "'";
@@ -197,7 +198,7 @@ struct CoroVerifyIntrinsics final
     }
 
     for (auto &[kind, implFunc] : implFuncs) {
-      auto usageIt = usages.find(kind);
+      auto *usageIt = usages.find(kind);
       if (usageIt != usages.end() &&
           failed(verifyYieldsInImpl(implFunc, kind, usageIt->second)))
         return signalPassFailure();
