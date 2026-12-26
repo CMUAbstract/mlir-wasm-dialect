@@ -10,6 +10,7 @@
 #define LIB_TRANSFORMS_TRANSFORMUTILS_H
 
 #include "mlir/Dialect/Arith/IR/Arith.h"
+#include "mlir/IR/BuiltinOps.h"
 #include "mlir/IR/PatternMatch.h"
 
 #include "llvm/ADT/DenseSet.h"
@@ -33,6 +34,16 @@ inline bool isConstantZero(Value v) {
 inline bool isConstantOne(Value v) {
   IntegerAttr attr = getArithConstantIntegerAttr(v);
   return attr && attr.getValue().isOne();
+}
+
+/// Returns the constant behind any unrealized_conversion_casts of `v`.
+inline std::optional<int64_t> getConstantIntThroughCasts(Value v) {
+  if (IntegerAttr attr = getArithConstantIntegerAttr(v))
+    return attr.getValue().trySExtValue();
+  if (auto cast = v.getDefiningOp<UnrealizedConversionCastOp>())
+    if (cast.getNumOperands() == 1)
+      return getConstantIntThroughCasts(cast.getOperand(0));
+  return std::nullopt;
 }
 
 /// Returns true if `value` is `source` or is computed from it through

@@ -19,6 +19,7 @@
 
 #include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/STLExtras.h"
+#include "llvm/Support/MathExtras.h"
 
 namespace mlir::transforms {
 
@@ -292,24 +293,31 @@ static SmallVector<Candidate> collectIVScalingCandidates(scf::ForOp forOp) {
   return candidates;
 }
 
+/// Whether the step of `forOp` stays positive when multiplied by the positive
+/// `factor`. An index has 32 bits in WebAssembly.
+static bool canScaleBounds(scf::ForOp forOp, int64_t factor) {
+  auto fitsScaled = [&](int64_t v) {
+    int64_t scaled;
+    return !llvm::MulOverflow(v, factor, scaled) && llvm::isInt<32>(scaled);
+  };
+  auto step = getConstantIntThroughCasts(forOp.getStep());
+  return step && fitsScaled(*step);
+}
+
 /// Try bounds-based reduction: fold the multiply factor into the loop
 /// bounds, eliminating per-iteration multiplies without new iter_args.
 /// Requires all candidates to share the same factor, which must be a positive
-/// constant, and the IV to be dead.
+/// constant that the bounds can be scaled by, and the IV to be dead.
 static bool tryBoundsBasedReduction(IRRewriter &rewriter, scf::ForOp forOp,
                                     ArrayRef<Candidate> candidates) {
   const Candidate &first = candidates.front();
-  // The scaled step must stay positive as an index, which has 32 bits in
-  // WebAssembly.
-  if (first.isShift()) {
-    if (first.shiftAmount >= 31)
-      return false;
-  } else {
-    IntegerAttr factor = getArithConstantIntegerAttr(stripCasts(first.factor));
-    if (!factor || !factor.getValue().isStrictlyPositive() ||
-        !factor.getValue().isIntN(31))
-      return false;
-  }
+  if (first.shiftAmount >= 31)
+    return false;
+  std::optional<int64_t> factor =
+      first.isShift() ? std::optional<int64_t>(1LL << first.shiftAmount)
+                      : getConstantIntThroughCasts(first.factor);
+  if (!factor || *factor <= 0 || !canScaleBounds(forOp, *factor))
+    return false;
   if (!llvm::all_of(candidates, [&](const Candidate &c) {
         return c.factor == first.factor && c.shiftAmount == first.shiftAmount;
       }))
@@ -330,7 +338,7 @@ static bool tryBoundsBasedReduction(IRRewriter &rewriter, scf::ForOp forOp,
   Value factorIndex =
       first.isShift() ? Value(arith::ConstantOp::create(
                             rewriter, loc, rewriter.getIndexType(),
-                            rewriter.getIndexAttr(1LL << first.shiftAmount)))
+                            rewriter.getIndexAttr(*factor)))
                       : materializeAsIndex(rewriter, loc, first.factor);
 
   Value newLb = lb;

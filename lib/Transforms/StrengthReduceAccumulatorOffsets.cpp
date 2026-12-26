@@ -14,15 +14,6 @@
 
 namespace mlir::transforms {
 
-static std::optional<int64_t> getConstantIntThroughCasts(Value v) {
-  if (IntegerAttr attr = getArithConstantIntegerAttr(v))
-    return attr.getValue().trySExtValue();
-  if (auto cast = v.getDefiningOp<UnrealizedConversionCastOp>())
-    if (cast.getNumOperands() == 1)
-      return getConstantIntThroughCasts(cast.getOperand(0));
-  return std::nullopt;
-}
-
 /// Recursively compute (a - b) when the difference is a compile-time constant.
 /// Returns nullopt if the difference cannot be determined.
 /// Walks parallel SSA def-chains through addi, subi, muli, and cast ops.
