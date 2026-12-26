@@ -42,7 +42,6 @@
 #include "TransformUtils.h"
 #include "Transforms/TransformsPasses.h"
 
-#include "mlir/Analysis/AliasAnalysis.h"
 #include "mlir/Dialect/Affine/Analysis/AffineAnalysis.h"
 #include "mlir/Dialect/Affine/Analysis/LoopAnalysis.h"
 #include "mlir/Dialect/Affine/IR/AffineOps.h"
@@ -165,7 +164,7 @@ static SmallVector<Candidate> collectCandidates(affine::AffineForOp forOp,
           other.opInst == c.storeOp.getOperation())
         return false;
       if (other.memref != c.storeOp.getMemRef())
-        return !aliasAnalysis.alias(other.memref, c.storeOp.getMemRef()).isNo();
+        return mayAlias(aliasAnalysis, other.memref, c.storeOp.getMemRef());
       return !affine::noDependence(affine::checkMemrefAccessDependence(
           candStoreAccess, other, loopDepth));
     };
