@@ -30,9 +30,9 @@
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/StringMap.h"
 #include "llvm/ADT/StringSet.h"
+#include "llvm/ADT/StringSwitch.h"
 #include "llvm/ADT/Twine.h"
 
-#include <cstring>
 #include <optional>
 #include <string>
 
@@ -46,7 +46,7 @@ namespace mlir::coro {
 
 namespace {
 
-enum class CoroIntrinsicKind {
+enum class CoroIntrinsicOp {
   Spawn,
   Resume,
   Yield,
@@ -55,8 +55,8 @@ enum class CoroIntrinsicKind {
 };
 
 struct CoroIntrinsicRef {
-  CoroIntrinsicKind kind;
-  std::string suffix;
+  CoroIntrinsicOp op;
+  StringRef kind;
 };
 
 struct KindUsage {
@@ -87,41 +87,47 @@ struct KindRuntimeInfo {
   SmallVector<Type> payloadTypes;
 };
 
+constexpr StringLiteral implSymbolPrefix("coro.impl.");
+
+/// Parses `coro.<op>.<kind>`.
 static std::optional<CoroIntrinsicRef> parseCoroIntrinsicName(StringRef name) {
-  if (!name.starts_with("coro."))
+  if (!name.consume_front("coro."))
     return std::nullopt;
-
-  StringRef rest = name.drop_front(strlen("coro."));
-  auto parts = rest.split('.');
-  if (parts.second.empty())
+  auto [opName, kind] = name.split('.');
+  if (kind.empty())
     return std::nullopt;
-
-  CoroIntrinsicKind kind;
-  if (parts.first == "spawn") {
-    kind = CoroIntrinsicKind::Spawn;
-  } else if (parts.first == "resume") {
-    kind = CoroIntrinsicKind::Resume;
-  } else if (parts.first == "yield") {
-    kind = CoroIntrinsicKind::Yield;
-  } else if (parts.first == "is_done") {
-    kind = CoroIntrinsicKind::IsDone;
-  } else if (parts.first == "cancel") {
-    kind = CoroIntrinsicKind::Cancel;
-  } else {
+  auto op = llvm::StringSwitch<std::optional<CoroIntrinsicOp>>(opName)
+                .Case("spawn", CoroIntrinsicOp::Spawn)
+                .Case("resume", CoroIntrinsicOp::Resume)
+                .Case("yield", CoroIntrinsicOp::Yield)
+                .Case("is_done", CoroIntrinsicOp::IsDone)
+                .Case("cancel", CoroIntrinsicOp::Cancel)
+                .Default(std::nullopt);
+  if (!op)
     return std::nullopt;
-  }
-
-  return CoroIntrinsicRef{kind, parts.second.str()};
+  return CoroIntrinsicRef{*op, kind};
 }
 
 static bool isCoroIntrinsicSymbol(StringRef name) {
   return parseCoroIntrinsicName(name).has_value();
 }
 
-static bool typeSequencesEqual(TypeRange lhs, TypeRange rhs) {
-  if (lhs.size() != rhs.size())
-    return false;
-  return llvm::equal(lhs, rhs);
+/// Returns the intrinsic a direct call refers to, if any.
+template <typename CallOpT>
+static std::optional<CoroIntrinsicRef> getCalledCoroIntrinsic(CallOpT callOp) {
+  FlatSymbolRefAttr callee = callOp.getCalleeAttr();
+  return callee ? parseCoroIntrinsicName(callee.getValue()) : std::nullopt;
+}
+
+/// Returns `<kind>` if `symName` is `coro.impl.<kind>`.
+static std::optional<StringRef> getCoroImplKind(StringRef symName) {
+  if (!symName.consume_front(implSymbolPrefix))
+    return std::nullopt;
+  return symName;
+}
+
+static std::string buildImplSymbolForKind(StringRef kind) {
+  return (implSymbolPrefix + kind).str();
 }
 
 static std::string sanitizeSymbolPiece(StringRef raw) {
@@ -250,10 +256,6 @@ ensureContTypeForBoundPrefix(ModuleOp module, Operation *diagOp, StringRef kind,
     return failure();
 
   return ensureWamiTypeCont(module, diagOp, ctSym, *ftRef, moduleBuilder);
-}
-
-static std::string buildImplSymbolForKind(StringRef kind) {
-  return ("coro.impl." + kind).str();
 }
 
 static std::string buildResumeHelperSymbolForKind(StringRef kind) {
@@ -549,18 +551,14 @@ public:
 
     llvm::StringMap<func::FuncOp> implFuncs;
     for (func::FuncOp funcOp : module.getOps<func::FuncOp>()) {
-      if (auto maybeIntrinsic = parseCoroIntrinsicName(funcOp.getSymName())) {
-        if (!funcOp.isDeclaration()) {
-          funcOp.emitError("coro intrinsic symbol must be declaration-only");
-          signalPassFailure();
-          return;
-        }
+      if (isCoroIntrinsicSymbol(funcOp.getSymName()) &&
+          !funcOp.isDeclaration()) {
+        funcOp.emitError("coro intrinsic symbol must be declaration-only");
+        return signalPassFailure();
       }
 
-      if (funcOp.getSymName().starts_with("coro.impl.")) {
-        StringRef kind = funcOp.getSymName().drop_front(strlen("coro.impl."));
-        implFuncs[kind] = funcOp;
-      }
+      if (auto kind = getCoroImplKind(funcOp.getSymName()))
+        implFuncs[*kind] = funcOp;
     }
 
     llvm::StringMap<KindUsage> usages;
@@ -570,17 +568,13 @@ public:
       if (failedVerify)
         return;
 
-      FlatSymbolRefAttr callee = callOp.getCalleeAttr();
-      if (!callee)
-        return;
-
-      auto intrinsic = parseCoroIntrinsicName(callee.getValue());
+      auto intrinsic = getCalledCoroIntrinsic(callOp);
       if (!intrinsic)
         return;
 
-      switch (intrinsic->kind) {
-      case CoroIntrinsicKind::Spawn: {
-        KindUsage &usage = usages[intrinsic->suffix];
+      switch (intrinsic->op) {
+      case CoroIntrinsicOp::Spawn: {
+        KindUsage &usage = usages[intrinsic->kind];
         if (callOp.getNumResults() != 1 ||
             !callOp.getResult(0).getType().isInteger(64)) {
           callOp.emitError("coro.spawn.* must return a single i64 handle");
@@ -589,11 +583,10 @@ public:
         }
 
         if (!usage.spawnArgTypes.empty() &&
-            !typeSequencesEqual(callOp.getOperandTypes(),
-                                usage.spawnArgTypes)) {
+            !llvm::equal(callOp.getOperandTypes(), usage.spawnArgTypes)) {
           callOp.emitError(
               "inconsistent coro.spawn.* argument types for kind '")
-              << intrinsic->suffix << "'";
+              << intrinsic->kind << "'";
           failedVerify = true;
           return;
         }
@@ -602,8 +595,8 @@ public:
         usage.spawnSite = callOp;
         return;
       }
-      case CoroIntrinsicKind::Resume: {
-        KindUsage &usage = usages[intrinsic->suffix];
+      case CoroIntrinsicOp::Resume: {
+        KindUsage &usage = usages[intrinsic->kind];
         if (callOp.getNumOperands() < 1) {
           callOp.emitError("coro.resume.* requires a leading handle operand");
           failedVerify = true;
@@ -636,17 +629,17 @@ public:
         SmallVector<Type> resumePayloadTypes(
             callOp.getResultTypes().begin() + 2, callOp.getResultTypes().end());
         if (!usage.resumeArgTypes.empty() &&
-            !typeSequencesEqual(resumeArgTypes, usage.resumeArgTypes)) {
+            !llvm::equal(resumeArgTypes, usage.resumeArgTypes)) {
           callOp.emitError(
               "inconsistent coro.resume.* argument types for kind '")
-              << intrinsic->suffix << "'";
+              << intrinsic->kind << "'";
           failedVerify = true;
           return;
         }
         if (!usage.resumePayloadTypes.empty() &&
-            !typeSequencesEqual(resumePayloadTypes, usage.resumePayloadTypes)) {
+            !llvm::equal(resumePayloadTypes, usage.resumePayloadTypes)) {
           callOp.emitError("inconsistent coro.resume.* result types for kind '")
-              << intrinsic->suffix << "'";
+              << intrinsic->kind << "'";
           failedVerify = true;
           return;
         }
@@ -658,9 +651,9 @@ public:
         usage.resumeSite = callOp;
         return;
       }
-      case CoroIntrinsicKind::Yield:
+      case CoroIntrinsicOp::Yield:
         return;
-      case CoroIntrinsicKind::IsDone: {
+      case CoroIntrinsicOp::IsDone: {
         if (callOp.getNumOperands() != 1 ||
             !callOp.getOperand(0).getType().isInteger(64) ||
             callOp.getNumResults() != 1 ||
@@ -671,7 +664,7 @@ public:
         }
         return;
       }
-      case CoroIntrinsicKind::Cancel: {
+      case CoroIntrinsicOp::Cancel: {
         if (callOp.getNumOperands() != 1 ||
             !callOp.getOperand(0).getType().isInteger(64) ||
             callOp.getNumResults() != 0) {
@@ -703,8 +696,7 @@ public:
 
       FunctionType implType = it->second.getFunctionType();
       if (!usage.resumePayloadTypes.empty() &&
-          !typeSequencesEqual(implType.getResults(),
-                              usage.resumePayloadTypes)) {
+          !llvm::equal(implType.getResults(), usage.resumePayloadTypes)) {
         module.emitError("coroutine implementation @")
             << it->second.getSymName()
             << " result types do not match coro.resume." << kind;
@@ -718,7 +710,7 @@ public:
                               usage.spawnArgTypes.end());
         expectedInputs.append(usage.resumeArgTypes.begin(),
                               usage.resumeArgTypes.end());
-        if (!typeSequencesEqual(implType.getInputs(), expectedInputs)) {
+        if (!llvm::equal(implType.getInputs(), expectedInputs)) {
           module.emitError("coroutine implementation @")
               << it->second.getSymName()
               << " input types must equal spawn args + resume args for kind '"
@@ -742,22 +734,18 @@ public:
       implFunc.walk([&](func::CallOp callOp) {
         if (localFailure)
           return;
-        FlatSymbolRefAttr callee = callOp.getCalleeAttr();
-        if (!callee)
-          return;
-        auto intrinsic = parseCoroIntrinsicName(callee.getValue());
-        if (!intrinsic || intrinsic->kind != CoroIntrinsicKind::Yield)
+        auto intrinsic = getCalledCoroIntrinsic(callOp);
+        if (!intrinsic || intrinsic->op != CoroIntrinsicOp::Yield)
           return;
 
-        if (intrinsic->suffix != kind) {
+        if (intrinsic->kind != kind) {
           callOp.emitError("coro.yield.* inside @")
               << implFunc.getSymName() << " must use suffix '" << kind << "'";
           localFailure = true;
           return;
         }
 
-        if (!typeSequencesEqual(callOp.getOperandTypes(),
-                                usage.resumePayloadTypes)) {
+        if (!llvm::equal(callOp.getOperandTypes(), usage.resumePayloadTypes)) {
           callOp.emitError("coro.yield.")
               << kind
               << " operand types must match coro.resume payload types for kind "
@@ -766,8 +754,7 @@ public:
           localFailure = true;
           return;
         }
-        if (!typeSequencesEqual(callOp.getResultTypes(),
-                                usage.resumeArgTypes)) {
+        if (!llvm::equal(callOp.getResultTypes(), usage.resumeArgTypes)) {
           callOp.emitError("coro.yield.")
               << kind
               << " result types must match coro.resume argument types for kind "
@@ -826,10 +813,8 @@ public:
 
     llvm::StringMap<wasmssa::FuncOp> implFuncs;
     for (wasmssa::FuncOp funcOp : module.getOps<wasmssa::FuncOp>()) {
-      if (!funcOp.getSymName().starts_with("coro.impl."))
-        continue;
-      StringRef kind = funcOp.getSymName().drop_front(strlen("coro.impl."));
-      implFuncs[kind] = funcOp;
+      if (auto kind = getCoroImplKind(funcOp.getSymName()))
+        implFuncs[*kind] = funcOp;
     }
 
     if (implFuncs.empty())
@@ -854,12 +839,8 @@ public:
       if (!callOp || !callOp->getBlock())
         continue;
 
-      FlatSymbolRefAttr callee = callOp.getCalleeAttr();
-      if (!callee)
-        continue;
-
-      auto intrinsic = parseCoroIntrinsicName(callee.getValue());
-      if (!intrinsic || intrinsic->kind != CoroIntrinsicKind::Spawn)
+      auto intrinsic = getCalledCoroIntrinsic(callOp);
+      if (!intrinsic || intrinsic->op != CoroIntrinsicOp::Spawn)
         continue;
 
       if (callOp.getNumResults() != 1 ||
@@ -869,10 +850,10 @@ public:
         break;
       }
 
-      auto implIt = implFuncs.find(intrinsic->suffix);
+      auto implIt = implFuncs.find(intrinsic->kind);
       if (implIt == implFuncs.end()) {
         callOp.emitError("missing implementation symbol @")
-            << buildImplSymbolForKind(intrinsic->suffix);
+            << buildImplSymbolForKind(intrinsic->kind);
         passFailed = true;
         break;
       }
@@ -888,7 +869,7 @@ public:
       }
 
       FailureOr<FlatSymbolRefAttr> srcContRef = ensureContTypeForBoundPrefix(
-          module, callOp, intrinsic->suffix, implType, 0, moduleBuilder);
+          module, callOp, intrinsic->kind, implType, 0, moduleBuilder);
       if (failed(srcContRef)) {
         passFailed = true;
         break;
@@ -897,7 +878,7 @@ public:
       FlatSymbolRefAttr resumeContRef = *srcContRef;
       if (boundCount > 0) {
         FailureOr<FlatSymbolRefAttr> dstContRef =
-            ensureContTypeForBoundPrefix(module, callOp, intrinsic->suffix,
+            ensureContTypeForBoundPrefix(module, callOp, intrinsic->kind,
                                          implType, boundCount, moduleBuilder);
         if (failed(dstContRef)) {
           passFailed = true;
@@ -910,8 +891,8 @@ public:
       slot.handleId = nextHandleId++;
       slot.srcContType = *srcContRef;
       slot.resumeContType = resumeContRef;
-      slot.kind = intrinsic->suffix;
-      slot.implSym = buildImplSymbolForKind(intrinsic->suffix);
+      slot.kind = intrinsic->kind;
+      slot.implSym = buildImplSymbolForKind(intrinsic->kind);
       slot.expectedResumeArgs.append(implType.getInputs().begin() + boundCount,
                                      implType.getInputs().end());
       slot.expectedResumePayloads.append(implType.getResults().begin(),
@@ -925,7 +906,7 @@ public:
       }
 
       std::string slotStem =
-          ("coro_slot_" + sanitizeSymbolPiece(intrinsic->suffix) + "_" +
+          ("coro_slot_" + sanitizeSymbolPiece(intrinsic->kind) + "_" +
            Twine(slot.handleId))
               .str();
       FailureOr<FlatSymbolRefAttr> stateGlobal = ensureI32MutableGlobal(
@@ -944,7 +925,7 @@ public:
       slot.contGlobal = *contGlobal;
 
       spawnHandleByOp[callOp.getOperation()] = slot.handleId;
-      slotsByKind[intrinsic->suffix].push_back(slot);
+      slotsByKind[intrinsic->kind].push_back(slot);
     }
 
     if (passFailed) {
@@ -961,10 +942,10 @@ public:
 
       RuntimeSlot &canonical = slots.front();
       for (RuntimeSlot &slot : slots) {
-        if (!typeSequencesEqual(slot.expectedResumeArgs,
-                                canonical.expectedResumeArgs) ||
-            !typeSequencesEqual(slot.expectedResumePayloads,
-                                canonical.expectedResumePayloads) ||
+        if (!llvm::equal(slot.expectedResumeArgs,
+                         canonical.expectedResumeArgs) ||
+            !llvm::equal(slot.expectedResumePayloads,
+                         canonical.expectedResumePayloads) ||
             slot.resumeContType != canonical.resumeContType) {
           module.emitError("inconsistent runtime slot signatures for kind '")
               << kind << "'";
@@ -1019,17 +1000,13 @@ public:
       if (!callOp || !callOp->getBlock())
         continue;
 
-      FlatSymbolRefAttr callee = callOp.getCalleeAttr();
-      if (!callee)
-        continue;
-
-      auto intrinsic = parseCoroIntrinsicName(callee.getValue());
+      auto intrinsic = getCalledCoroIntrinsic(callOp);
       if (!intrinsic)
         continue;
 
       OpBuilder b(callOp);
-      switch (intrinsic->kind) {
-      case CoroIntrinsicKind::Spawn: {
+      switch (intrinsic->op) {
+      case CoroIntrinsicOp::Spawn: {
         auto handleIt = spawnHandleByOp.find(callOp.getOperation());
         if (handleIt == spawnHandleByOp.end()) {
           callOp.emitError("internal error: missing runtime slot for spawn");
@@ -1037,8 +1014,7 @@ public:
           break;
         }
 
-        RuntimeSlot *slot =
-            findSlotByHandle(intrinsic->suffix, handleIt->second);
+        RuntimeSlot *slot = findSlotByHandle(intrinsic->kind, handleIt->second);
         if (!slot) {
           callOp.emitError("internal error: failed to resolve runtime slot");
           passFailed = true;
@@ -1097,7 +1073,7 @@ public:
         eraseLater.push_back(callOp);
         continue;
       }
-      case CoroIntrinsicKind::Resume: {
+      case CoroIntrinsicOp::Resume: {
         if (callOp.getNumOperands() < 1) {
           callOp.emitError("coro.resume.* requires a handle operand");
           passFailed = true;
@@ -1117,12 +1093,12 @@ public:
           break;
         }
 
-        auto slotIt = slotsByKind.find(intrinsic->suffix);
-        auto infoIt = kindInfo.find(intrinsic->suffix);
+        auto slotIt = slotsByKind.find(intrinsic->kind);
+        auto infoIt = kindInfo.find(intrinsic->kind);
         if (slotIt == slotsByKind.end() || slotIt->second.empty() ||
             infoIt == kindInfo.end()) {
           callOp.emitError("missing runtime state for kind '")
-              << intrinsic->suffix << "'";
+              << intrinsic->kind << "'";
           passFailed = true;
           break;
         }
@@ -1131,7 +1107,7 @@ public:
 
         SmallVector<Type> resumeArgTypes(callOp.getOperandTypes().begin() + 1,
                                          callOp.getOperandTypes().end());
-        if (!typeSequencesEqual(resumeArgTypes, info.resumeArgTypes)) {
+        if (!llvm::equal(resumeArgTypes, info.resumeArgTypes)) {
           callOp.emitError(
               "resume argument types do not match continuation type");
           passFailed = true;
@@ -1140,7 +1116,7 @@ public:
 
         SmallVector<Type> payloadTypes(callOp.getResultTypes().begin() + 2,
                                        callOp.getResultTypes().end());
-        if (!typeSequencesEqual(payloadTypes, info.payloadTypes)) {
+        if (!llvm::equal(payloadTypes, info.payloadTypes)) {
           callOp.emitError(
               "resume payload result types do not match implementation");
           passFailed = true;
@@ -1314,23 +1290,23 @@ public:
         eraseLater.push_back(callOp);
         continue;
       }
-      case CoroIntrinsicKind::Yield: {
-        auto infoIt = kindInfo.find(intrinsic->suffix);
+      case CoroIntrinsicOp::Yield: {
+        auto infoIt = kindInfo.find(intrinsic->kind);
         if (infoIt == kindInfo.end()) {
           callOp.emitError("missing runtime kind info for coro.yield.")
-              << intrinsic->suffix;
+              << intrinsic->kind;
           passFailed = true;
           break;
         }
         KindRuntimeInfo &info = infoIt->second;
 
-        if (!typeSequencesEqual(callOp.getOperandTypes(), info.payloadTypes)) {
+        if (!llvm::equal(callOp.getOperandTypes(), info.payloadTypes)) {
           callOp.emitError(
               "yield payload types must match resume payload types");
           passFailed = true;
           break;
         }
-        if (!typeSequencesEqual(callOp.getResultTypes(), info.resumeArgTypes)) {
+        if (!llvm::equal(callOp.getResultTypes(), info.resumeArgTypes)) {
           callOp.emitError(
               "yield result types must match resume argument types");
           passFailed = true;
@@ -1346,7 +1322,7 @@ public:
         eraseLater.push_back(callOp);
         continue;
       }
-      case CoroIntrinsicKind::Cancel: {
+      case CoroIntrinsicOp::Cancel: {
         if (callOp.getNumOperands() != 1 ||
             !callOp.getOperand(0).getType().isInteger(64) ||
             callOp.getNumResults() != 0) {
@@ -1355,12 +1331,12 @@ public:
           break;
         }
 
-        auto slotIt = slotsByKind.find(intrinsic->suffix);
-        auto infoIt = kindInfo.find(intrinsic->suffix);
+        auto slotIt = slotsByKind.find(intrinsic->kind);
+        auto infoIt = kindInfo.find(intrinsic->kind);
         if (slotIt == slotsByKind.end() || slotIt->second.empty() ||
             infoIt == kindInfo.end()) {
           callOp.emitError("missing runtime state for kind '")
-              << intrinsic->suffix << "'";
+              << intrinsic->kind << "'";
           passFailed = true;
           break;
         }
@@ -1412,7 +1388,7 @@ public:
         eraseLater.push_back(callOp);
         continue;
       }
-      case CoroIntrinsicKind::IsDone: {
+      case CoroIntrinsicOp::IsDone: {
         if (callOp.getNumOperands() != 1 ||
             !callOp.getOperand(0).getType().isInteger(64) ||
             callOp.getNumResults() != 1 ||
@@ -1423,10 +1399,10 @@ public:
           break;
         }
 
-        auto slotIt = slotsByKind.find(intrinsic->suffix);
+        auto slotIt = slotsByKind.find(intrinsic->kind);
         if (slotIt == slotsByKind.end() || slotIt->second.empty()) {
           callOp.emitError("missing runtime state for kind '")
-              << intrinsic->suffix << "'";
+              << intrinsic->kind << "'";
           passFailed = true;
           break;
         }
@@ -1796,7 +1772,7 @@ public:
       bool hasFuncCoro = false;
       for (func::FuncOp f : module.getOps<func::FuncOp>()) {
         if (isCoroIntrinsicSymbol(f.getSymName()) ||
-            f.getSymName().starts_with("coro.impl.")) {
+            getCoroImplKind(f.getSymName())) {
           hasFuncCoro = true;
           break;
         }
@@ -1813,32 +1789,32 @@ public:
     llvm::StringMap<CoroLLVMKindInfo> infosByKind;
     for (LLVM::LLVMFuncOp fn : module.getOps<LLVM::LLVMFuncOp>()) {
       StringRef sym = fn.getSymName();
-      if (sym.starts_with("coro.impl.")) {
-        StringRef kind = sym.drop_front(strlen("coro.impl."));
-        infosByKind[kind].kind = kind.str();
-        infosByKind[kind].implFunc = fn;
+      if (auto kind = getCoroImplKind(sym)) {
+        CoroLLVMKindInfo &info = infosByKind[*kind];
+        info.kind = kind->str();
+        info.implFunc = fn;
         continue;
       }
 
       auto intrinsic = parseCoroIntrinsicName(sym);
       if (!intrinsic)
         continue;
-      CoroLLVMKindInfo &info = infosByKind[intrinsic->suffix];
-      info.kind = intrinsic->suffix;
-      switch (intrinsic->kind) {
-      case CoroIntrinsicKind::Spawn:
+      CoroLLVMKindInfo &info = infosByKind[intrinsic->kind];
+      info.kind = intrinsic->kind;
+      switch (intrinsic->op) {
+      case CoroIntrinsicOp::Spawn:
         info.spawnDecl = fn;
         break;
-      case CoroIntrinsicKind::Resume:
+      case CoroIntrinsicOp::Resume:
         info.resumeDecl = fn;
         break;
-      case CoroIntrinsicKind::Yield:
+      case CoroIntrinsicOp::Yield:
         info.yieldDecl = fn;
         break;
-      case CoroIntrinsicKind::IsDone:
+      case CoroIntrinsicOp::IsDone:
         info.isDoneDecl = fn;
         break;
-      case CoroIntrinsicKind::Cancel:
+      case CoroIntrinsicOp::Cancel:
         info.cancelDecl = fn;
         break;
       }
@@ -1915,7 +1891,7 @@ public:
                                 info->spawnArgTypes.end());
       expectedImplParams.append(info->resumeArgTypes.begin(),
                                 info->resumeArgTypes.end());
-      if (!typeSequencesEqual(implTy.getParams(), expectedImplParams)) {
+      if (!llvm::equal(implTy.getParams(), expectedImplParams)) {
         info->implFunc.emitError("impl parameter types must equal spawn args + "
                                  "resume args for kind '")
             << info->kind << "'";
@@ -1926,7 +1902,7 @@ public:
       if (info->yieldDecl) {
         LLVM::LLVMFunctionType yieldTy = info->yieldDecl.getFunctionType();
         ArrayRef<Type> yieldParams = yieldTy.getParams();
-        if (!typeSequencesEqual(yieldParams, info->payloadTypes)) {
+        if (!llvm::equal(yieldParams, info->payloadTypes)) {
           info->yieldDecl.emitError(
               "coro.yield.* operand types must match payload types");
           passFailed = true;
@@ -2003,13 +1979,10 @@ public:
 
       SmallVector<LLVM::CallOp> yields;
       implFn.walk([&](LLVM::CallOp callOp) {
-        FlatSymbolRefAttr callee = callOp.getCalleeAttr();
-        if (!callee)
+        auto intrinsic = getCalledCoroIntrinsic(callOp);
+        if (!intrinsic || intrinsic->op != CoroIntrinsicOp::Yield)
           return;
-        auto intrinsic = parseCoroIntrinsicName(callee.getValue());
-        if (!intrinsic || intrinsic->kind != CoroIntrinsicKind::Yield)
-          return;
-        if (intrinsic->suffix != info->kind) {
+        if (intrinsic->kind != info->kind) {
           callOp.emitError("yield kind does not match impl kind");
           passFailed = true;
           return;
@@ -2573,37 +2546,33 @@ public:
     for (LLVM::CallOp callOp : calls) {
       if (!callOp || !callOp->getBlock())
         continue;
-      FlatSymbolRefAttr callee = callOp.getCalleeAttr();
-      if (!callee)
-        continue;
-
-      auto intrinsic = parseCoroIntrinsicName(callee.getValue());
+      auto intrinsic = getCalledCoroIntrinsic(callOp);
       if (!intrinsic)
         continue;
-      auto it = infosByKind.find(intrinsic->suffix);
+      auto it = infosByKind.find(intrinsic->kind);
       if (it == infosByKind.end())
         continue;
       CoroLLVMKindInfo &info = it->second;
 
       StringRef helperSym;
-      switch (intrinsic->kind) {
-      case CoroIntrinsicKind::Spawn:
+      switch (intrinsic->op) {
+      case CoroIntrinsicOp::Spawn:
         helperSym = info.spawnHelperSym;
         break;
-      case CoroIntrinsicKind::Resume:
+      case CoroIntrinsicOp::Resume:
         helperSym = info.resumeHelperSym;
         break;
-      case CoroIntrinsicKind::IsDone:
+      case CoroIntrinsicOp::IsDone:
         if (!info.isDoneDecl)
           continue;
         helperSym = info.isDoneHelperSym;
         break;
-      case CoroIntrinsicKind::Cancel:
+      case CoroIntrinsicOp::Cancel:
         if (!info.cancelDecl)
           continue;
         helperSym = info.cancelHelperSym;
         break;
-      case CoroIntrinsicKind::Yield:
+      case CoroIntrinsicOp::Yield:
         continue;
       }
 
