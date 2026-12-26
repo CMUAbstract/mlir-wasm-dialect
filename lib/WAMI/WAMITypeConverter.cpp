@@ -16,7 +16,8 @@
 namespace mlir::wami {
 
 /// Returns the smallest WebAssembly integer type that holds `type`, or null if
-/// it is wider than 64 bits.
+/// it is wider than 64 bits. Narrower integers are always held zero-extended,
+/// including across function boundaries.
 static IntegerType wasmIntegerTypeFor(IntegerType type) {
   if (type.getWidth() > 64)
     return {};
@@ -58,16 +59,14 @@ static Value materializeWasmValue(OpBuilder &builder, Type type,
   // wrapped in an unrealized_conversion_cast.
   if (auto constOp = input.getDefiningOp<arith::ConstantOp>()) {
     if (auto intAttr = dyn_cast<IntegerAttr>(constOp.getValue())) {
-      // WebAssembly represents true as 1, not as -1.
       const APInt &value = intAttr.getValue();
-      int64_t val = intAttr.getType().isInteger(1) ? value.getZExtValue()
-                                                   : value.getSExtValue();
       if (auto intType = dyn_cast<IntegerType>(type))
-        return arith::ConstantOp::create(builder, loc,
-                                         builder.getIntegerAttr(intType, val));
+        return arith::ConstantOp::create(
+            builder, loc,
+            IntegerAttr::get(intType, value.zextOrTrunc(intType.getWidth())));
       if (isa<IndexType>(type))
-        return arith::ConstantOp::create(builder, loc,
-                                         builder.getIndexAttr(val));
+        return arith::ConstantOp::create(
+            builder, loc, builder.getIndexAttr(value.getSExtValue()));
     }
   }
 
