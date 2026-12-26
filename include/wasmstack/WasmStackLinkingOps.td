@@ -86,6 +86,37 @@ def WasmStack_DataImportOp : WasmStack_Op<"data_import", [SymbolName, Symbol]> {
   let extraClassDeclaration = PublicSymbolDecls;
 }
 
+def WasmStack_AliasOp : WasmStack_Op<"alias", [
+    SymbolName, Symbol,
+    DeclareOpInterfaceMethods<SymbolUserOpInterface>
+]> {
+  let summary = "Additional symbol for a function or data object";
+  let description = [{
+    Adds an entry to the symbol table of a relocatable object that refers to
+    the same function or data as `target`, which must be a
+    `wasmstack.func` or `wasmstack.data_object`. The alias has its own
+    binding; references name the alias symbol itself, so a definition in
+    another object can override a `weak` alias without affecting `target`.
+
+    ```mlir
+    wasmstack.alias @old_name = @new_name weak
+    ```
+  }];
+
+  let arguments = (ins
+    SymbolNameAttr:$sym_name,
+    FlatSymbolRefAttr:$target,
+    UnitAttr:$local,
+    UnitAttr:$weak
+  );
+
+  let assemblyFormat = "$sym_name `=` $target (`local` $local^)? (`weak` $weak^)? attr-dict";
+
+  let hasVerifier = 1;
+
+  let extraClassDeclaration = PublicSymbolDecls;
+}
+
 def WasmStack_DataAddressOp
     : WasmStack_FixedEffectOp<"data_address", [], [StackI32]> {
   let summary = "Push the linked address of a data symbol";

@@ -97,6 +97,11 @@ void IndexSpace::analyze(ModuleOp module) {
   for (FuncOp func : body.getOps<FuncOp>())
     registerFunction(func.getSymName(), func.getFuncType());
 
+  // A function alias is another name for an index, not another function.
+  for (AliasOp alias : body.getOps<AliasOp>())
+    if (std::optional<uint32_t> funcIdx = tryGetFuncIndex(alias.getTarget()))
+      funcIndexMap[alias.getSymName()] = *funcIdx;
+
   auto registerTag = [&](StringRef name, FunctionType type) {
     internSignature(FuncSig::get(type));
     assignNextIndex(tagIndexMap, name);
@@ -212,6 +217,7 @@ void IndexSpace::buildSymbolTable(ModuleOp module,
   Block &body = module.getBody().front();
   addIndexedElementSymbols(body);
   addDataSymbols(body, segments);
+  addAliasSymbols(body);
 }
 
 void IndexSpace::addSymbol(SymbolInfo symbol) {
@@ -291,6 +297,15 @@ void IndexSpace::addDataSymbols(Block &body, ArrayRef<DataSegment> segments) {
                      /*elementIndex=*/0,
                      wasm::WASM_SYMBOL_UNDEFINED | weakFlag(import)});
         });
+}
+
+void IndexSpace::addAliasSymbols(Block &body) {
+  for (AliasOp alias : body.getOps<AliasOp>()) {
+    SymbolInfo symbol = symbols[getSymbolIndex(alias.getTarget())];
+    symbol.name = alias.getSymName().str();
+    symbol.flags = bindingFlags(alias);
+    addSymbol(std::move(symbol));
+  }
 }
 
 } // namespace mlir::wasmstack
