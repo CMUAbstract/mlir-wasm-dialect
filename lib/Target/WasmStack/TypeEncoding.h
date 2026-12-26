@@ -6,8 +6,8 @@
 //
 //===----------------------------------------------------------------------===//
 
-#ifndef TARGET_WASMSTACK_TYPEENCODING_H
-#define TARGET_WASMSTACK_TYPEENCODING_H
+#ifndef LIB_TARGET_WASMSTACK_TYPEENCODING_H
+#define LIB_TARGET_WASMSTACK_TYPEENCODING_H
 
 #include "mlir/IR/Types.h"
 #include "mlir/Support/LogicalResult.h"
@@ -30,4 +30,4 @@ LogicalResult writeHeapType(BinaryWriter &writer, Type type,
 
 } // namespace mlir::wasmstack
 
-#endif // TARGET_WASMSTACK_TYPEENCODING_H
+#endif // LIB_TARGET_WASMSTACK_TYPEENCODING_H
