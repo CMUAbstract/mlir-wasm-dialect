@@ -484,3 +484,27 @@ func.func @absorb_negative_extsi(%n: index, %k: i16) {
   }
   return
 }
+
+//===----------------------------------------------------------------------===//
+// Test 14: Negative — the next value of the accumulator is also used in the body
+//===----------------------------------------------------------------------===//
+
+// CHECK-LABEL: func.func @absorb_negative_next_value_used
+// CHECK-SAME:    (%{{.*}}: index, %[[BASE:.*]]: i32, %[[INIT:.*]]: i32, %[[STEP:.*]]: i32)
+// CHECK:         scf.for {{.*}} iter_args(%[[ACC:.*]] = %[[INIT]]) -> (i32) {
+// CHECK:           %[[ADDR:.*]] = arith.addi %[[ACC]], %[[BASE]] : i32
+// CHECK:           call @use_i32(%[[ADDR]])
+// CHECK:           %[[NEXT:.*]] = arith.addi %[[ACC]], %[[STEP]] : i32
+// CHECK:           call @use_i32(%[[NEXT]])
+func.func @absorb_negative_next_value_used(%n: index, %base: i32, %init: i32, %step: i32) {
+  %c0 = arith.constant 0 : index
+  %c1 = arith.constant 1 : index
+  scf.for %i = %c0 to %n step %c1 iter_args(%acc = %init) -> (i32) {
+    %addr = arith.addi %acc, %base : i32
+    func.call @use_i32(%addr) : (i32) -> ()
+    %next = arith.addi %acc, %step : i32
+    func.call @use_i32(%next) : (i32) -> ()
+    scf.yield %next : i32
+  }
+  return
+}
