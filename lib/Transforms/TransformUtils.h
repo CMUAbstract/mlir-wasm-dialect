@@ -54,12 +54,12 @@ inline bool dependsOnValueWithinBlock(Value value, Value source, Block *body) {
 }
 
 /// Returns the `OpT` operations nested under `root` with every operation
-/// ahead of the ones nested in it.
+/// behind the ones nested in it, so that a pass sees inner loops transformed
+/// before it inspects the loops around them.
 template <typename OpT>
-SmallVector<OpT> collectOpsInReversePostOrder(Operation *root) {
+SmallVector<OpT> collectOpsInPostOrder(Operation *root) {
   SmallVector<OpT> ops;
   root->walk([&](OpT op) { ops.push_back(op); });
-  std::reverse(ops.begin(), ops.end());
   return ops;
 }
 

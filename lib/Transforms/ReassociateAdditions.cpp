@@ -250,8 +250,7 @@ struct ReassociateAdditions final
 
   void runOnOperation() override {
     IRRewriter rewriter(&getContext());
-    for (scf::ForOp forOp :
-         collectOpsInReversePostOrder<scf::ForOp>(getOperation()))
+    for (scf::ForOp forOp : collectOpsInPostOrder<scf::ForOp>(getOperation()))
       reassociateLoop(rewriter, forOp);
   }
 };

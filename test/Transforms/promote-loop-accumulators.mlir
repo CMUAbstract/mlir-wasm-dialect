@@ -347,3 +347,29 @@ func.func @negative_view_of_same_alloc(%i: index, %cst: f64) {
   }
   return
 }
+
+//===----------------------------------------------------------------------===//
+// Test 15: Nested loops — promoted out of both, innermost first
+//===----------------------------------------------------------------------===//
+
+// CHECK-LABEL: func.func @nested_promoted_through_both
+// CHECK:         %[[INIT:.*]] = memref.load
+// CHECK-NEXT:    %[[RES:.*]] = scf.for {{.*}} iter_args(%[[OUTER:.*]] = %[[INIT]]) -> (f64) {
+// CHECK-NEXT:      %[[INNER_RES:.*]] = scf.for {{.*}} iter_args(%[[ACC:.*]] = %[[OUTER]]) -> (f64) {
+// CHECK-NEXT:        arith.addf %[[ACC]]
+// CHECK:           scf.yield %[[INNER_RES]]
+// CHECK:         memref.store %[[RES]]
+func.func @nested_promoted_through_both(%i: index, %cst: f64) {
+  %c0 = arith.constant 0 : index
+  %c1 = arith.constant 1 : index
+  %c10 = arith.constant 10 : index
+  %alloc = memref.alloc() : memref<100xf64>
+  scf.for %j = %c0 to %c10 step %c1 {
+    scf.for %k = %c0 to %c10 step %c1 {
+      %val = memref.load %alloc[%i] : memref<100xf64>
+      %new = arith.addf %val, %cst : f64
+      memref.store %new, %alloc[%i] : memref<100xf64>
+    }
+  }
+  return
+}

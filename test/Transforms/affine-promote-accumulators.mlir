@@ -269,3 +269,26 @@ func.func @negative_aliasing_arguments(%acc: memref<200xi32>, %in: memref<200xi3
   }
   return
 }
+
+//===----------------------------------------------------------------------===//
+// Test 13: Nested loops — promoted out of both, innermost first
+//===----------------------------------------------------------------------===//
+
+// CHECK-LABEL: func.func @nested_promoted_through_both
+// CHECK:         %[[INIT:.*]] = affine.load
+// CHECK-NEXT:    %[[RES:.*]] = affine.for {{.*}} iter_args(%[[OUTER:.*]] = %[[INIT]]) -> (i32) {
+// CHECK-NEXT:      %[[INNER_RES:.*]] = affine.for {{.*}} iter_args(%[[ACC:.*]] = %[[OUTER]]) -> (i32) {
+// CHECK-NEXT:        arith.addi %[[ACC]]
+// CHECK:           affine.yield %[[INNER_RES]]
+// CHECK:         affine.store %[[RES]]
+func.func @nested_promoted_through_both(%arg0: index, %c: i32) {
+  %alloc = memref.alloc() : memref<200xi32>
+  affine.for %i = 0 to 10 {
+    affine.for %j = 0 to 10 {
+      %v = affine.load %alloc[%arg0] : memref<200xi32>
+      %new = arith.addi %v, %c : i32
+      affine.store %new, %alloc[%arg0] : memref<200xi32>
+    }
+  }
+  return
+}
