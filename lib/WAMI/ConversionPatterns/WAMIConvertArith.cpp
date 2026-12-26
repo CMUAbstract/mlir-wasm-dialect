@@ -23,12 +23,26 @@ static unsigned getNumUpperBits(Type type, Type wasmType) {
   return intType ? wasmType.getIntOrFloatBitWidth() - intType.getWidth() : 0;
 }
 
+/// Returns true if `value` is a constant or masked by a constant that has no
+/// bit set at position `numLowBits` or above.
+static bool fitsInLowBits(Value value, unsigned numLowBits) {
+  auto isFittingConstant = [&](Value operand) {
+    auto constOp = operand.getDefiningOp<wasmssa::ConstOp>();
+    return constOp &&
+           cast<IntegerAttr>(constOp.getValue()).getValue().isIntN(numLowBits);
+  };
+  if (auto andOp = value.getDefiningOp<wasmssa::AndOp>())
+    return isFittingConstant(andOp.getLhs()) ||
+           isFittingConstant(andOp.getRhs());
+  return isFittingConstant(value);
+}
+
 /// Clears the bits of `value` that are not part of its source type `type`.
 static Value clearUpperBits(Value value, Type type, Location loc,
                             ConversionPatternRewriter &rewriter) {
   Type wasmType = value.getType();
   unsigned numUpperBits = getNumUpperBits(type, wasmType);
-  if (numUpperBits == 0)
+  if (numUpperBits == 0 || fitsInLowBits(value, type.getIntOrFloatBitWidth()))
     return value;
   unsigned width = wasmType.getIntOrFloatBitWidth();
   Value mask = wasmssa::ConstOp::create(
@@ -44,7 +58,8 @@ static Value signExtend(Value value, Type type, Location loc,
                         ConversionPatternRewriter &rewriter) {
   Type wasmType = value.getType();
   unsigned numUpperBits = getNumUpperBits(type, wasmType);
-  if (numUpperBits == 0)
+  if (numUpperBits == 0 ||
+      fitsInLowBits(value, type.getIntOrFloatBitWidth() - 1))
     return value;
   Value shift = wasmssa::ConstOp::create(
       rewriter, loc, rewriter.getIntegerAttr(wasmType, numUpperBits));
