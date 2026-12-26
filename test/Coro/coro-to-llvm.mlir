@@ -11,7 +11,16 @@ module {
   // CHECK-LABEL: llvm.func @coro.rt.llvm.spawn.generator
   // CHECK: llvm.mlir.constant(4984994536977733407 : i64)
   // CHECK-LABEL: llvm.func @coro.rt.llvm.resume.generator
-  // CHECK: llvm.call @llvm.trap
+  // CHECK: llvm.icmp "eq"
+  // CHECK-NEXT: llvm.cond_br %{{.*}}, ^[[TRAP:bb[0-9]+]], ^[[CHECK_MAGIC:bb[0-9]+]]
+  // CHECK: ^[[TRAP]]:
+  // CHECK-NEXT: llvm.call @llvm.trap
+  // CHECK: ^[[CHECK_MAGIC]]:
+  // CHECK: llvm.cond_br %{{.*}}, ^[[CHECK_FINISHED:bb[0-9]+]], ^[[TRAP]]
+  // CHECK-NEXT: ^[[CHECK_FINISHED]]:
+  // CHECK-NEXT: %[[DONE_PTR:.*]] = llvm.getelementptr %{{.*}}[0, 1]
+  // CHECK-NEXT: %[[FINISHED:.*]] = llvm.load %[[DONE_PTR]]
+  // CHECK-NEXT: llvm.cond_br %[[FINISHED]], ^[[TRAP]],
   // CHECK-LABEL: llvm.func @coro.rt.llvm.is_done.generator
   // CHECK-LABEL: llvm.func @coro.rt.llvm.cancel.generator
   // CHECK: %[[FRAME:.*]] = llvm.load %{{.*}} : !llvm.ptr -> !llvm.ptr
@@ -48,13 +57,13 @@ module {
     %d = func.call @coro.is_done.generator(%h) : (i64) -> i1
     %x = arith.constant 41 : i32
     %r = scf.if %d -> i32 {
+      %z = arith.constant 0 : i32
+      scf.yield %z : i32
+    } else {
       %h2, %done2, %v = func.call @coro.resume.generator(%h, %x)
           : (i64, i32) -> (i64, i1, i32)
       func.call @coro.cancel.generator(%h) : (i64) -> ()
       scf.yield %v : i32
-    } else {
-      %z = arith.constant 0 : i32
-      scf.yield %z : i32
     }
     return %r : i32
   }
