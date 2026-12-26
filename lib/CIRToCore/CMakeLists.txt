@@ -23,11 +23,13 @@ add_mlir_library(
   ConversionPatterns/CIRConvertGlobals.cpp
   ConversionPatterns/CIRConvertMemory.cpp
   ConversionPatterns/CIRConvertVarArgs.cpp
+  ConversionPatterns/CIRConvertVectors.cpp
   ConversionSupport/ConversionUtils.cpp
   ConversionSupport/LibraryCalls.cpp
   ConversionSupport/MemoryAccess.cpp
   ConversionSupport/PassedValues.cpp
   ConversionSupport/VectorLanes.cpp
+  Preparation/LanewiseOperations.cpp
   ADDITIONAL_HEADER_DIRS
   ${PROJECT_SOURCE_DIR}/include/CIRToCore
   DEPENDS
