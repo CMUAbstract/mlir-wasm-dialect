@@ -280,6 +280,9 @@ struct IntWidthCastOpLowering : public OpConversionPattern<SrcOp> {
     Type dstType =
         this->getTypeConverter()->convertType(op.getResult().getType());
 
+    if (!dstType)
+      return rewriter.notifyMatchFailure(op, unsupportedResultType);
+
     bool widens = srcType.isInteger(32) && dstType.isInteger(64);
     bool narrows = srcType.isInteger(64) && dstType.isInteger(32);
     if (srcType == dstType)
