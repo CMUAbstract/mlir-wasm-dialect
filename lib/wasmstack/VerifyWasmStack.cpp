@@ -399,10 +399,10 @@ LogicalResult StackVerifier::verifyContNew(ContNewOp op) {
 
   Operation *funcSym =
       SymbolTable::lookupNearestSymbolFrom(op, funcRefType.getTypeName());
-  if (auto func = dyn_cast_or_null<FuncOp>(funcSym)) {
+  if (auto func = dyn_cast_if_present<FuncOp>(funcSym)) {
     if (func.getFuncType() != *contSig)
       return op.emitError("funcref signature does not match continuation type");
-  } else if (auto import = dyn_cast_or_null<FuncImportOp>(funcSym)) {
+  } else if (auto import = dyn_cast_if_present<FuncImportOp>(funcSym)) {
     if (import.getFuncType() != *contSig)
       return op.emitError(
           "imported funcref signature does not match continuation type");

@@ -5,10 +5,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 //
 //===----------------------------------------------------------------------===//
-//
-// This file declares passes for the coroutine intrinsic ABI.
-//
-//===----------------------------------------------------------------------===//
 
 #ifndef CORO_COROPASSES_H
 #define CORO_COROPASSES_H

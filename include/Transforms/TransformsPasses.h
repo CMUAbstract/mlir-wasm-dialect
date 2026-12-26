@@ -5,10 +5,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 //
 //===----------------------------------------------------------------------===//
-//
-// This file declares dialect-independent transformation passes.
-//
-//===----------------------------------------------------------------------===//
 
 #ifndef TRANSFORMS_TRANSFORMSPASSES_H
 #define TRANSFORMS_TRANSFORMSPASSES_H

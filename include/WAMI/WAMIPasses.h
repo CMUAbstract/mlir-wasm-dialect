@@ -5,11 +5,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 //
 //===----------------------------------------------------------------------===//
-//
-// This file declares passes for the WAMI dialect and conversion passes
-// to the upstream WasmSSA dialect.
-//
-//===----------------------------------------------------------------------===//
 
 #ifndef WAMI_WAMIPASSES_H
 #define WAMI_WAMIPASSES_H
