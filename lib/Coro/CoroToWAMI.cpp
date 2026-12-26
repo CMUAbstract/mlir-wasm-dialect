@@ -443,6 +443,9 @@ private:
 LogicalResult
 CoroWAMILowering::allocateRuntimeSlots(ArrayRef<IntrinsicCall> calls) {
   for (auto [callOp, intrinsic] : calls) {
+    if (!implFuncs.contains(intrinsic.kind))
+      return callOp.emitError("missing implementation symbol @")
+             << buildImplSymbolForKind(intrinsic.kind);
     if (intrinsic.op == CoroIntrinsicOp::Spawn &&
         failed(allocateRuntimeSlot(callOp, intrinsic.kind)))
       return failure();
@@ -464,12 +467,7 @@ LogicalResult CoroWAMILowering::allocateRuntimeSlot(wasmssa::FuncCallOp spawnOp,
       !spawnOp.getResult(0).getType().isInteger(64))
     return spawnOp.emitError("coro.spawn.* must return a single i64 handle");
 
-  auto implIt = implFuncs.find(kind);
-  if (implIt == implFuncs.end())
-    return spawnOp.emitError("missing implementation symbol @")
-           << buildImplSymbolForKind(kind);
-
-  FunctionType implType = implIt->second.getFunctionType();
+  FunctionType implType = implFuncs.lookup(kind).getFunctionType();
   unsigned boundCount = spawnOp.getNumOperands();
   if (boundCount > implType.getNumInputs())
     return spawnOp.emitError(
@@ -737,8 +735,6 @@ struct CoroToWAMI final : impl::CoroToWAMIBase<CoroToWAMI> {
       if (auto kind = getCoroImplKind(funcOp.getSymName()))
         implFuncs[*kind] = funcOp;
     }
-    if (implFuncs.empty())
-      return;
 
     SmallVector<CoroWAMILowering::IntrinsicCall> intrinsicCalls;
     module.walk([&](wasmssa::FuncCallOp callOp) {
