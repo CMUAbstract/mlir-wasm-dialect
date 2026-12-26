@@ -483,8 +483,7 @@ LogicalResult CoroWAMILowering::allocateRuntimeSlot(wasmssa::FuncCallOp spawnOp,
                      implType.getInputs().drop_front(boundCount));
   llvm::append_range(slot.payloadTypes, implType.getResults());
 
-  std::string slotStem =
-      ("coro_slot_" + kind + "_" + Twine(slot.handleId)).str();
+  std::string slotStem = ("coro_slot_" + Twine(slot.handleId)).str();
   FailureOr<FlatSymbolRefAttr> stateGlobal = ensureSlotStateGlobal(
       module, spawnOp, slotStem + "_state", moduleBuilder);
   if (failed(stateGlobal))
