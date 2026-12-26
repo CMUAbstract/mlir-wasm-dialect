@@ -6,11 +6,11 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include "IndexRangeAnalysis.h"
 #include "StrengthReduceAccumulatorOffsets.h"
 #include "TransformUtils.h"
 #include "Transforms/TransformsPasses.h"
 
-#include "mlir/Analysis/DataFlow/IntegerRangeAnalysis.h"
 #include "mlir/Analysis/DataFlow/Utils.h"
 #include "mlir/Dialect/Arith/IR/Arith.h"
 #include "mlir/Dialect/SCF/IR/SCF.h"
@@ -304,12 +304,6 @@ static ConstantIntRanges getUnknownRange() {
 
 static ConstantIntRanges getConstantRange(int64_t value) {
   return ConstantIntRanges::constant(APInt(64, value, /*isSigned=*/true));
-}
-
-/// Whether no value in `range` wraps around in an index, which has 32 bits in
-/// WebAssembly. A loop whose bounds wrap around runs a wrong number of times.
-static bool fitsInIndex(const ConstantIntRanges &range) {
-  return range.smin().isSignedIntN(32) && range.smax().isSignedIntN(32);
 }
 
 static ConstantIntRanges computeLoopRange(scf::ForOp forOp,
@@ -642,7 +636,7 @@ struct StrengthReduce final : impl::StrengthReduceBase<StrengthReduce> {
   void runOnOperation() override {
     DataFlowSolver solver;
     dataflow::loadBaselineAnalyses(solver);
-    solver.load<dataflow::IntegerRangeAnalysis>();
+    solver.load<IndexRangeAnalysis>();
     if (failed(solver.initializeAndRun(getOperation())))
       return signalPassFailure();
 
