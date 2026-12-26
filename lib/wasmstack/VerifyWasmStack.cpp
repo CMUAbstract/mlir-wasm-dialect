@@ -64,6 +64,7 @@ private:
     return valueStack.size() - controlStack.back().stackHeightAtEntry;
   }
   LogicalResult popValue(Type expected);
+  /// Sets `actual` to null when the value comes from a polymorphic stack.
   LogicalResult popAnyValue(Type &actual);
   LogicalResult popValues(ArrayRef<Type> expected);
   void markUnreachable();
@@ -383,6 +384,26 @@ LogicalResult StackVerifier::verifyReturn() {
   return success();
 }
 
+static LogicalResult verifyFuncRefSignature(ContNewOp op, Type actual,
+                                            FunctionType contSig) {
+  auto funcRefType = dyn_cast<FuncRefType>(actual);
+  if (!funcRefType || !funcRefType.getTypeName())
+    return op.emitError("cont.new expects typed funcref on stack, got ")
+           << actual;
+
+  Operation *funcSym =
+      SymbolTable::lookupNearestSymbolFrom(op, funcRefType.getTypeName());
+  if (auto func = dyn_cast_if_present<FuncOp>(funcSym)) {
+    if (func.getFuncType() != contSig)
+      return op.emitError("funcref signature does not match continuation type");
+  } else if (auto import = dyn_cast_if_present<FuncImportOp>(funcSym)) {
+    if (import.getFuncType() != contSig)
+      return op.emitError(
+          "imported funcref signature does not match continuation type");
+  }
+  return success();
+}
+
 LogicalResult StackVerifier::verifyContNew(ContNewOp op) {
   FailureOr<FunctionType> contSig =
       resolveContSig(op, op.getContTypeAttr(), "cont.new");
@@ -393,20 +414,9 @@ LogicalResult StackVerifier::verifyContNew(ContNewOp op) {
   if (failed(popAnyValue(actual)))
     return failure();
 
-  auto funcRefType = dyn_cast<FuncRefType>(actual);
-  if (!funcRefType)
-    return op.emitError("cont.new expects funcref on stack, got ") << actual;
-
-  Operation *funcSym =
-      SymbolTable::lookupNearestSymbolFrom(op, funcRefType.getTypeName());
-  if (auto func = dyn_cast_if_present<FuncOp>(funcSym)) {
-    if (func.getFuncType() != *contSig)
-      return op.emitError("funcref signature does not match continuation type");
-  } else if (auto import = dyn_cast_if_present<FuncImportOp>(funcSym)) {
-    if (import.getFuncType() != *contSig)
-      return op.emitError(
-          "imported funcref signature does not match continuation type");
-  }
+  bool isPolymorphic = !actual;
+  if (!isPolymorphic && failed(verifyFuncRefSignature(op, actual, *contSig)))
+    return failure();
 
   valueStack.push_back(nonNullContRef(op.getContTypeAttr()));
   return success();
