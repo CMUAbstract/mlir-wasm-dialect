@@ -22,6 +22,7 @@ public:
   explicit WAMIBaseAddressAnalysis(ModuleOp moduleOp);
 
   uint32_t getBaseAddress(StringRef globalName) const {
+    assert(baseAddresses.contains(globalName) && "global was not analyzed");
     return baseAddresses.lookup(globalName);
   }
 

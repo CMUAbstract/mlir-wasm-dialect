@@ -501,12 +501,13 @@ static void accumulatorReduceLoop(IRRewriter &rewriter, scf::ForOp &forOp,
   auto newYieldFn = [&](OpBuilder &b, Location yieldLoc,
                         ArrayRef<BlockArgument> newBbArgs) {
     SmallVector<Value> yieldValues;
-    for (auto [i, accumulator] : llvm::enumerate(newBbArgs)) {
-      for (size_t idx : groups[i])
+    for (auto [group, increment, accumulator] :
+         llvm::zip_equal(groups, increments, newBbArgs)) {
+      for (size_t idx : group)
         rewriter.replaceAllUsesWith(candidates[idx].op->getResult(0),
                                     accumulator);
       yieldValues.push_back(
-          arith::AddIOp::create(b, yieldLoc, accumulator, increments[i]));
+          arith::AddIOp::create(b, yieldLoc, accumulator, increment));
     }
     return yieldValues;
   };

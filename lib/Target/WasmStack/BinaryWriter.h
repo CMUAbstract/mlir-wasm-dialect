@@ -21,7 +21,6 @@
 
 namespace mlir::wasmstack {
 
-/// Low-level binary encoding to an in-memory buffer.
 class BinaryWriter {
 public:
   void writeByte(uint8_t byte) { buffer.push_back(byte); }

@@ -44,7 +44,6 @@ static std::optional<int64_t> getConstantDifference(Value a, Value b,
     return result;
   }
 
-  // addi with one shared operand — tries all 4 commutative pairings.
   auto matchSharedOperandAddi = [&](auto aOp,
                                     auto bOp) -> std::optional<int64_t> {
     if (aOp.getLhs() == bOp.getLhs())

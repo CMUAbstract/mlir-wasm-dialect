@@ -231,7 +231,7 @@ void ImplCoroutineRewriter::emitCoroSuspendSwitch(OpBuilder &b, Location loc,
                                                   saveToken, isFinalFlag);
   Value suspendCodeI32 =
       LLVM::SExtOp::create(b, loc, b.getI32Type(), suspendCode);
-  SmallVector<int32_t, 2> caseVals = {0, 1};
+  SmallVector<int32_t, 2> caseVals = {/*resumed*/ 0, /*destroyed*/ 1};
   SmallVector<Block *, 2> caseDests = {onResume, onDestroy};
   LLVM::SwitchOp::create(
       b, loc, suspendCodeI32, /*defaultDestination=*/commonSuspendBlock,
@@ -243,6 +243,7 @@ void ImplCoroutineRewriter::emitCoroSuspendSwitch(OpBuilder &b, Location loc,
 
 void ImplCoroutineRewriter::emitFrameCleanupBlock(Block *cleanupBlock,
                                                   bool markDone) {
+  assert(hasCoroFrame() && "coroutine prologue was not emitted");
   Location loc = implFn.getLoc();
   OpBuilder b = OpBuilder::atBlockBegin(cleanupBlock);
   Value frameMem = LLVM::CoroFreeOp::create(
@@ -255,6 +256,7 @@ void ImplCoroutineRewriter::emitFrameCleanupBlock(Block *cleanupBlock,
 }
 
 void ImplCoroutineRewriter::lowerYield(LLVM::CallOp yieldCall) {
+  assert(hasCoroFrame() && "coroutine prologue was not emitted");
   Location yieldLoc = yieldCall.getLoc();
   Location implLoc = implFn.getLoc();
   Block *contBlock =

@@ -47,13 +47,9 @@ static std::optional<int64_t> getConstantIntThroughOneCast(Value v) {
   return std::nullopt;
 }
 
-/// Recursively flatten an arith.addi tree into leaf terms.
-/// Constants are summed; non-constants are collected.
-/// Recurses through arith.addi regardless of where the op is defined.
-/// Also recognizes arith.muli of two effective constants (possibly
-/// through unrealized_conversion_cast) and folds their product into
-/// constSum, so that reassociation can group addresses that differ
-/// only by a constant offset.
+/// An arith.muli of two effective constants is folded into `constSum` as
+/// well, so that reassociation can group addresses that differ only by a
+/// constant offset.
 static void flattenAddiTree(Value v, SmallVectorImpl<Value> &nonConstLeaves,
                             int64_t &constSum) {
   if (auto addOp = v.getDefiningOp<arith::AddIOp>()) {
@@ -105,9 +101,7 @@ static bool isBlockOrderedBefore(Block *a, Block *b) {
   llvm_unreachable("block is not in its parent region");
 }
 
-/// Sort terms canonically for deterministic grouping.
-/// Block arguments first (by owner block, then arg number),
-/// then op results (by block, then isBeforeInBlock order).
+/// A canonical order makes candidates with the same terms compare equal.
 static void sortTermsCanonically(SmallVectorImpl<Value> &terms) {
   llvm::sort(terms, [](Value a, Value b) {
     bool aIsArg = isa<BlockArgument>(a);

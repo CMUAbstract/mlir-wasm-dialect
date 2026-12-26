@@ -67,10 +67,9 @@ struct ReductionKind {
   bool operator!=(const ReductionKind &o) const { return !(*this == o); }
 };
 
-/// Result of matching a single value as a reduction operation.
 struct ReductionMatch {
   ReductionKind kind;
-  Value opA, opB;
+  Value lhs, rhs;
   SmallVector<Operation *, 2> ops;
 };
 
@@ -90,7 +89,6 @@ static bool isOrderingPredicate(arith::CmpIPredicate pred) {
       {P::slt, P::sle, P::sgt, P::sge, P::ult, P::ule, P::ugt, P::uge}, pred);
 }
 
-/// Try to match `val` as a commutative, associative reduction operation.
 static std::optional<ReductionMatch> matchReduction(Value val) {
   if (auto sel = val.getDefiningOp<arith::SelectOp>()) {
     auto cmp = sel.getCondition().getDefiningOp<arith::CmpIOp>();
@@ -131,17 +129,17 @@ extractReductionChain(Value yieldVal, BlockArgument iterArg) {
       return std::nullopt;
     kind = m->kind;
 
-    if (m->opA == iterArg || m->opB == iterArg) {
-      fresh.push_back(m->opA == iterArg ? m->opB : m->opA);
+    if (m->lhs == iterArg || m->rhs == iterArg) {
+      fresh.push_back(m->lhs == iterArg ? m->rhs : m->lhs);
       current = nullptr;
-    } else if (!dependsOnValueWithinBlock(m->opB, iterArg,
+    } else if (!dependsOnValueWithinBlock(m->rhs, iterArg,
                                           iterArg.getOwner())) {
-      fresh.push_back(m->opB);
-      current = m->opA;
-    } else if (!dependsOnValueWithinBlock(m->opA, iterArg,
+      fresh.push_back(m->rhs);
+      current = m->lhs;
+    } else if (!dependsOnValueWithinBlock(m->lhs, iterArg,
                                           iterArg.getOwner())) {
-      fresh.push_back(m->opA);
-      current = m->opB;
+      fresh.push_back(m->lhs);
+      current = m->rhs;
     } else {
       return std::nullopt;
     }
@@ -152,7 +150,6 @@ extractReductionChain(Value yieldVal, BlockArgument iterArg) {
   return ReductionChain{*kind, std::move(fresh), std::move(ops)};
 }
 
-/// Build a single reduction op matching `kind` with the given operands.
 static Value buildReduction(IRRewriter &rewriter, Location loc,
                             const ReductionKind &kind, Value lhs, Value rhs) {
   if (!kind.isCmpiSelect())
@@ -163,7 +160,6 @@ static Value buildReduction(IRRewriter &rewriter, Location loc,
   return arith::SelectOp::create(rewriter, loc, cmp, selT, selF);
 }
 
-/// Pairwise-reduce `vals` into a balanced binary tree.
 static Value buildBalancedTree(IRRewriter &rewriter, Location loc,
                                const ReductionKind &kind,
                                MutableArrayRef<Value> vals) {

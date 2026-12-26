@@ -19,10 +19,10 @@ inline constexpr StringLiteral defaultImportModule = "env";
 /// Returns the value of `v` if it is an integer arith.constant, and a null
 /// attribute otherwise.
 IntegerAttr getArithConstantIntegerAttr(Value v);
+
 Value ensureI32Condition(Value cond, Location loc,
                          ConversionPatternRewriter &rewriter);
 
-/// Converts a single value to `targetType` at conversion boundaries.
 Value normalizeToType(Value input, Type targetType, Location loc,
                       ConversionPatternRewriter &rewriter);
 
