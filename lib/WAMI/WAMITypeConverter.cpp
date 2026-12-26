@@ -77,12 +77,12 @@ static Value materializeWasmValue(OpBuilder &builder, Type type,
 
 WAMITypeConverter::WAMITypeConverter(MLIRContext *ctx) {
   // TypeConverter tries conversions in reverse order of registration, so this
-  // identity conversion is the fallback for types that need no conversion
-  // (FunctionType, LocalRefType, etc.).
+  // identity conversion is the fallback for types that need no conversion.
   addConversion([](Type type) -> std::optional<Type> {
-    if (isa<IntegerType, IndexType, FloatType>(type))
-      return std::nullopt;
-    return type;
+    if (wasmssa::isWasmCompatibleValueType(type) ||
+        isa<wasmssa::LocalRefType>(type))
+      return type;
+    return std::nullopt;
   });
 
   addConversion(
@@ -91,13 +91,6 @@ WAMITypeConverter::WAMITypeConverter(MLIRContext *ctx) {
   // Wasm32 uses 32-bit addressing.
   addConversion(
       [ctx](IndexType type) -> Type { return IntegerType::get(ctx, 32); });
-
-  // WebAssembly only supports f32 and f64.
-  addConversion([](FloatType type) -> std::optional<Type> {
-    if (type.isF32() || type.isF64())
-      return type;
-    return std::nullopt;
-  });
 
   // A memref is a pointer into linear memory.
   addConversion(
