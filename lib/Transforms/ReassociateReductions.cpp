@@ -29,10 +29,6 @@ namespace mlir::transforms {
 #define GEN_PASS_DEF_REASSOCIATEREDUCTIONS
 #include "Transforms/TransformsPasses.h.inc"
 
-//===----------------------------------------------------------------------===//
-// Helpers
-//===----------------------------------------------------------------------===//
-
 /// Return true if `val` transitively depends on `arg` through the SSA
 /// def-chain within `arg`'s block.
 static bool dependsOnArg(Value val, BlockArgument arg) {
@@ -59,109 +55,135 @@ static bool dependsOnArg(Value val, BlockArgument arg) {
   return false;
 }
 
-//===----------------------------------------------------------------------===//
-// Reduction pattern matching
-//===----------------------------------------------------------------------===//
+namespace {
+/// The associative and commutative binary ops that reduce on their own.
+template <typename... OpTs> struct DirectReductionOps {
+  static bool matches(Operation *op) { return isa_and_nonnull<OpTs...>(op); }
+
+  static Value create(OperationName name, OpBuilder &builder, Location loc,
+                      Value lhs, Value rhs) {
+    Value result;
+    ((name.getTypeID() == TypeID::get<OpTs>() &&
+      (result = OpTs::create(builder, loc, lhs, rhs))) ||
+     ...);
+    assert(result && "not a direct reduction op");
+    return result;
+  }
+};
+using DirectOps =
+    DirectReductionOps<arith::MaxSIOp, arith::MaxUIOp, arith::MinSIOp,
+                       arith::MinUIOp, arith::AddIOp, arith::MulIOp,
+                       arith::AndIOp, arith::OrIOp, arith::XOrIOp>;
 
 /// Describes the "kind" of a reduction so that chain elements can be compared
 /// and new reductions can be reconstructed.
 struct ReductionKind {
-  bool isCmpiSelect = false;
+  /// One of DirectOps, or arith.select for a max/min spelled as
+  /// select(cmpi pred, A, B), A, B.
+  OperationName op;
   arith::CmpIPredicate pred = arith::CmpIPredicate::eq;
   bool selectTrueIsCmpiLhs = true;
-  StringRef directOpName;
 
-  bool operator==(const ReductionKind &o) const {
-    if (isCmpiSelect != o.isCmpiSelect)
-      return false;
-    if (isCmpiSelect)
-      return pred == o.pred && selectTrueIsCmpiLhs == o.selectTrueIsCmpiLhs;
-    return directOpName == o.directOpName;
+  bool isCmpiSelect() const {
+    return op.getTypeID() == TypeID::get<arith::SelectOp>();
   }
+  bool operator==(const ReductionKind &o) const {
+    return op == o.op && pred == o.pred &&
+           selectTrueIsCmpiLhs == o.selectTrueIsCmpiLhs;
+  }
+  bool operator!=(const ReductionKind &o) const { return !(*this == o); }
 };
 
 /// Result of matching a single value as a reduction operation.
 struct ReductionMatch {
   ReductionKind kind;
   Value opA, opB;
-  SmallVector<Operation *, 2> ops; // for cleanup
+  SmallVector<Operation *, 2> ops;
 };
+
+/// The reductions of one kind that lead from an iter_arg to its yielded value.
+struct ReductionChain {
+  ReductionKind kind;
+  /// The operands that do not depend on the iter_arg, from the reduction that
+  /// uses the iter_arg to the one that is yielded.
+  SmallVector<Value> fresh;
+  SmallVector<Operation *> ops;
+};
+} // namespace
+
+static bool isOrderingPredicate(arith::CmpIPredicate pred) {
+  return pred != arith::CmpIPredicate::eq && pred != arith::CmpIPredicate::ne;
+}
 
 /// Try to match `val` as a commutative, associative reduction operation.
 static std::optional<ReductionMatch> matchReduction(Value val) {
-  // Pattern 1: select(cmpi <order-pred>, A, B), ... -> max/min
   if (auto sel = val.getDefiningOp<arith::SelectOp>()) {
-    if (auto cmp = sel.getCondition().getDefiningOp<arith::CmpIOp>()) {
-      if (cmp.getResult().hasOneUse()) {
-        auto pred = cmp.getPredicate();
-        using P = arith::CmpIPredicate;
-        if (pred == P::sge || pred == P::sgt || pred == P::sle ||
-            pred == P::slt || pred == P::uge || pred == P::ugt ||
-            pred == P::ule || pred == P::ult) {
-          Value cL = cmp.getLhs(), cR = cmp.getRhs();
-          Value sT = sel.getTrueValue(), sF = sel.getFalseValue();
-          if (sT == cL && sF == cR)
-            return ReductionMatch{{true, pred, true, {}},
-                                  cL,
-                                  cR,
-                                  {sel.getOperation(), cmp.getOperation()}};
-          if (sT == cR && sF == cL)
-            return ReductionMatch{{true, pred, false, {}},
-                                  cR,
-                                  cL,
-                                  {sel.getOperation(), cmp.getOperation()}};
-        }
-      }
-    }
+    auto cmp = sel.getCondition().getDefiningOp<arith::CmpIOp>();
+    if (!cmp || !cmp.getResult().hasOneUse() ||
+        !isOrderingPredicate(cmp.getPredicate()))
+      return std::nullopt;
+    Value selT = sel.getTrueValue(), selF = sel.getFalseValue();
+    bool selectTrueIsCmpiLhs = selT == cmp.getLhs() && selF == cmp.getRhs();
+    if (!selectTrueIsCmpiLhs && !(selT == cmp.getRhs() && selF == cmp.getLhs()))
+      return std::nullopt;
+    return ReductionMatch{
+        {sel->getName(), cmp.getPredicate(), selectTrueIsCmpiLhs},
+        selT,
+        selF,
+        {sel.getOperation(), cmp.getOperation()}};
   }
 
-  // Pattern 2: direct associative + commutative binary op
-  auto *op = val.getDefiningOp();
-  if (op && op->getNumOperands() == 2 && op->getNumResults() == 1 &&
-      isa<arith::MaxSIOp, arith::MaxUIOp, arith::MinSIOp, arith::MinUIOp,
-          arith::AddIOp, arith::MulIOp, arith::AndIOp, arith::OrIOp,
-          arith::XOrIOp>(op))
-    return ReductionMatch{{false, {}, true, op->getName().getStringRef()},
-                          op->getOperand(0),
-                          op->getOperand(1),
-                          {op}};
-
-  return std::nullopt;
+  Operation *op = val.getDefiningOp();
+  if (!DirectOps::matches(op))
+    return std::nullopt;
+  return ReductionMatch{
+      {op->getName()}, op->getOperand(0), op->getOperand(1), {op}};
 }
 
-//===----------------------------------------------------------------------===//
-// Tree construction
-//===----------------------------------------------------------------------===//
+/// Follows reductions of a single kind from `yieldVal` back to `iterArg`.
+/// Returns nullopt if another kind of op is on the way or if `iterArg` is used
+/// more than once along it.
+static std::optional<ReductionChain>
+extractReductionChain(Value yieldVal, BlockArgument iterArg) {
+  std::optional<ReductionKind> kind;
+  SmallVector<Value> fresh;
+  SmallVector<Operation *> ops;
+
+  Value current = yieldVal;
+  while (current) {
+    auto m = matchReduction(current);
+    if (!m || (kind && *kind != m->kind))
+      return std::nullopt;
+    kind = m->kind;
+
+    if (m->opA == iterArg || m->opB == iterArg) {
+      fresh.push_back(m->opA == iterArg ? m->opB : m->opA);
+      current = nullptr;
+    } else if (!dependsOnArg(m->opB, iterArg)) {
+      fresh.push_back(m->opB);
+      current = m->opA;
+    } else if (!dependsOnArg(m->opA, iterArg)) {
+      fresh.push_back(m->opA);
+      current = m->opB;
+    } else {
+      return std::nullopt;
+    }
+    ops.append(m->ops.begin(), m->ops.end());
+  }
+
+  std::reverse(fresh.begin(), fresh.end());
+  return ReductionChain{*kind, std::move(fresh), std::move(ops)};
+}
 
 /// Build a single reduction op matching `kind` with the given operands.
 static Value buildReduction(IRRewriter &rewriter, Location loc,
                             const ReductionKind &kind, Value lhs, Value rhs) {
-  if (kind.isCmpiSelect) {
-    Value cmp = arith::CmpIOp::create(rewriter, loc, kind.pred, lhs, rhs);
-    Value selT = kind.selectTrueIsCmpiLhs ? lhs : rhs;
-    Value selF = kind.selectTrueIsCmpiLhs ? rhs : lhs;
-    return arith::SelectOp::create(rewriter, loc, cmp, selT, selF);
-  }
-  // Direct op.
-  StringRef name = kind.directOpName;
-  if (name == "arith.maxsi")
-    return arith::MaxSIOp::create(rewriter, loc, lhs, rhs);
-  if (name == "arith.maxui")
-    return arith::MaxUIOp::create(rewriter, loc, lhs, rhs);
-  if (name == "arith.minsi")
-    return arith::MinSIOp::create(rewriter, loc, lhs, rhs);
-  if (name == "arith.minui")
-    return arith::MinUIOp::create(rewriter, loc, lhs, rhs);
-  if (name == "arith.addi")
-    return arith::AddIOp::create(rewriter, loc, lhs, rhs);
-  if (name == "arith.muli")
-    return arith::MulIOp::create(rewriter, loc, lhs, rhs);
-  if (name == "arith.andi")
-    return arith::AndIOp::create(rewriter, loc, lhs, rhs);
-  if (name == "arith.ori")
-    return arith::OrIOp::create(rewriter, loc, lhs, rhs);
-  assert(name == "arith.xori");
-  return arith::XOrIOp::create(rewriter, loc, lhs, rhs);
+  if (!kind.isCmpiSelect())
+    return DirectOps::create(kind.op, rewriter, loc, lhs, rhs);
+  Value cmp = arith::CmpIOp::create(rewriter, loc, kind.pred, lhs, rhs);
+  Value selT = kind.selectTrueIsCmpiLhs ? lhs : rhs;
+  Value selF = kind.selectTrueIsCmpiLhs ? rhs : lhs;
+  return arith::SelectOp::create(rewriter, loc, cmp, selT, selF);
 }
 
 /// Pairwise-reduce `vals` into a balanced binary tree.
@@ -180,102 +202,42 @@ static Value buildBalancedTree(IRRewriter &rewriter, Location loc,
   return vals[0];
 }
 
-//===----------------------------------------------------------------------===//
-// Pass
-//===----------------------------------------------------------------------===//
+static void reassociateLoop(IRRewriter &rewriter, scf::ForOp forOp) {
+  auto yieldOp = cast<scf::YieldOp>(forOp.getBody()->getTerminator());
 
-class ReassociateReductions
-    : public impl::ReassociateReductionsBase<ReassociateReductions> {
-public:
+  for (unsigned idx = 0; idx < forOp.getNumRegionIterArgs(); ++idx) {
+    BlockArgument iterArg = forOp.getRegionIterArg(idx);
+    auto chain = extractReductionChain(yieldOp.getOperand(idx), iterArg);
+    // A tree of two operands is as sequential as the chain it replaces.
+    if (!chain || chain->fresh.size() < 3)
+      continue;
+
+    // Only the final reduction still depends on the iter_arg.
+    rewriter.setInsertionPoint(yieldOp);
+    Location loc = forOp.getLoc();
+    Value tree = buildBalancedTree(rewriter, loc, chain->kind, chain->fresh);
+    Value result = buildReduction(rewriter, loc, chain->kind, iterArg, tree);
+    yieldOp.setOperand(idx, result);
+
+    for (auto *op : chain->ops)
+      if (op->use_empty())
+        rewriter.eraseOp(op);
+  }
+}
+
+namespace {
+struct ReassociateReductions final
+    : impl::ReassociateReductionsBase<ReassociateReductions> {
   using ReassociateReductionsBase::ReassociateReductionsBase;
 
-  void runOnOperation() final {
-    auto module = getOperation();
-    IRRewriter rewriter(module.getContext());
+  void runOnOperation() override {
+    IRRewriter rewriter(&getContext());
     SmallVector<scf::ForOp> forOps;
-    module.walk([&](scf::ForOp op) { forOps.push_back(op); });
+    getOperation()->walk([&](scf::ForOp op) { forOps.push_back(op); });
     for (auto forOp : forOps)
-      processForOp(rewriter, forOp);
-  }
-
-private:
-  void processForOp(IRRewriter &rewriter, scf::ForOp forOp) {
-    auto yieldOp = cast<scf::YieldOp>(forOp.getBody()->getTerminator());
-
-    for (unsigned idx = 0; idx < forOp.getNumRegionIterArgs(); ++idx) {
-      BlockArgument iterArg = forOp.getRegionIterArg(idx);
-      Value yieldVal = yieldOp.getOperand(idx);
-
-      // ---- Extract the reduction chain ----
-      SmallVector<Value> fresh;
-      SmallVector<Operation *> toErase;
-      std::optional<ReductionKind> kind;
-      Value current = yieldVal;
-      bool valid = true;
-
-      while (valid) {
-        auto m = matchReduction(current);
-        if (!m) {
-          valid = false;
-          break;
-        }
-        if (!kind)
-          kind = m->kind;
-        else if (!(*kind == m->kind)) {
-          valid = false;
-          break;
-        }
-
-        // Identify chain vs. fresh operand.
-        Value chain, freshVal;
-        bool isBase = false;
-        if (m->opA == iterArg) {
-          chain = iterArg;
-          freshVal = m->opB;
-          isBase = true;
-        } else if (m->opB == iterArg) {
-          chain = iterArg;
-          freshVal = m->opA;
-          isBase = true;
-        } else if (!dependsOnArg(m->opB, iterArg)) {
-          chain = m->opA;
-          freshVal = m->opB;
-        } else if (!dependsOnArg(m->opA, iterArg)) {
-          chain = m->opB;
-          freshVal = m->opA;
-        } else {
-          valid = false;
-          break;
-        }
-
-        fresh.push_back(freshVal);
-        toErase.append(m->ops.begin(), m->ops.end());
-
-        if (isBase)
-          break;
-        current = chain;
-      }
-
-      // Minimum chain length 3 (2-element tree = sequential, no benefit).
-      if (!valid || fresh.size() < 3)
-        continue;
-
-      // fresh is in reverse order (yield -> base); flip to base -> yield.
-      std::reverse(fresh.begin(), fresh.end());
-
-      // ---- Build balanced tree + single acc-dependent reduction ----
-      rewriter.setInsertionPoint(yieldOp);
-      Location loc = forOp.getLoc();
-      Value tree = buildBalancedTree(rewriter, loc, *kind, fresh);
-      Value result = buildReduction(rewriter, loc, *kind, iterArg, tree);
-      yieldOp.setOperand(idx, result);
-
-      // Clean up dead chain ops.
-      for (auto *op : toErase)
-        if (op->use_empty())
-          rewriter.eraseOp(op);
-    }
+      reassociateLoop(rewriter, forOp);
   }
 };
+} // namespace
 
 } // namespace mlir::transforms
