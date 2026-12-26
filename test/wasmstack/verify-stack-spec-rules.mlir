@@ -144,3 +144,35 @@ wasmstack.module @br_if_in_dead_code {
     }
   }
 }
+
+// -----
+
+wasmstack.module @br_table_targets_with_different_types_in_dead_code {
+  wasmstack.func @f : () -> i32 {
+    wasmstack.block @a : ([]) -> [i32] {
+      wasmstack.block @b : ([]) -> [f32] {
+        wasmstack.unreachable
+        wasmstack.br_table [@b] default @a
+      }
+      wasmstack.drop : f32
+      wasmstack.i32.const 1
+    }
+  }
+}
+
+// -----
+
+wasmstack.module @br_table_checks_operands_against_every_target {
+  wasmstack.func @f : () -> i32 {
+    wasmstack.block @a : ([]) -> [i32] {
+      wasmstack.block @b : ([]) -> [f32] {
+        wasmstack.i32.const 1
+        wasmstack.i32.const 0
+        // expected-error @+1 {{type mismatch: expected 'f32' but got 'i32'}}
+        wasmstack.br_table [@b] default @a
+      }
+      wasmstack.drop : f32
+      wasmstack.i32.const 1
+    }
+  }
+}
