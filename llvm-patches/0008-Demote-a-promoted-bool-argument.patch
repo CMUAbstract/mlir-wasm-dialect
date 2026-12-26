@@ -1,0 +1,38 @@
+Subject: [CIR] Demote a promoted bool argument
+
+A definition without a prototype receives a _Bool parameter as int. The
+demotion asserted on !cir.bool, which is not an integer type in CIR.
+
+---
+ clang/lib/CIR/CodeGen/CIRGenFunction.cpp      | 3 +++
+ clang/test/CIR/CodeGen/kr-func-promote-bool.c | 8 ++++++++
+ 2 files changed, 11 insertions(+)
+
+diff --git a/clang/lib/CIR/CodeGen/CIRGenFunction.cpp b/clang/lib/CIR/CodeGen/CIRGenFunction.cpp
+index cfacce1d9..151ed117d 100644
+--- a/clang/lib/CIR/CodeGen/CIRGenFunction.cpp
++++ b/clang/lib/CIR/CodeGen/CIRGenFunction.cpp
+@@ -493,6 +493,9 @@ static mlir::Value emitArgumentDemotion(CIRGenFunction &cgf, const VarDecl *var,
+   if (value.getType() == ty)
+     return value;
+ 
++  if (mlir::isa<cir::BoolType>(ty))
++    return cgf.getBuilder().createCast(cir::CastKind::int_to_bool, value, ty);
++
+   assert((mlir::isa<cir::IntType>(ty) || cir::isAnyFloatingPointType(ty)) &&
+          "unexpected promotion type");
+ 
+diff --git a/clang/test/CIR/CodeGen/kr-func-promote-bool.c b/clang/test/CIR/CodeGen/kr-func-promote-bool.c
+new file mode 100644
+index 000000000..f1410be61
+--- /dev/null
++++ b/clang/test/CIR/CodeGen/kr-func-promote-bool.c
+@@ -0,0 +1,8 @@
++// RUN: %clang_cc1 -std=c17 -triple x86_64-unknown-linux-gnu -Wno-deprecated-non-prototype -fclangir -emit-cir %s -o %t.cir
++// RUN: FileCheck --input-file=%t.cir %s
++
++int f(b) _Bool b; { return b; }
++
++// CHECK-LABEL: cir.func{{.*}} @f(%arg0: !s32i
++// CHECK:         %[[B:.*]] = cir.cast int_to_bool %arg0 : !s32i -> !cir.bool
++// CHECK:         cir.store %[[B]], %{{.*}} : !cir.bool, !cir.ptr<!cir.bool>

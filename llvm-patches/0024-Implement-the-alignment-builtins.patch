@@ -1,0 +1,125 @@
+Subject: [CIR] Implement the alignment builtins
+
+Lower __builtin_is_aligned, __builtin_align_up and __builtin_align_down to mask
+arithmetic like the classic code generator does.
+
+---
+ clang/lib/CIR/CodeGen/CIRGenBuiltin.cpp        | 66 ++++++++++++++++++++++++++
+ clang/test/CIR/CodeGenBuiltins/builtin-align.c | 23 +++++++++
+ 2 files changed, 89 insertions(+)
+
+diff --git a/clang/lib/CIR/CodeGen/CIRGenBuiltin.cpp b/clang/lib/CIR/CodeGen/CIRGenBuiltin.cpp
+index d3a98897e..e5a67b19c 100644
+--- a/clang/lib/CIR/CodeGen/CIRGenBuiltin.cpp
++++ b/clang/lib/CIR/CodeGen/CIRGenBuiltin.cpp
+@@ -751,6 +751,69 @@ static RValue emitBuiltinAlloca(CIRGenFunction &cgf, const CallExpr *e,
+       allocaAddr, builder.getVoidPtrTy(cgf.getCIRAllocaAddressSpace())));
+ }
+ 
++namespace {
++struct BuiltinAlignArgs {
++  mlir::Location loc;
++  mlir::Value src;
++  cir::IntType intTy;
++  mlir::Value mask;
++
++  BuiltinAlignArgs(CIRGenFunction &cgf, const CallExpr *e)
++      : loc(cgf.getLoc(e->getSourceRange())) {
++    CIRGenBuilderTy &builder = cgf.getBuilder();
++    const Expr *srcExpr = e->getArg(0);
++    src = srcExpr->getType()->isArrayType()
++              ? cgf.emitArrayToPointerDecay(srcExpr).getPointer()
++              : cgf.emitScalarExpr(srcExpr);
++    intTy =
++        mlir::cast<cir::IntType>(isPointer() ? cgf.uIntPtrTy : src.getType());
++    mlir::Value alignment =
++        builder.createIntCast(cgf.emitScalarExpr(e->getArg(1)), intTy);
++    mask =
++        builder.createSub(loc, alignment, builder.getConstInt(loc, intTy, 1));
++  }
++
++  bool isPointer() const { return mlir::isa<cir::PointerType>(src.getType()); }
++};
++} // namespace
++
++/// Generate (x & (y-1)) == 0.
++static RValue emitBuiltinIsAligned(CIRGenFunction &cgf, const CallExpr *e) {
++  CIRGenBuilderTy &builder = cgf.getBuilder();
++  BuiltinAlignArgs args(cgf, e);
++  mlir::Value address = args.isPointer()
++                            ? builder.createPtrToInt(args.src, args.intTy)
++                            : args.src;
++  mlir::Value setBits = builder.createAnd(args.loc, address, args.mask);
++  return RValue::get(
++      builder.createCompare(args.loc, cir::CmpOpKind::eq, setBits,
++                            builder.getConstInt(args.loc, args.intTy, 0)));
++}
++
++/// Generate (x & ~(y-1)) to align down or ((x+(y-1)) & ~(y-1)) to align up.
++static RValue emitBuiltinAlignTo(CIRGenFunction &cgf, const CallExpr *e,
++                                 bool alignUp) {
++  CIRGenBuilderTy &builder = cgf.getBuilder();
++  BuiltinAlignArgs args(cgf, e);
++  mlir::Value invertedMask = builder.createNot(args.loc, args.mask);
++
++  if (!args.isPointer()) {
++    mlir::Value value =
++        alignUp ? builder.createAdd(args.loc, args.src, args.mask) : args.src;
++    return RValue::get(builder.createAnd(args.loc, value, invertedMask));
++  }
++
++  mlir::Value bytes = builder.createPtrBitcast(args.src, builder.getUInt8Ty());
++  if (alignUp)
++    bytes = builder.createPtrStride(args.loc, bytes, args.mask,
++                                    cgf.getLangOpts().PointerOverflowDefined
++                                        ? cir::PtrOffsetFlags::None
++                                        : cir::PtrOffsetFlags::InBounds);
++  mlir::Value aligned = cir::PtrMaskOp::create(
++      builder, args.loc, bytes.getType(), bytes, invertedMask);
++  return RValue::get(builder.createBitcast(aligned, args.src.getType()));
++}
++
+ static bool shouldCIREmitFPMathIntrinsic(CIRGenFunction &cgf, const CallExpr *e,
+                                          unsigned builtinID) {
+   std::optional<bool> errnoOverriden;
+@@ -3106,8 +3169,11 @@ RValue CIRGenFunction::emitBuiltinExpr(const GlobalDecl &gd, unsigned builtinID,
+         e->getCallee()->getType()->castAs<FunctionProtoType>(), e, OO_Delete);
+     return RValue::get(nullptr);
+   case Builtin::BI__builtin_is_aligned:
++    return emitBuiltinIsAligned(*this, e);
+   case Builtin::BI__builtin_align_up:
++    return emitBuiltinAlignTo(*this, e, /*alignUp=*/true);
+   case Builtin::BI__builtin_align_down:
++    return emitBuiltinAlignTo(*this, e, /*alignUp=*/false);
+   case Builtin::BI__noop:
+   case Builtin::BI__builtin_call_with_static_chain:
+   case Builtin::BI_InterlockedExchange8:
+diff --git a/clang/test/CIR/CodeGenBuiltins/builtin-align.c b/clang/test/CIR/CodeGenBuiltins/builtin-align.c
+new file mode 100644
+index 000000000..f7a0f44fe
+--- /dev/null
++++ b/clang/test/CIR/CodeGenBuiltins/builtin-align.c
+@@ -0,0 +1,23 @@
++// RUN: %clang_cc1 -triple x86_64-unknown-linux-gnu -fclangir -emit-cir %s -o %t.cir
++// RUN: FileCheck --input-file=%t.cir %s
++
++_Bool is_aligned(int *p, int a) { return __builtin_is_aligned(p, a); }
++// CHECK-LABEL: cir.func{{.*}} @is_aligned
++// CHECK:         %[[P:.*]] = cir.load {{.*}} : !cir.ptr<!cir.ptr<!s32i>>, !cir.ptr<!s32i>
++// CHECK:         %[[A:.*]] = cir.cast integral %{{.*}} : !s32i -> !u64i
++// CHECK:         %[[MASK:.*]] = cir.sub %[[A]], %{{.*}} : !u64i
++// CHECK:         %[[INT:.*]] = cir.cast ptr_to_int %[[P]] : !cir.ptr<!s32i> -> !u64i
++// CHECK:         %[[BITS:.*]] = cir.and %[[INT]], %[[MASK]] : !u64i
++// CHECK:         cir.cmp eq %[[BITS]], %{{.*}} : !u64i
++
++int align_up(int x) { return __builtin_align_up(x, 16); }
++// CHECK-LABEL: cir.func{{.*}} @align_up
++// CHECK:         %[[MASK:.*]] = cir.const #cir.int<15> : !s32i
++// CHECK:         %[[INVERTED:.*]] = cir.const #cir.int<-16> : !s32i
++// CHECK:         %[[OVER:.*]] = cir.add %{{.*}}, %[[MASK]] : !s32i
++// CHECK:         cir.and %[[OVER]], %[[INVERTED]] : !s32i
++
++int *align_down(int *p) { return __builtin_align_down(p, 16); }
++// CHECK-LABEL: cir.func{{.*}} @align_down
++// CHECK-NOT:     cir.ptr_stride
++// CHECK:         cir.ptr_mask %{{.*}}, %{{.*}} : (!cir.ptr<!u8i>, !u64i) -> !cir.ptr<!u8i>

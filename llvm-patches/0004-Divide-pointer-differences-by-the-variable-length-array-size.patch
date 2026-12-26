@@ -1,0 +1,54 @@
+Subject: [CIR] Divide pointer differences by the variable-length array size
+
+A pointer to a variable-length array is represented as a pointer to the innermost
+non-VLA element type, so cir.ptr_diff counts those elements and the difference of
+two int (*)[n] was n times too large. Classic CodeGen divides by the element
+count as well.
+
+---
+ clang/lib/CIR/CodeGen/CIRGenExprScalar.cpp      | 16 ++++++++++++++--
+ clang/test/CIR/CodeGen/vla-pointer-difference.c |  9 +++++++++
+ 2 files changed, 23 insertions(+), 2 deletions(-)
+
+diff --git a/clang/lib/CIR/CodeGen/CIRGenExprScalar.cpp b/clang/lib/CIR/CodeGen/CIRGenExprScalar.cpp
+index c02f52e27285..b897537eecc6 100644
+--- a/clang/lib/CIR/CodeGen/CIRGenExprScalar.cpp
++++ b/clang/lib/CIR/CodeGen/CIRGenExprScalar.cpp
+@@ -2644,8 +2644,20 @@ mlir::Value ScalarExprEmitter::emitSub(const BinOpInfo &ops) {
+   //
+   // See more in `EmitSub` in CGExprScalar.cpp.
+   assert(!cir::MissingFeatures::llvmLoweringPtrDiffConsidersPointee());
+-  return cir::PtrDiffOp::create(builder, cgf.getLoc(ops.loc), cgf.ptrDiffTy,
+-                                ops.lhs, ops.rhs);
++  mlir::Value diff = cir::PtrDiffOp::create(builder, loc, cgf.ptrDiffTy,
++                                            ops.lhs, ops.rhs);
++
++  // A pointer to a variable-length array is a CIR pointer to the innermost
++  // non-VLA element type, so cir.ptr_diff counts those elements.
++  QualType elementType =
++      cast<BinaryOperator>(ops.e)->getLHS()->getType()->getPointeeType();
++  if (const VariableArrayType *vla =
++          cgf.getContext().getAsVariableArrayType(elementType)) {
++    mlir::Value numElements = builder.createIntCast(
++        cgf.getVLASize(vla).numElts, mlir::cast<cir::IntType>(cgf.ptrDiffTy));
++    diff = builder.createDiv(loc, diff, numElements);
++  }
++  return diff;
+ }
+ 
+ mlir::Value ScalarExprEmitter::emitShl(const BinOpInfo &ops) {
+diff --git a/clang/test/CIR/CodeGen/vla-pointer-difference.c b/clang/test/CIR/CodeGen/vla-pointer-difference.c
+new file mode 100644
+index 000000000000..2c004ce4bb08
+--- /dev/null
++++ b/clang/test/CIR/CodeGen/vla-pointer-difference.c
+@@ -0,0 +1,9 @@
++// RUN: %clang_cc1 -triple x86_64-unknown-linux-gnu -fclangir -emit-cir %s -o %t.cir
++// RUN: FileCheck --input-file=%t.cir %s
++
++long difference(int n, int (*a)[n], int (*b)[n]) { return a - b; }
++
++// CHECK-LABEL: cir.func{{.*}} @difference
++// CHECK:         %[[ELEMENTS:.*]] = cir.ptr_diff %{{.*}}, %{{.*}} : !cir.ptr<!s32i> -> !s64i
++// CHECK:         %[[COUNT:.*]] = cir.cast integral %{{.*}} : !u64i -> !s64i
++// CHECK:         cir.div %[[ELEMENTS]], %[[COUNT]] : !s64i

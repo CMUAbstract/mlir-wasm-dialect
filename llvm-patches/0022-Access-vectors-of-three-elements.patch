@@ -1,0 +1,64 @@
+Subject: [CIR] Access vectors of three elements
+
+Loads and stores of these vectors were rejected because the classic code
+generator widens them to four elements, unless -fpreserve-vec3-type is given.
+The widening is an optimization, so access the three elements instead.
+
+---
+ clang/lib/CIR/CodeGen/CIRGenExpr.cpp           | 20 +++++---------------
+ clang/test/CIR/CodeGen/vector-three-elements.c |  9 +++++++++
+ 2 files changed, 14 insertions(+), 15 deletions(-)
+
+diff --git a/clang/lib/CIR/CodeGen/CIRGenExpr.cpp b/clang/lib/CIR/CodeGen/CIRGenExpr.cpp
+index 5c344c627..6d1ec62e7 100644
+--- a/clang/lib/CIR/CodeGen/CIRGenExpr.cpp
++++ b/clang/lib/CIR/CodeGen/CIRGenExpr.cpp
+@@ -578,14 +578,9 @@ void CIRGenFunction::emitStoreOfScalar(mlir::Value value, Address addr,
+                                        TBAAAccessInfo tbaaInfo, bool isInit,
+                                        bool isNontemporal) {
+ 
+-  if (const auto *clangVecTy = ty->getAs<clang::VectorType>()) {
+-    // Handle vectors of size 3 like size 4 for better performance.
+-    // TODO(CIR): Use `ABIInfo::getOptimalVectorMemoryType` once it upstreamed
+-    assert(!cir::MissingFeatures::cirgenABIInfo());
+-    if (clangVecTy->getNumElements() == 3 && !getLangOpts().PreserveVec3Type)
+-      cgm.errorNYI(addr.getPointer().getLoc(),
+-                   "emitStoreOfScalar Vec3 & PreserveVec3Type disabled");
+-  }
++  // TODO(CIR): Handle vectors of size 3 like size 4 for better performance. Use
++  // `ABIInfo::getOptimalVectorMemoryType` once it is upstreamed.
++  assert(!cir::MissingFeatures::cirgenABIInfo());
+ 
+   value = emitToMemory(value, ty);
+ 
+@@ -873,13 +868,8 @@ mlir::Value CIRGenFunction::emitLoadOfScalar(Address addr, bool isVolatile,
+   // Traditional LLVM codegen handles thread local separately, CIR handles
+   // as part of getAddrOfGlobalVar (GetGlobalOp).
+   mlir::Type eltTy = addr.getElementType();
+-  if (const auto *clangVecTy = ty->getAs<clang::VectorType>()) {
+-    // Handle vectors of size 3 like size 4 for better performance.
+-    assert(!cir::MissingFeatures::cirgenABIInfo());
+-    if (clangVecTy->getNumElements() == 3 && !getLangOpts().PreserveVec3Type)
+-      cgm.errorNYI(addr.getPointer().getLoc(),
+-                   "emitLoadOfScalar Vec3 & PreserveVec3Type disabled");
+-  }
++  // TODO(CIR): Handle vectors of size 3 like size 4 for better performance.
++  assert(!cir::MissingFeatures::cirgenABIInfo());
+ 
+   LValue atomicLValue = LValue::makeAddr(addr, ty, baseInfo, tbaaInfo);
+   if (ty->isAtomicType() || isLValueSuitableForInlineAtomic(atomicLValue))
+diff --git a/clang/test/CIR/CodeGen/vector-three-elements.c b/clang/test/CIR/CodeGen/vector-three-elements.c
+new file mode 100644
+index 000000000..19edaaff4
+--- /dev/null
++++ b/clang/test/CIR/CodeGen/vector-three-elements.c
+@@ -0,0 +1,9 @@
++// RUN: %clang_cc1 -triple x86_64-unknown-linux-gnu -fclangir -emit-cir %s -o %t.cir
++// RUN: FileCheck --input-file=%t.cir %s
++
++typedef float float3 __attribute__((ext_vector_type(3)));
++
++void copy(float3 *to, float3 *from) { *to = *from; }
++// CHECK-LABEL: cir.func{{.*}} @copy
++// CHECK:         %[[V:.*]] = cir.load align(16) %{{.*}} : !cir.ptr<!cir.vector<3 x !cir.float>>, !cir.vector<3 x !cir.float>
++// CHECK:         cir.store align(16) %[[V]], %{{.*}} : !cir.vector<3 x !cir.float>, !cir.ptr<!cir.vector<3 x !cir.float>>

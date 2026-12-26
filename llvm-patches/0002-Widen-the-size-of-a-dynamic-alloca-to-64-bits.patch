@@ -1,0 +1,45 @@
+Subject: [CIR] Widen the size of a dynamic alloca to 64 bits
+
+cir.alloca requires a u64 size operand, but variable-length arrays and
+__builtin_alloca compute it in size_t, which is u32 on wasm32, so the op
+verifier rejected the module.
+
+---
+ clang/include/clang/CIR/Dialect/Builder/CIRBaseBuilder.h |  6 ++++++
+ clang/test/CIR/CodeGen/vla-wasm32.c                      | 11 +++++++++++
+ 2 files changed, 17 insertions(+)
+
+diff --git a/clang/include/clang/CIR/Dialect/Builder/CIRBaseBuilder.h b/clang/include/clang/CIR/Dialect/Builder/CIRBaseBuilder.h
+index be0d645cde1f..737bc34c467b 100644
+--- a/clang/include/clang/CIR/Dialect/Builder/CIRBaseBuilder.h
++++ b/clang/include/clang/CIR/Dialect/Builder/CIRBaseBuilder.h
+@@ -488,6 +488,12 @@ public:
+   mlir::Value createAlloca(mlir::Location loc, cir::PointerType addrType,
+                            llvm::StringRef name, mlir::IntegerAttr alignment,
+                            mlir::Value dynAllocSize) {
++    // The op requires a 64-bit unsigned size; targets with a narrower size_t
++    // (wasm32) compute it in 32 bits.
++    cir::IntType sizeTy = cir::IntType::get(getContext(), 64, /*isSigned=*/false);
++    if (dynAllocSize && dynAllocSize.getType() != sizeTy)
++      dynAllocSize = cir::CastOp::create(*this, loc, sizeTy,
++                                         cir::CastKind::integral, dynAllocSize);
+     return cir::AllocaOp::create(*this, loc, addrType, name, alignment,
+                                  dynAllocSize);
+   }
+diff --git a/clang/test/CIR/CodeGen/vla-wasm32.c b/clang/test/CIR/CodeGen/vla-wasm32.c
+new file mode 100644
+index 000000000000..475d3a323067
+--- /dev/null
++++ b/clang/test/CIR/CodeGen/vla-wasm32.c
+@@ -0,0 +1,11 @@
++// RUN: %clang_cc1 -triple wasm32-unknown-wasi -fclangir -emit-cir %s -o %t.cir
++// RUN: FileCheck --input-file=%t.cir %s
++
++// The size operand of a dynamic alloca is 64 bits wide even though size_t is
++// 32 bits wide on this target.
++void dynamic_alloca(int n) { int a[n]; }
++
++// CHECK-LABEL: cir.func{{.*}} @dynamic_alloca
++// CHECK:         %[[COUNT:.*]] = cir.cast integral %{{.*}} : !s32i -> !u32i
++// CHECK:         %[[SIZE:.*]] = cir.cast integral %[[COUNT]] : !u32i -> !u64i
++// CHECK:         cir.alloca "a" {{.*}} size(%[[SIZE]]) : !cir.ptr<!s32i>

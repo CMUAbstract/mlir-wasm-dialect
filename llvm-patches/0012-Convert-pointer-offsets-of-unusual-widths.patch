@@ -1,0 +1,56 @@
+Subject: [CIR] Convert pointer offsets of unusual widths
+
+cir.ptr_stride only accepts the fundamental integer types, so adding an __int128
+or a _BitInt to a pointer produced invalid IR. Subtraction already converted the
+offset to the index type of the pointer.
+
+---
+ clang/lib/CIR/CodeGen/CIRGenExprScalar.cpp    | 12 ++++++++----
+ clang/test/CIR/CodeGen/pointer-offset-width.c | 12 ++++++++++++
+ 2 files changed, 20 insertions(+), 4 deletions(-)
+
+diff --git a/clang/lib/CIR/CodeGen/CIRGenExprScalar.cpp b/clang/lib/CIR/CodeGen/CIRGenExprScalar.cpp
+index def1b851a..1e478d667 100644
+--- a/clang/lib/CIR/CodeGen/CIRGenExprScalar.cpp
++++ b/clang/lib/CIR/CodeGen/CIRGenExprScalar.cpp
+@@ -2226,14 +2226,18 @@ mlir::Value CIRGenFunction::emitPointerArithmetic(
+   }
+ 
+   QualType elementType = pointerType->getPointeeType();
++  auto ptrTy = mlir::LLVM::LLVMPointerType::get(
++      builder.getContext(), getTypes().getTargetAddressSpace(elementType));
++  unsigned indexWidth = *cgm.getDataLayout().layout.getTypeIndexBitwidth(ptrTy);
+   if (isSubtraction) {
+     // In p - i, negate in the pointer's index type. In p + (-i), the
+     // negation has already taken place in the promoted type of i.
+-    auto ptrTy = mlir::LLVM::LLVMPointerType::get(
+-        builder.getContext(), getTypes().getTargetAddressSpace(elementType));
+-    unsigned width = *cgm.getDataLayout().layout.getTypeIndexBitwidth(ptrTy);
+-    index = builder.createIntCast(index, builder.getSIntNTy(width));
++    index = builder.createIntCast(index, builder.getSIntNTy(indexWidth));
+     index = builder.createNeg(getLoc(expr->getExprLoc()), index);
++  } else if (!mlir::cast<cir::IntType>(index.getType()).isFundamental()) {
++    index =
++        builder.createIntCast(index, isSigned ? builder.getSIntNTy(indexWidth)
++                                              : builder.getUIntNTy(indexWidth));
+   }
+ 
+   if (const VariableArrayType *vla =
+diff --git a/clang/test/CIR/CodeGen/pointer-offset-width.c b/clang/test/CIR/CodeGen/pointer-offset-width.c
+new file mode 100644
+index 000000000..7a3f58890
+--- /dev/null
++++ b/clang/test/CIR/CodeGen/pointer-offset-width.c
+@@ -0,0 +1,12 @@
++// RUN: %clang_cc1 -triple x86_64-unknown-linux-gnu -fclangir -emit-cir %s -o %t.cir
++// RUN: FileCheck --input-file=%t.cir %s
++
++int *add_int128(int *p, __int128 i) { return p + i; }
++// CHECK-LABEL: cir.func{{.*}} @add_int128
++// CHECK:         %[[I:.*]] = cir.cast integral %{{.*}} : !s128i -> !s64i
++// CHECK:         cir.ptr_stride {{.*}}%{{.*}}, %[[I]] : (!cir.ptr<!s32i>, !s64i) -> !cir.ptr<!s32i>
++
++int *add_bitint(int *p, unsigned _BitInt(9) i) { return i + p; }
++// CHECK-LABEL: cir.func{{.*}} @add_bitint
++// CHECK:         %[[I:.*]] = cir.cast integral %{{.*}} -> !u64i
++// CHECK:         cir.ptr_stride {{.*}}%{{.*}}, %[[I]] : (!cir.ptr<!s32i>, !u64i) -> !cir.ptr<!s32i>

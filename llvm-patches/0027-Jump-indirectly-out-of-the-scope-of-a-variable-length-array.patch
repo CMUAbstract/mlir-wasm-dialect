@@ -1,0 +1,108 @@
+Subject: [CIR] Jump indirectly out of the scope of a VLA
+
+An indirect goto was rejected if any cleanup is active. The classic code
+generator runs no cleanups for it: the ones that matter are diagnosed by Sema,
+and the memory of a variable-length array is released when the function returns.
+Accept the cleanups that a return makes unnecessary as well.
+
+---
+ clang/lib/CIR/CodeGen/CIRGenStmt.cpp                | 15 +++++++++++----
+ clang/test/CIR/CodeGen/goto-indirect-cleanup-nyi.c  | 11 -----------
+ .../test/CIR/CodeGen/goto-indirect-cleanup-nyi.cpp  | 18 ++++++++++++++++++
+ clang/test/CIR/CodeGen/goto-indirect-vla.c          | 21 +++++++++++++++++++++
+ 4 files changed, 50 insertions(+), 15 deletions(-)
+
+diff --git a/clang/lib/CIR/CodeGen/CIRGenStmt.cpp b/clang/lib/CIR/CodeGen/CIRGenStmt.cpp
+index 1460cdcad..b1322eb7e 100644
+--- a/clang/lib/CIR/CodeGen/CIRGenStmt.cpp
++++ b/clang/lib/CIR/CodeGen/CIRGenStmt.cpp
+@@ -803,10 +803,17 @@ mlir::LogicalResult CIRGenFunction::emitGotoStmt(const clang::GotoStmt &s) {
+ mlir::LogicalResult
+ CIRGenFunction::emitIndirectGotoStmt(const IndirectGotoStmt &s) {
+   // An indirect goto with an active cleanup may leave its scope.  Determining
+-  // whether its dynamic destination requires cleanup is not implemented.
+-  if (ehStack.hasNormalCleanups()) {
+-    cgm.errorNYI(s.getSourceRange(), "indirect goto with active cleanup");
+-    return mlir::success();
++  // whether its dynamic destination requires cleanup is not implemented.  Like
++  // in classic codegen, it is no error to skip a cleanup that only releases
++  // memory which the return from the function releases anyway.
++  for (EHScopeStack::iterator it = ehStack.begin(), end = ehStack.end();
++       it != end; ++it) {
++    auto *cleanupScope = dyn_cast<EHCleanupScope>(&*it);
++    if (cleanupScope && cleanupScope->isNormalCleanup() &&
++        !cleanupScope->getCleanup()->isRedundantBeforeReturn()) {
++      cgm.errorNYI(s.getSourceRange(), "indirect goto with active cleanup");
++      return mlir::success();
++    }
+   }
+ 
+   mlir::Value val = emitScalarExpr(s.getTarget());
+diff --git a/clang/test/CIR/CodeGen/goto-indirect-cleanup-nyi.c b/clang/test/CIR/CodeGen/goto-indirect-cleanup-nyi.c
+deleted file mode 100644
+index 9a312ddd9..000000000
+--- a/clang/test/CIR/CodeGen/goto-indirect-cleanup-nyi.c
++++ /dev/null
+@@ -1,11 +0,0 @@
+-// RUN: %clang_cc1 -triple x86_64-unknown-linux-gnu -fclangir -emit-cir -verify %s
+-
+-// An indirect goto with an active VLA cleanup is not implemented.
+-int vla(int n) {
+-  int a[n];
+-  void *p = &&done;
+-  // expected-error@+1 {{indirect goto with active cleanup}}
+-  goto *p;
+-done:
+-  return a[0];
+-}
+diff --git a/clang/test/CIR/CodeGen/goto-indirect-cleanup-nyi.cpp b/clang/test/CIR/CodeGen/goto-indirect-cleanup-nyi.cpp
+new file mode 100644
+index 000000000..9b845acb7
+--- /dev/null
++++ b/clang/test/CIR/CodeGen/goto-indirect-cleanup-nyi.cpp
+@@ -0,0 +1,18 @@
++// RUN: %clang_cc1 -triple x86_64-unknown-linux-gnu -fclangir -emit-cir -verify %s
++
++// An indirect goto with an active destructor cleanup is not implemented.
++struct Temporary {
++  ~Temporary();
++};
++int consume(const Temporary &, int);
++
++int f(void *p) {
++  return consume(Temporary(), ({
++                   // expected-error@+1 {{indirect goto with active cleanup}}
++                   goto *p;
++                   1;
++                 }));
++target:
++  p = &&target;
++  return 0;
++}
+diff --git a/clang/test/CIR/CodeGen/goto-indirect-vla.c b/clang/test/CIR/CodeGen/goto-indirect-vla.c
+new file mode 100644
+index 000000000..0847be4d4
+--- /dev/null
++++ b/clang/test/CIR/CodeGen/goto-indirect-vla.c
+@@ -0,0 +1,21 @@
++// RUN: %clang_cc1 -triple x86_64-unknown-linux-gnu -fclangir -emit-cir %s -o %t.cir
++// RUN: FileCheck --input-file=%t.cir %s
++
++int f(int n) {
++  static void *targets[] = {&&again, &&done};
++  int sum = 0;
++again: {
++  int a[n + 1];
++  a[n] = n;
++  sum += a[n];
++  if (n-- > 0)
++    goto *targets[n & 1];
++}
++done:
++  return sum;
++}
++// CHECK-LABEL: cir.func{{.*}} @f
++// CHECK:         cir.cleanup.scope {
++// CHECK:           cir.indirect_goto %{{.*}} : !cir.ptr<!void>
++// CHECK:         } cleanup normal {
++// CHECK:           cir.stackrestore

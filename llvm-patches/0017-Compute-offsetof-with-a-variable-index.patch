@@ -1,0 +1,107 @@
+Subject: [CIR] Compute offsetof with a variable index
+
+Only constant offsets were implemented, and the null value returned after the
+diagnostic crashed the enclosing conversion. Add up the components like the
+classic code generator does.
+
+---
+ clang/lib/CIR/CodeGen/CIRGenExprScalar.cpp       | 58 ++++++++++++++++++++++--
+ clang/test/CIR/CodeGen/offsetof-variable-index.c | 21 +++++++++
+ 2 files changed, 75 insertions(+), 4 deletions(-)
+
+diff --git a/clang/lib/CIR/CodeGen/CIRGenExprScalar.cpp b/clang/lib/CIR/CodeGen/CIRGenExprScalar.cpp
+index 8879baf82..348982fbb 100644
+--- a/clang/lib/CIR/CodeGen/CIRGenExprScalar.cpp
++++ b/clang/lib/CIR/CodeGen/CIRGenExprScalar.cpp
+@@ -3423,10 +3423,60 @@ mlir::Value ScalarExprEmitter::VisitOffsetOfExpr(OffsetOfExpr *e) {
+     return builder.getConstAPInt(cgf.getLoc(e->getExprLoc()), type, value);
+   }
+ 
+-  cgf.getCIRGenModule().errorNYI(
+-      e->getSourceRange(),
+-      "ScalarExprEmitter::VisitOffsetOfExpr Can't eval expr as int");
+-  return {};
++  const ASTContext &astContext = cgf.getContext();
++  mlir::Location loc = cgf.getLoc(e->getExprLoc());
++  mlir::Type resultTy = cgf.convertType(e->getType());
++  mlir::Value result = builder.getConstInt(loc, resultTy, 0);
++  auto addConstantOffset = [&](CharUnits offset) {
++    result = builder.createAdd(
++        loc, result, builder.getConstInt(loc, resultTy, offset.getQuantity()));
++  };
++
++  QualType currentType = e->getTypeSourceInfo()->getType();
++  for (unsigned i = 0, n = e->getNumComponents(); i != n; ++i) {
++    OffsetOfNode component = e->getComponent(i);
++    switch (component.getKind()) {
++    case OffsetOfNode::Array: {
++      Expr *indexExpr = e->getIndexExpr(component.getArrayExprIndex());
++      mlir::Value index =
++          builder.createIntCast(cgf.emitScalarExpr(indexExpr), resultTy);
++      currentType = astContext.getAsArrayType(currentType)->getElementType();
++      mlir::Value elementSize = builder.getConstInt(
++          loc, resultTy,
++          astContext.getTypeSizeInChars(currentType).getQuantity());
++      result = builder.createAdd(loc, result,
++                                 builder.createMul(loc, index, elementSize));
++      break;
++    }
++
++    case OffsetOfNode::Field: {
++      FieldDecl *field = component.getField();
++      const ASTRecordLayout &layout =
++          astContext.getASTRecordLayout(currentType->castAsRecordDecl());
++      addConstantOffset(astContext.toCharUnitsFromBits(
++          layout.getFieldOffset(field->getFieldIndex())));
++      currentType = field->getType();
++      break;
++    }
++
++    case OffsetOfNode::Identifier:
++      llvm_unreachable("dependent __builtin_offsetof");
++
++    case OffsetOfNode::Base: {
++      if (component.getBase()->isVirtual()) {
++        cgf.cgm.errorNYI(e->getSourceRange(), "virtual base in offsetof");
++        return result;
++      }
++      const ASTRecordLayout &layout =
++          astContext.getASTRecordLayout(currentType->castAsRecordDecl());
++      currentType = component.getBase()->getType();
++      addConstantOffset(
++          layout.getBaseClassOffset(currentType->castAsCXXRecordDecl()));
++      break;
++    }
++    }
++  }
++  return result;
+ }
+ 
+ mlir::Value ScalarExprEmitter::VisitUnaryReal(const UnaryOperator *e) {
+diff --git a/clang/test/CIR/CodeGen/offsetof-variable-index.c b/clang/test/CIR/CodeGen/offsetof-variable-index.c
+new file mode 100644
+index 000000000..41c083d49
+--- /dev/null
++++ b/clang/test/CIR/CodeGen/offsetof-variable-index.c
+@@ -0,0 +1,21 @@
++// RUN: %clang_cc1 -triple x86_64-unknown-linux-gnu -fclangir -emit-cir %s -o %t.cir
++// RUN: FileCheck --input-file=%t.cir %s
++
++struct Inner { char c; short values[4]; };
++struct Outer { int first; struct Inner inner[3]; };
++
++unsigned long f(int i, int j) {
++  return __builtin_offsetof(struct Outer, inner[i].values[j]);
++}
++// CHECK-LABEL: cir.func{{.*}} @f
++// CHECK:         %[[INNER:.*]] = cir.const #cir.int<4> : !u64i
++// CHECK:         %[[I:.*]] = cir.cast integral %{{.*}} : !s32i -> !u64i
++// CHECK:         %[[INNER_SIZE:.*]] = cir.const #cir.int<10> : !u64i
++// CHECK:         %[[I_OFFSET:.*]] = cir.mul %[[I]], %[[INNER_SIZE]] : !u64i
++// CHECK:         %[[ELEMENT:.*]] = cir.add %[[INNER]], %[[I_OFFSET]] : !u64i
++// CHECK:         %[[TWO:.*]] = cir.const #cir.int<2> : !u64i
++// CHECK:         %[[VALUES:.*]] = cir.add %[[ELEMENT]], %[[TWO]] : !u64i
++// CHECK:         %[[J:.*]] = cir.cast integral %{{.*}} : !s32i -> !u64i
++// CHECK:         %[[SHORT_SIZE:.*]] = cir.const #cir.int<2> : !u64i
++// CHECK:         %[[J_OFFSET:.*]] = cir.mul %[[J]], %[[SHORT_SIZE]] : !u64i
++// CHECK:         cir.add %[[VALUES]], %[[J_OFFSET]] : !u64i

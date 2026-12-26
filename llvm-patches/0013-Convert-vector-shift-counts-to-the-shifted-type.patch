@@ -1,0 +1,107 @@
+Subject: [CIR] Convert vector shift counts to the shifted type
+
+The count of a GNU vector shift can have another element width, because a scalar
+count is splatted in its own type. cir.shift requires the widths of vectors to
+match, so these shifts failed verification.
+
+---
+ clang/lib/CIR/CodeGen/CIRGenExprScalar.cpp  | 37 ++++++++++++++++++++++-------
+ clang/test/CIR/CodeGen/vector-shift-count.c | 16 +++++++++++++
+ 2 files changed, 45 insertions(+), 8 deletions(-)
+
+diff --git a/clang/lib/CIR/CodeGen/CIRGenExprScalar.cpp b/clang/lib/CIR/CodeGen/CIRGenExprScalar.cpp
+index 1e478d667..8879baf82 100644
+--- a/clang/lib/CIR/CodeGen/CIRGenExprScalar.cpp
++++ b/clang/lib/CIR/CodeGen/CIRGenExprScalar.cpp
+@@ -2750,14 +2750,31 @@ mlir::Value ScalarExprEmitter::emitSub(const BinOpInfo &ops) {
+   return diff;
+ }
+ 
++/// Give the count of a vector shift the element type of the shifted vector.
++/// The signedness of the extension does not matter: only counts that are out of
++/// range for the shifted type depend on it.
++static mlir::Value matchVectorShiftCount(CIRGenBuilderTy &builder,
++                                         mlir::Value shifted,
++                                         mlir::Value count) {
++  auto shiftedTy = mlir::dyn_cast<cir::VectorType>(shifted.getType());
++  if (!shiftedTy)
++    return count;
++  auto elementTy = mlir::cast<cir::IntType>(shiftedTy.getElementType());
++  auto countTy = mlir::cast<cir::VectorType>(count.getType());
++  if (mlir::cast<cir::IntType>(countTy.getElementType()).getWidth() ==
++      elementTy.getWidth())
++    return count;
++  return builder.createCast(cir::CastKind::integral, count, shiftedTy);
++}
++
+ mlir::Value ScalarExprEmitter::emitShl(const BinOpInfo &ops) {
+   // TODO: This misses out on the sanitizer check below.
+   if (ops.isFixedPointOp())
+     return emitFixedPointBinOp(ops);
+ 
+-  // CIR accepts shift between different types, meaning nothing special
+-  // to be done here. OTOH, LLVM requires the LHS and RHS to be the same type:
+-  // promote or truncate the RHS to the same size as the LHS.
++  // CIR accepts scalar shifts between different types. OTOH, LLVM requires the
++  // LHS and RHS to be the same type: promote or truncate the RHS to the same
++  // size as the LHS.
+ 
+   bool sanitizeSignedBase = cgf.sanOpts.has(SanitizerKind::ShiftBase) &&
+                             ops.compType->hasSignedIntegerRepresentation() &&
+@@ -2776,7 +2793,9 @@ mlir::Value ScalarExprEmitter::emitShl(const BinOpInfo &ops) {
+            mlir::isa<cir::IntType>(ops.lhs.getType()))
+     cgf.cgm.errorNYI("sanitizers");
+ 
+-  return builder.createShiftLeft(cgf.getLoc(ops.loc), ops.lhs, ops.rhs);
++  return builder.createShiftLeft(
++      cgf.getLoc(ops.loc), ops.lhs,
++      matchVectorShiftCount(builder, ops.lhs, ops.rhs));
+ }
+ 
+ mlir::Value ScalarExprEmitter::emitShr(const BinOpInfo &ops) {
+@@ -2784,9 +2803,9 @@ mlir::Value ScalarExprEmitter::emitShr(const BinOpInfo &ops) {
+   if (ops.isFixedPointOp())
+     return emitFixedPointBinOp(ops);
+ 
+-  // CIR accepts shift between different types, meaning nothing special
+-  // to be done here. OTOH, LLVM requires the LHS and RHS to be the same type:
+-  // promote or truncate the RHS to the same size as the LHS.
++  // CIR accepts scalar shifts between different types. OTOH, LLVM requires the
++  // LHS and RHS to be the same type: promote or truncate the RHS to the same
++  // size as the LHS.
+ 
+   // OpenCL 6.3j: shift values are effectively % word size of LHS.
+   if (cgf.getLangOpts().OpenCL)
+@@ -2797,7 +2816,9 @@ mlir::Value ScalarExprEmitter::emitShr(const BinOpInfo &ops) {
+ 
+   // Note that we don't need to distinguish unsigned treatment at this
+   // point since it will be handled later by LLVM lowering.
+-  return builder.createShiftRight(cgf.getLoc(ops.loc), ops.lhs, ops.rhs);
++  return builder.createShiftRight(
++      cgf.getLoc(ops.loc), ops.lhs,
++      matchVectorShiftCount(builder, ops.lhs, ops.rhs));
+ }
+ 
+ mlir::Value ScalarExprEmitter::emitAnd(const BinOpInfo &ops) {
+diff --git a/clang/test/CIR/CodeGen/vector-shift-count.c b/clang/test/CIR/CodeGen/vector-shift-count.c
+new file mode 100644
+index 000000000..63731feb2
+--- /dev/null
++++ b/clang/test/CIR/CodeGen/vector-shift-count.c
+@@ -0,0 +1,16 @@
++// RUN: %clang_cc1 -triple x86_64-unknown-linux-gnu -fclangir -emit-cir %s -o %t.cir
++// RUN: FileCheck --input-file=%t.cir %s
++
++typedef short v8hi __attribute__((vector_size(16)));
++typedef long long v2di __attribute__((vector_size(16)));
++
++v8hi narrow(v8hi v, int n) { return v >> n; }
++// CHECK-LABEL: cir.func{{.*}} @narrow
++// CHECK:         %[[SPLAT:.*]] = cir.vec.splat %{{.*}} : !s32i, !cir.vector<8 x !s32i>
++// CHECK:         %[[COUNT:.*]] = cir.cast integral %[[SPLAT]] : !cir.vector<8 x !s32i> -> !cir.vector<8 x !s16i>
++// CHECK:         cir.shift(right, %{{.*}} : !cir.vector<8 x !s16i>, %[[COUNT]] : !cir.vector<8 x !s16i>)
++
++void wide(v2di *v, int n) { *v <<= n; }
++// CHECK-LABEL: cir.func{{.*}} @wide
++// CHECK:         %[[COUNT:.*]] = cir.cast integral %{{.*}} : !cir.vector<2 x !s32i> -> !cir.vector<2 x !s64i>
++// CHECK:         cir.shift(left, %{{.*}} : !cir.vector<2 x !s64i>, %[[COUNT]] : !cir.vector<2 x !s64i>)

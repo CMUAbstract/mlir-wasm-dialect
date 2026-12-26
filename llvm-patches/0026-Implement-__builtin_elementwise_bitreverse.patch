@@ -1,0 +1,88 @@
+Subject: [CIR] Implement __builtin_elementwise_bitreverse
+
+Accept vectors in cir.bitreverse, like cir.clz and cir.ctz do, and convert
+signed operands to the unsigned type that the operation requires.
+
+---
+ clang/include/clang/CIR/Dialect/IR/CIROps.td         |  7 ++++---
+ clang/lib/CIR/CodeGen/CIRGenBuiltin.cpp              | 19 ++++++++++++++++++-
+ .../CodeGenBuiltins/builtin-elementwise-bitreverse.c | 20 ++++++++++++++++++++
+ 3 files changed, 42 insertions(+), 4 deletions(-)
+
+diff --git a/clang/include/clang/CIR/Dialect/IR/CIROps.td b/clang/include/clang/CIR/Dialect/IR/CIROps.td
+index c8c456221..0969cc923 100644
+--- a/clang/include/clang/CIR/Dialect/IR/CIROps.td
++++ b/clang/include/clang/CIR/Dialect/IR/CIROps.td
+@@ -8566,12 +8566,13 @@ def CIR_BitPopcountOp : CIR_BitOpBase<"popcount", CIR_AnyUIntType > {
+ }
+ 
+ def CIR_BitReverseOp : CIR_BitOpBase<"bitreverse",
+-  CIR_UIntOfWidths<[8, 16, 32, 64]>
++  CIR_ScalarOrVectorOf<CIR_UIntOfWidths<[8, 16, 32, 64]>>
+ > {
+   let summary = "Reverse the bit pattern of the operand integer";
+   let description = [{
+-    The `cir.bitreverse` operation reverses the bits of the operand integer. Its
+-    only argument must be of unsigned integer types of width 8, 16, 32, or 64.
++    The `cir.bitreverse` operation reverses the bits of the operand integer, or
++    of each element of a vector. The integers must be of unsigned integer types
++    of width 8, 16, 32, or 64.
+ 
+     Example:
+ 
+diff --git a/clang/lib/CIR/CodeGen/CIRGenBuiltin.cpp b/clang/lib/CIR/CodeGen/CIRGenBuiltin.cpp
+index bda803714..d6c923b1f 100644
+--- a/clang/lib/CIR/CodeGen/CIRGenBuiltin.cpp
++++ b/clang/lib/CIR/CodeGen/CIRGenBuiltin.cpp
+@@ -2191,7 +2191,24 @@ RValue CIRGenFunction::emitBuiltinExpr(const GlobalDecl &gd, unsigned builtinID,
+                                             arg.getType(), arg, false);
+     return RValue::get(result);
+   }
+-  case Builtin::BI__builtin_elementwise_bitreverse:
++  case Builtin::BI__builtin_elementwise_bitreverse: {
++    mlir::Value arg = emitScalarExpr(e->getArg(0));
++    mlir::Type argTy = arg.getType();
++    auto vectorTy = mlir::dyn_cast<cir::VectorType>(argTy);
++    auto elementTy = mlir::dyn_cast<cir::IntType>(
++        vectorTy ? vectorTy.getElementType() : argTy);
++    if (!elementTy || !cir::isValidFundamentalIntWidth(elementTy.getWidth()) ||
++        elementTy.getWidth() > 64)
++      return errorBuiltinNYI(*this, e, builtinID);
++
++    mlir::Type unsignedTy = builder.getUIntNTy(elementTy.getWidth());
++    if (vectorTy)
++      unsignedTy = cir::VectorType::get(unsignedTy, vectorTy.getSize());
++    mlir::Value reversed =
++        cir::BitReverseOp::create(builder, getLoc(e->getExprLoc()),
++                                  builder.createIntCast(arg, unsignedTy));
++    return RValue::get(builder.createIntCast(reversed, argTy));
++  }
+   case Builtin::BI__builtin_elementwise_popcount:
+   case Builtin::BI__builtin_elementwise_canonicalize:
+     return errorBuiltinNYI(*this, e, builtinID);
+diff --git a/clang/test/CIR/CodeGenBuiltins/builtin-elementwise-bitreverse.c b/clang/test/CIR/CodeGenBuiltins/builtin-elementwise-bitreverse.c
+new file mode 100644
+index 000000000..d48f3b9bb
+--- /dev/null
++++ b/clang/test/CIR/CodeGenBuiltins/builtin-elementwise-bitreverse.c
+@@ -0,0 +1,20 @@
++// RUN: %clang_cc1 -triple x86_64-unknown-linux-gnu -fclangir -emit-cir %s -o %t.cir
++// RUN: FileCheck --check-prefix=CIR --input-file=%t.cir %s
++// RUN: %clang_cc1 -triple x86_64-unknown-linux-gnu -fclangir -emit-llvm %s -o %t-cir.ll
++// RUN: FileCheck --check-prefix=LLVM --input-file=%t-cir.ll %s
++
++typedef int v4si __attribute__((vector_size(16)));
++
++short scalar(short x) { return __builtin_elementwise_bitreverse(x); }
++// CIR-LABEL:  cir.func{{.*}} @scalar
++// CIR:          %[[X:.*]] = cir.cast integral %{{.*}} : !s16i -> !u16i
++// CIR:          %[[R:.*]] = cir.bitreverse %[[X]] : !u16i
++// CIR:          cir.cast integral %[[R]] : !u16i -> !s16i
++// LLVM-LABEL: @scalar
++// LLVM:         call i16 @llvm.bitreverse.i16(
++
++v4si vector(v4si x) { return __builtin_elementwise_bitreverse(x); }
++// CIR-LABEL:  cir.func{{.*}} @vector
++// CIR:          cir.bitreverse %{{.*}} : !cir.vector<4 x !u32i>
++// LLVM-LABEL: @vector
++// LLVM:         call <4 x i32> @llvm.bitreverse.v4i32(

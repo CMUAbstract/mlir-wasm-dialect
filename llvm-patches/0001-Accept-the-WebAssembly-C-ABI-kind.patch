@@ -1,0 +1,62 @@
+Subject: [CIR] Accept the WebAssembly C++ ABI kind
+
+CIRGen creates the C++ ABI object for every translation unit, including C, and
+reported the WebAssembly kind as not yet implemented. Classic CodeGen handles it
+in ItaniumCXXABI with the ARM member-pointer representation, as done here.
+
+---
+ clang/lib/CIR/CodeGen/CIRGenItaniumCXXABI.cpp                          | 1 +
+ clang/lib/CIR/CodeGen/CIRGenModule.cpp                                 | 2 +-
+ clang/lib/CIR/Dialect/Transforms/TargetLowering/LowerItaniumCXXABI.cpp | 2 +-
+ 3 files changed, 3 insertions(+), 2 deletions(-)
+
+diff --git a/clang/lib/CIR/CodeGen/CIRGenItaniumCXXABI.cpp b/clang/lib/CIR/CodeGen/CIRGenItaniumCXXABI.cpp
+index dd66831638e2..e029ae94e0bd 100644
+--- a/clang/lib/CIR/CodeGen/CIRGenItaniumCXXABI.cpp
++++ b/clang/lib/CIR/CodeGen/CIRGenItaniumCXXABI.cpp
+@@ -1672,6 +1672,7 @@ CIRGenCXXABI *clang::CIRGen::CreateCIRGenItaniumCXXABI(CIRGenModule &cgm) {
+   case TargetCXXABI::GenericItanium:
+   case TargetCXXABI::GenericAArch64:
+   case TargetCXXABI::GenericMIPS:
++  case TargetCXXABI::WebAssembly:
+     return new CIRGenItaniumCXXABI(cgm);
+ 
+   // For IR-generation purposes, there's no significant difference between the
+diff --git a/clang/lib/CIR/CodeGen/CIRGenModule.cpp b/clang/lib/CIR/CodeGen/CIRGenModule.cpp
+index 597a2e648af0..7e308b00889b 100644
+--- a/clang/lib/CIR/CodeGen/CIRGenModule.cpp
++++ b/clang/lib/CIR/CodeGen/CIRGenModule.cpp
+@@ -69,6 +69,7 @@ static CIRGenCXXABI *createCXXABI(CIRGenModule &cgm) {
+   case TargetCXXABI::WatchOS:
+   case TargetCXXABI::Fuchsia:
+   case TargetCXXABI::GenericMIPS:
++  case TargetCXXABI::WebAssembly:
+     // CreateCIRGenItaniumCXXABI switches also based on the CXXABIKind to get
+     // the correct ABI type, which will be a sub-class of CIRGenCXXABI (or more
+     // correctly, CIRGenItaniuMCXXABI).
+@@ -76,7 +77,6 @@ static CIRGenCXXABI *createCXXABI(CIRGenModule &cgm) {
+   case TargetCXXABI::Microsoft:
+     return CreateCIRGenMicrosoftCXXABI(cgm);
+ 
+-  case TargetCXXABI::WebAssembly:
+   case TargetCXXABI::XL:
+     cgm.errorNYI("createCXXABI: C++ ABI kind");
+     return nullptr;
+diff --git a/clang/lib/CIR/Dialect/Transforms/TargetLowering/LowerItaniumCXXABI.cpp b/clang/lib/CIR/Dialect/Transforms/TargetLowering/LowerItaniumCXXABI.cpp
+index b7092f9941b9..557fd373d7c3 100644
+--- a/clang/lib/CIR/Dialect/Transforms/TargetLowering/LowerItaniumCXXABI.cpp
++++ b/clang/lib/CIR/Dialect/Transforms/TargetLowering/LowerItaniumCXXABI.cpp
+@@ -173,12 +173,12 @@ std::unique_ptr<CIRCXXABI> createItaniumCXXABI(LowerModule &lm) {
+     return std::make_unique<LowerARMCXXABI>(lm);
+ 
+   case clang::TargetCXXABI::GenericMIPS:
++  case clang::TargetCXXABI::WebAssembly:
+     return std::make_unique<LowerItaniumCXXABI>(
+         lm,
+         /*useARMMethodPtrABI=*/true,
+         /*use32BitVTableOffsetABI=*/false);
+ 
+-  case clang::TargetCXXABI::WebAssembly:
+   case clang::TargetCXXABI::XL:
+     // FIXME: these ABIS are not yet implemented by CIR. The error is reported
+     // by consumers of LowerModule/CIRCXXABI when missing CIRCXXABI is

@@ -1,0 +1,76 @@
+Subject: [CIR] Close conditional cleanup scopes in statement expressions
+
+A conditional in a statement expression opened a cleanup scope on behalf of the
+full-expression around the statement expression. That scope is only closed at
+the end of the outer full-expression, which left the scope of the statement
+expression without a terminator.
+
+---
+ clang/lib/CIR/CodeGen/CIRGenFunction.h             |  9 ++++++-
+ .../CIR/CodeGen/stmt-expr-conditional-cleanup.c    | 28 ++++++++++++++++++++++
+ 2 files changed, 36 insertions(+), 1 deletion(-)
+
+diff --git a/clang/lib/CIR/CodeGen/CIRGenFunction.h b/clang/lib/CIR/CodeGen/CIRGenFunction.h
+index 792775110..dbbaac2be 100644
+--- a/clang/lib/CIR/CodeGen/CIRGenFunction.h
++++ b/clang/lib/CIR/CodeGen/CIRGenFunction.h
+@@ -2969,17 +2969,24 @@ public:
+     ConditionalEvaluation *savedOutermostConditional;
+     ConditionalEvaluation *savedHiddenOutermostConditional;
+ 
++    /// The conditionals in the statement expression end before the enclosing
++    /// full-expression does, so they must not open cleanup scopes for it.
++    cir::CleanupScopeOp savedFullExprCleanupScope;
++
+   public:
+     StmtExprEvaluation(CIRGenFunction &cgf)
+         : cgf(cgf), savedOutermostConditional(cgf.outermostConditional),
+-          savedHiddenOutermostConditional(cgf.hiddenOutermostConditional) {
++          savedHiddenOutermostConditional(cgf.hiddenOutermostConditional),
++          savedFullExprCleanupScope(cgf.currentFullExprCleanupScope) {
+       cgf.outermostConditional = nullptr;
+       cgf.hiddenOutermostConditional = nullptr;
++      cgf.currentFullExprCleanupScope = nullptr;
+     }
+ 
+     ~StmtExprEvaluation() {
+       cgf.outermostConditional = savedOutermostConditional;
+       cgf.hiddenOutermostConditional = savedHiddenOutermostConditional;
++      cgf.currentFullExprCleanupScope = savedFullExprCleanupScope;
+     }
+   };
+ 
+diff --git a/clang/test/CIR/CodeGen/stmt-expr-conditional-cleanup.c b/clang/test/CIR/CodeGen/stmt-expr-conditional-cleanup.c
+new file mode 100644
+index 000000000..f5f83f3f3
+--- /dev/null
++++ b/clang/test/CIR/CodeGen/stmt-expr-conditional-cleanup.c
+@@ -0,0 +1,28 @@
++// RUN: %clang_cc1 -triple x86_64-unknown-linux-gnu -fclangir -emit-cir %s -o %t.cir
++// RUN: FileCheck --input-file=%t.cir %s
++
++struct S { int x, y; };
++
++int statement_expr_second(int a, int b, struct S s, struct S t) {
++  return (a ? s : t).x + ({ int c = a ? b : 3; c; });
++}
++// CHECK-LABEL: cir.func{{.*}} @statement_expr_second
++// CHECK:         cir.scope {
++// CHECK:           %[[INIT:.*]] = cir.ternary
++// CHECK:           cir.store align(4) %[[INIT]], %{{.*}} : !s32i, !cir.ptr<!s32i>
++// CHECK-NEXT:      %[[C:.*]] = cir.load align(4) %{{.*}} : !cir.ptr<!s32i>, !s32i
++// CHECK-NEXT:      cir.store align(4) %[[C]], %[[TMP:.*]] : !s32i, !cir.ptr<!s32i>
++// CHECK-NEXT:    }
++// CHECK-NEXT:    %[[Y:.*]] = cir.load align(4) %[[TMP]]
++// CHECK-NEXT:    cir.add nsw %{{.*}}, %[[Y]] : !s32i
++
++int statement_expr_first(int a, int b) {
++  return ({ int c = a > 9 ? 7 : b; c; }) + (a ? 1 : ((int[]){1, 2})[b]);
++}
++// CHECK-LABEL: cir.func{{.*}} @statement_expr_first
++
++int nested_literal(int a, int b) {
++  return ({ (a ? ((int[]){3, 4})[b] : 5) + 1; }) +
++         (a ? 1 : ((int[]){1, 2})[b]);
++}
++// CHECK-LABEL: cir.func{{.*}} @nested_literal

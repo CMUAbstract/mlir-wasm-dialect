@@ -1,0 +1,77 @@
+Subject: [CIR] Do not extend a bit-field unit over an empty member
+
+The access unit of a bit-field run may grow up to the next field with storage.
+The classic code generator skips empty fields in that search because they are no
+members of the LLVM type, but they are members in CIR. A unit that covered one
+made the member offsets overlap and an assertion fail.
+
+---
+ clang/lib/CIR/CodeGen/CIRGenRecordLayoutBuilder.cpp   | 18 +++++++++++++-----
+ clang/test/CIR/CodeGen/bitfield-before-empty-member.c | 13 +++++++++++++
+ 2 files changed, 26 insertions(+), 5 deletions(-)
+
+diff --git a/clang/lib/CIR/CodeGen/CIRGenRecordLayoutBuilder.cpp b/clang/lib/CIR/CodeGen/CIRGenRecordLayoutBuilder.cpp
+index 0416959ce..f455d33a6 100644
+--- a/clang/lib/CIR/CodeGen/CIRGenRecordLayoutBuilder.cpp
++++ b/clang/lib/CIR/CodeGen/CIRGenRecordLayoutBuilder.cpp
+@@ -172,6 +172,15 @@ struct CIRRecordLowering final {
+                            : cir::RecordMemberKind::Data;
+   }
+ 
++  /// Whether \p fd is a member of the CIR type. An empty field is one, so that
++  /// its address can be taken, unless it may overlap other fields.
++  bool isLaidOutAsMember(const FieldDecl *fd) const {
++    if (fd->isZeroLengthBitField())
++      return false;
++    return !CodeGenUtils::isEmptyFieldForLayout(astContext, fd) ||
++           !fd->isPotentiallyOverlapping();
++  }
++
+   /// The mark for a field that is not a bit-field.  A run of bit-fields is one
+   /// member per access unit rather than one per field, so a bit-field is
+   /// marked where its unit is built.
+@@ -618,12 +627,12 @@ CIRRecordLowering::accumulateBitFields(RecordDecl::field_iterator field,
+         if (!installBest) {
+           // Find the next used storage offset to determine what the limit of
+           // the current span is. That's either the offset of the next field
+-          // with storage (which might be field itself) or the end of the
++          // with a member (which might be field itself) or the end of the
+           // non-reusable tail padding.
+           CharUnits limitOffset;
+           for (auto probe = field; probe != fieldEnd; ++probe)
+-            if (!CodeGenUtils::isEmptyFieldForLayout(astContext, *probe)) {
+-              // A member with storage sets the limit.
++            if (isLaidOutAsMember(*probe)) {
++              // A field with a member of its own sets the limit.
+               assert((getFieldBitOffset(*probe) % charBits) == 0 &&
+                      "Next storage is not byte-aligned");
+               limitOffset = bitsToCharUnits(getFieldBitOffset(*probe));
+@@ -720,8 +729,7 @@ void CIRRecordLowering::accumulateFields(bool nonVirtualBaseType) {
+       field = accumulateBitFields(field, fieldEnd);
+       assert((field == fieldEnd || !field->isBitField()) &&
+              "Failed to accumulate all the bitfields");
+-    } else if (CodeGenUtils::isEmptyFieldForLayout(astContext, *field) &&
+-               field->isPotentiallyOverlapping()) {
++    } else if (!isLaidOutAsMember(*field)) {
+       // We lay out normal empty fields, as they are required for GEPs/getting
+       // function pointers. However 'no-unique-address' lends some additional
+       // complexity. These fields take up no real space, but would also have to
+diff --git a/clang/test/CIR/CodeGen/bitfield-before-empty-member.c b/clang/test/CIR/CodeGen/bitfield-before-empty-member.c
+new file mode 100644
+index 000000000..3012c49a7
+--- /dev/null
++++ b/clang/test/CIR/CodeGen/bitfield-before-empty-member.c
+@@ -0,0 +1,13 @@
++// RUN: %clang_cc1 -triple x86_64-unknown-linux-gnu -fclangir -emit-cir %s -o %t.cir
++// RUN: FileCheck --input-file=%t.cir %s
++
++struct Empty {};
++struct S { int a : 20; struct Empty e; };
++struct S s = {5};
++
++// CHECK-DAG: !rec_S = !cir.struct<"S" {bitfield !cir.bitfield<!cir.array<!u8i x 3>, [#cir.bitfield_decl<!s32i, 20>]>, empty !rec_Empty, pad !u8i}>
++
++void *address(struct S *p) { return &p->e; }
++// CHECK-LABEL: cir.func{{.*}} @address
++// CHECK:         %[[OFFSET:.*]] = cir.const #cir.int<3> : !u64i
++// CHECK:         cir.ptr_stride inbounds %{{.*}}, %[[OFFSET]] : (!cir.ptr<!u8i>, !u64i) -> !cir.ptr<!u8i>

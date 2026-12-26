@@ -1,0 +1,68 @@
+Subject: [CIR] Implement the inline memory builtins
+
+Emit __builtin_memcpy_inline and __builtin_memset_inline as the operations of
+the library functions with their constant size.
+
+---
+ clang/lib/CIR/CodeGen/CIRGenBuiltin.cpp            | 22 +++++++++++++++++++---
+ .../CIR/CodeGenBuiltins/builtin-memory-inline.c    | 12 ++++++++++++
+ 2 files changed, 31 insertions(+), 3 deletions(-)
+
+diff --git a/clang/lib/CIR/CodeGen/CIRGenBuiltin.cpp b/clang/lib/CIR/CodeGen/CIRGenBuiltin.cpp
+index e5a67b19c..bda803714 100644
+--- a/clang/lib/CIR/CodeGen/CIRGenBuiltin.cpp
++++ b/clang/lib/CIR/CodeGen/CIRGenBuiltin.cpp
+@@ -2576,8 +2576,25 @@ RValue CIRGenFunction::emitBuiltinExpr(const GlobalDecl &gd, unsigned builtinID,
+     }
+     return RValue::get(dest.getPointer());
+   }
+-  case Builtin::BI__builtin_memcpy_inline:
+-    break; // Handled as library calls below.
++  // TODO(CIR): Tell the lowering not to call the library function, like
++  // llvm.memcpy.inline and llvm.memset.inline do.
++  case Builtin::BI__builtin_memcpy_inline: {
++    Address dest = emitPointerWithAlignment(e->getArg(0));
++    Address src = emitPointerWithAlignment(e->getArg(1));
++    builder.createMemCpy(
++        getLoc(e->getSourceRange()), dest.withElementType(builder, cgm.voidTy),
++        src.withElementType(builder, cgm.voidTy), emitScalarExpr(e->getArg(2)));
++    return RValue::get(nullptr);
++  }
++  case Builtin::BI__builtin_memset_inline: {
++    Address dest = emitPointerWithAlignment(e->getArg(0));
++    mlir::Value byteVal = builder.createIntCast(emitScalarExpr(e->getArg(1)),
++                                                builder.getUInt8Ty());
++    builder.createMemSet(getLoc(e->getSourceRange()),
++                         dest.withElementType(builder, cgm.voidTy), byteVal,
++                         emitScalarExpr(e->getArg(2)));
++    return RValue::get(nullptr);
++  }
+   case Builtin::BI__builtin_char_memchr:
+   case Builtin::BI__builtin_memchr: {
+     Address srcPtr = emitPointerWithAlignment(e->getArg(0));
+@@ -2633,7 +2650,6 @@ RValue CIRGenFunction::emitBuiltinExpr(const GlobalDecl &gd, unsigned builtinID,
+     assert(!cir::MissingFeatures::generateDebugInfo());
+     return RValue::get(dest.getPointer());
+   }
+-  case Builtin::BI__builtin_memset_inline:
+   case Builtin::BI__builtin___memset_chk:
+   case Builtin::BI__builtin_wmemchr:
+   case Builtin::BI__builtin_wmemcmp:
+diff --git a/clang/test/CIR/CodeGenBuiltins/builtin-memory-inline.c b/clang/test/CIR/CodeGenBuiltins/builtin-memory-inline.c
+new file mode 100644
+index 000000000..69298e224
+--- /dev/null
++++ b/clang/test/CIR/CodeGenBuiltins/builtin-memory-inline.c
+@@ -0,0 +1,12 @@
++// RUN: %clang_cc1 -triple x86_64-unknown-linux-gnu -fclangir -emit-cir %s -o %t.cir
++// RUN: FileCheck --input-file=%t.cir %s
++
++void copy(int *to, int *from) { __builtin_memcpy_inline(to, from, 12); }
++// CHECK-LABEL: cir.func{{.*}} @copy
++// CHECK:         %[[SIZE:.*]] = cir.const #cir.int<12> : !u64i
++// CHECK:         cir.libc.memcpy %[[SIZE]] bytes from %{{.*}} to %{{.*}}
++
++void fill(int *p, int x) { __builtin_memset_inline(p, x, 8); }
++// CHECK-LABEL: cir.func{{.*}} @fill
++// CHECK:         %[[SIZE:.*]] = cir.const #cir.int<8> : !u64i
++// CHECK:         cir.libc.memset %[[SIZE]] bytes at %{{.*}} to %{{.*}}

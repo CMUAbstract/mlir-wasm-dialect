@@ -1,0 +1,71 @@
+Subject: [CIR] Allow a function to be both constructor and destructor
+
+C accepts a function with both attributes. The operation verifier rejected it,
+and the lowering only registered the constructor.
+
+---
+ clang/include/clang/CIR/Dialect/IR/CIROps.td         | 10 ----------
+ clang/lib/CIR/Dialect/Transforms/LoweringPrepare.cpp |  2 +-
+ clang/test/CIR/CodeGen/global-ctor-and-dtor.c        | 13 +++++++++++++
+ 3 files changed, 14 insertions(+), 11 deletions(-)
+
+diff --git a/clang/include/clang/CIR/Dialect/IR/CIROps.td b/clang/include/clang/CIR/Dialect/IR/CIROps.td
+index e908e204b..c8c456221 100644
+--- a/clang/include/clang/CIR/Dialect/IR/CIROps.td
++++ b/clang/include/clang/CIR/Dialect/IR/CIROps.td
+@@ -181,15 +181,6 @@ class CIR_EnterAnyRegionBranchOpBase<string mnemonic, list<Trait> traits = [],
+ // CIR Operation Traits
+ //===----------------------------------------------------------------------===//
+ 
+-class HasAtMostOneOfAttrsPred<list<string> names> :
+-  CPred<!foldl("0", names, acc, name,  acc # " + (" # name # " ? 1 : 0)")
+-        # " <= 1">;
+-
+-class HasAtMostOneOfAttrs<list<string> names> : PredOpTrait<
+-  "has only one of the optional attributes: " # !interleave(names, ", "),
+-  HasAtMostOneOfAttrsPred<!foreach(name, names, "$" # name)>
+->;
+-
+ // The loop_hints lowering requires a loop_id, to identify the branches that get
+ // created during flatten. Predicate makes sure the loop_id is available to
+ // loop_hints.
+@@ -4896,7 +4887,6 @@ def CIR_FuncOp : CIR_Op<"func", [
+   AutomaticAllocationScope, CallableOpInterface, SymbolName, SymbolVisibility,
+   FunctionOpInterface,
+   DeclareOpInterfaceMethods<CIRGlobalValueInterface>,
+-  HasAtMostOneOfAttrs<["global_ctor_priority", "global_dtor_priority"]>,
+   IsolatedFromAbove
+ ]> {
+   let summary = "Declare or define a function";
+diff --git a/clang/lib/CIR/Dialect/Transforms/LoweringPrepare.cpp b/clang/lib/CIR/Dialect/Transforms/LoweringPrepare.cpp
+index c60b55004..7ffca38ce 100644
+--- a/clang/lib/CIR/Dialect/Transforms/LoweringPrepare.cpp
++++ b/clang/lib/CIR/Dialect/Transforms/LoweringPrepare.cpp
+@@ -2856,7 +2856,7 @@ void LoweringPreparePass::runOnOp(mlir::Operation *op) {
+   } else if (auto fnOp = dyn_cast<cir::FuncOp>(op)) {
+     if (auto globalCtor = fnOp.getGlobalCtorPriority())
+       globalCtorList.emplace_back(fnOp.getName(), globalCtor.value());
+-    else if (auto globalDtor = fnOp.getGlobalDtorPriority())
++    if (auto globalDtor = fnOp.getGlobalDtorPriority())
+       globalDtorList.emplace_back(fnOp.getName(), globalDtor.value());
+ 
+     if (mlir::Attribute attr =
+diff --git a/clang/test/CIR/CodeGen/global-ctor-and-dtor.c b/clang/test/CIR/CodeGen/global-ctor-and-dtor.c
+new file mode 100644
+index 000000000..a6838ad32
+--- /dev/null
++++ b/clang/test/CIR/CodeGen/global-ctor-and-dtor.c
+@@ -0,0 +1,13 @@
++// RUN: %clang_cc1 -triple x86_64-unknown-linux-gnu -fclangir -emit-cir %s -o %t.cir
++// RUN: FileCheck --input-file=%t.cir %s
++// RUN: %clang_cc1 -triple x86_64-unknown-linux-gnu -fclangir -emit-llvm %s -o %t.ll
++// RUN: FileCheck --input-file=%t.ll --check-prefix=LLVM %s
++
++__attribute__((constructor, destructor(200))) static void both(void) {}
++
++// CHECK-DAG: cir.global_ctors = [#cir.global_ctor<"both", 65535>]
++// CHECK-DAG: cir.global_dtors = [#cir.global_dtor<"both", 200>]
++// CHECK:     cir.func {{.*}} @both() global_ctor global_dtor(200)
++
++// LLVM-DAG: @llvm.global_ctors = appending global [1 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @both, ptr null }]
++// LLVM-DAG: @llvm.global_dtors = appending global [1 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 200, ptr @both, ptr null }]

@@ -1,0 +1,55 @@
+Subject: [CIR] Copy volatile aggregates
+
+An lvalue-to-rvalue conversion of a volatile aggregate was not implemented.
+Like the classic code generator, force the destination to exist, so that the
+volatile object is read even if the result is unused.
+
+---
+ clang/lib/CIR/CodeGen/CIRGenExprAggregate.cpp    | 11 ++++++++---
+ clang/test/CIR/CodeGen/volatile-aggregate-copy.c | 16 ++++++++++++++++
+ 2 files changed, 24 insertions(+), 3 deletions(-)
+
+diff --git a/clang/lib/CIR/CodeGen/CIRGenExprAggregate.cpp b/clang/lib/CIR/CodeGen/CIRGenExprAggregate.cpp
+index 1c0b81049..6d074ea47 100644
+--- a/clang/lib/CIR/CodeGen/CIRGenExprAggregate.cpp
++++ b/clang/lib/CIR/CodeGen/CIRGenExprAggregate.cpp
+@@ -286,9 +286,14 @@ public:
+     case CK_LValueToRValue:
+       // If we're loading from a volatile type, force the destination
+       // into existence.
+-      if (e->getSubExpr()->getType().isVolatileQualified())
+-        cgf.cgm.errorNYI(e->getSourceRange(),
+-                         "AggExprEmitter: volatile lvalue-to-rvalue cast");
++      if (e->getSubExpr()->getType().isVolatileQualified()) {
++        if (!dest.isExternallyDestructed() &&
++            e->getType().isDestructedType() == QualType::DK_nontrivial_c_struct)
++          cgf.cgm.errorNYI(e->getSourceRange(),
++                           "volatile lvalue-to-rvalue cast of a non-trivial C "
++                           "struct");
++        ensureDest(cgf.getLoc(e->getSourceRange()), e->getType());
++      }
+       [[fallthrough]];
+     case CK_NoOp:
+     case CK_UserDefinedConversion:
+diff --git a/clang/test/CIR/CodeGen/volatile-aggregate-copy.c b/clang/test/CIR/CodeGen/volatile-aggregate-copy.c
+new file mode 100644
+index 000000000..57c4f2ed9
+--- /dev/null
++++ b/clang/test/CIR/CodeGen/volatile-aggregate-copy.c
+@@ -0,0 +1,16 @@
++// RUN: %clang_cc1 -triple wasm32-unknown-wasi -fclangir -emit-cir %s -o %t.cir
++// RUN: FileCheck --input-file=%t.cir %s
++
++struct S { int a, b; };
++volatile struct S g;
++
++struct S returned(void) { return g; }
++// CHECK-LABEL: cir.func{{.*}} @returned
++// CHECK:         %[[G:.*]] = cir.get_global @g
++// CHECK:         cir.copy %[[G]] align(4) to %{{.*}} align(4) volatile
++
++void discarded(void) { g; }
++// CHECK-LABEL: cir.func{{.*}} @discarded
++// CHECK:         %[[TMP:.*]] = cir.alloca "agg.tmp.ensured"
++// CHECK:         %[[G:.*]] = cir.get_global @g
++// CHECK:         cir.copy %[[G]] align(4) to %[[TMP]] align(4) volatile

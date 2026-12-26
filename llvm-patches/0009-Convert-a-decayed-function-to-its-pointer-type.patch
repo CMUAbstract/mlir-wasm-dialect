@@ -1,0 +1,44 @@
+Subject: [CIR] Convert a decayed function to its pointer type
+
+A function defined without a prototype has a CIR type with parameters, but the
+expression that names it has the type int (). The arms of a conditional operator
+between two such functions therefore had different CIR types, and creating the
+select asserted.
+
+---
+ clang/lib/CIR/CodeGen/CIRGenExprScalar.cpp   |  3 ++-
+ clang/test/CIR/CodeGen/kr-func-conditional.c | 12 ++++++++++++
+ 2 files changed, 14 insertions(+), 1 deletion(-)
+
+diff --git a/clang/lib/CIR/CodeGen/CIRGenExprScalar.cpp b/clang/lib/CIR/CodeGen/CIRGenExprScalar.cpp
+index ff47cfb8e..c62bfe623 100644
+--- a/clang/lib/CIR/CodeGen/CIRGenExprScalar.cpp
++++ b/clang/lib/CIR/CodeGen/CIRGenExprScalar.cpp
+@@ -3056,7 +3056,8 @@ mlir::Value ScalarExprEmitter::VisitCastExpr(CastExpr *ce) {
+                                    destCIRTy, Visit(subExpr));
+   }
+   case CK_FunctionToPointerDecay:
+-    return cgf.emitLValue(subExpr).getPointer();
++    return builder.createBitcast(cgf.emitLValue(subExpr).getPointer(),
++                                 cgf.convertType(destTy));
+ 
+   case CK_HLSLVectorTruncation: {
+     assert((destTy->isVectorType() || destTy->isBuiltinType()) &&
+diff --git a/clang/test/CIR/CodeGen/kr-func-conditional.c b/clang/test/CIR/CodeGen/kr-func-conditional.c
+new file mode 100644
+index 000000000..dd0e1f61c
+--- /dev/null
++++ b/clang/test/CIR/CodeGen/kr-func-conditional.c
+@@ -0,0 +1,12 @@
++// RUN: %clang_cc1 -std=c17 -triple x86_64-unknown-linux-gnu -Wno-deprecated-non-prototype -fclangir -emit-cir %s -o %t.cir
++// RUN: FileCheck --input-file=%t.cir %s
++
++int two(a, b) int a, b; { return a + b; }
++int one(a) int a; { return a; }
++
++int (*choose(int k))() { return k ? two : one; }
++
++// CHECK-LABEL: cir.func{{.*}} @choose
++// CHECK-DAG:     %[[TWO:.*]] = cir.cast bitcast %{{.*}} : !cir.ptr<!cir.func<(!s32i, !s32i) -> !s32i>> -> !cir.ptr<!cir.func<(...) -> !s32i>>
++// CHECK-DAG:     %[[ONE:.*]] = cir.cast bitcast %{{.*}} : !cir.ptr<!cir.func<(!s32i) -> !s32i>> -> !cir.ptr<!cir.func<(...) -> !s32i>>
++// CHECK:         cir.select if %{{.*}} then %[[TWO]] else %[[ONE]]

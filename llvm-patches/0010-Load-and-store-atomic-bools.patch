@@ -1,0 +1,56 @@
+Subject: [CIR] Load and store atomic bools
+
+Atomic accesses to a bool use the integer it is stored as, but the conversions
+between that integer and !cir.bool were missing.
+
+---
+ clang/lib/CIR/CodeGen/CIRGenAtomic.cpp |  9 +++++++++
+ clang/test/CIR/CodeGen/atomic-bool.c   | 13 +++++++++++++
+ 2 files changed, 22 insertions(+)
+
+diff --git a/clang/lib/CIR/CodeGen/CIRGenAtomic.cpp b/clang/lib/CIR/CodeGen/CIRGenAtomic.cpp
+index 3f88805d7..7820ab4d3 100644
+--- a/clang/lib/CIR/CodeGen/CIRGenAtomic.cpp
++++ b/clang/lib/CIR/CodeGen/CIRGenAtomic.cpp
+@@ -394,6 +394,11 @@ mlir::Value AtomicInfo::convertRValueToInt(RValue rvalue, mlir::Location loc,
+     if (!shouldCastToInt(value.getType(), cmpxchg))
+       return cgf.emitToMemory(value, valueTy);
+ 
++    if (mlir::isa<cir::BoolType>(value.getType()))
++      return cgf.getBuilder().createCast(
++          loc, cir::CastKind::bool_to_int, value,
++          cgf.getBuilder().getUIntNTy(atomicSizeInBits));
++
+     cgf.cgm.errorNYI(
+         loc, "AtomicInfo::convertRValueToInt: cast scalar rvalue to int");
+     return nullptr;
+@@ -430,6 +435,10 @@ RValue AtomicInfo::convertToValueOrAtomic(mlir::Value intVal,
+       return RValue::get(cgf.emitFromMemory(intVal, valueTy));
+     }
+ 
++    if (mlir::isa<cir::BoolType>(valTy))
++      return RValue::get(cgf.getBuilder().createCast(cir::CastKind::int_to_bool,
++                                                     intVal, valTy));
++
+     cgf.cgm.errorNYI("convertToValueOrAtomic: convert through bitcast");
+     return RValue::get(nullptr);
+   }
+diff --git a/clang/test/CIR/CodeGen/atomic-bool.c b/clang/test/CIR/CodeGen/atomic-bool.c
+new file mode 100644
+index 000000000..d10c5a71c
+--- /dev/null
++++ b/clang/test/CIR/CodeGen/atomic-bool.c
+@@ -0,0 +1,13 @@
++// RUN: %clang_cc1 -triple wasm32-unknown-wasi -fclangir -emit-cir %s -o %t.cir
++// RUN: FileCheck --input-file=%t.cir %s
++
++void store(_Atomic _Bool *p, int x) { *p = x; }
++// CHECK-LABEL: cir.func{{.*}} @store
++// CHECK:         %[[NEW:.*]] = cir.cast int_to_bool %{{.*}} : !s32i -> !cir.bool
++// CHECK:         %[[INT:.*]] = cir.cast bool_to_int %[[NEW]] : !cir.bool -> !u8i
++// CHECK:         cir.store {{.*}}atomic(seq_cst) %[[INT]], %{{.*}} : !u8i, !cir.ptr<!u8i>
++
++_Bool load(_Atomic _Bool *p) { return *p; }
++// CHECK-LABEL: cir.func{{.*}} @load
++// CHECK:         %[[INT:.*]] = cir.load {{.*}}atomic(seq_cst) %{{.*}} : !cir.ptr<!u8i>, !u8i
++// CHECK:         cir.cast int_to_bool %[[INT]] : !u8i -> !cir.bool

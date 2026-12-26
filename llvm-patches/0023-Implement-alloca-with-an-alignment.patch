@@ -1,0 +1,85 @@
+Subject: [CIR] Implement alloca with an alignment
+
+__builtin_alloca_with_align takes the alignment as a constant number of bits.
+
+---
+ clang/lib/CIR/CodeGen/CIRGenBuiltin.cpp            | 23 ++++++++++++++--------
+ .../CodeGenBuiltins/builtin-alloca-with-align.c    | 12 +++++++++++
+ 2 files changed, 27 insertions(+), 8 deletions(-)
+
+diff --git a/clang/lib/CIR/CodeGen/CIRGenBuiltin.cpp b/clang/lib/CIR/CodeGen/CIRGenBuiltin.cpp
+index 79cbef84f..d3a98897e 100644
+--- a/clang/lib/CIR/CodeGen/CIRGenBuiltin.cpp
++++ b/clang/lib/CIR/CodeGen/CIRGenBuiltin.cpp
+@@ -686,17 +686,23 @@ static RValue errorBuiltinNYI(CIRGenFunction &cgf, const CallExpr *e,
+ 
+ static RValue emitBuiltinAlloca(CIRGenFunction &cgf, const CallExpr *e,
+                                 unsigned builtinID) {
+-  assert(builtinID == Builtin::BI__builtin_alloca ||
++  bool hasAlignArgument =
++      builtinID == Builtin::BI__builtin_alloca_with_align ||
++      builtinID == Builtin::BI__builtin_alloca_with_align_uninitialized;
++  assert(hasAlignArgument || builtinID == Builtin::BI__builtin_alloca ||
+          builtinID == Builtin::BI__builtin_alloca_uninitialized ||
+          builtinID == Builtin::BIalloca || builtinID == Builtin::BI_alloca);
+ 
+   // Get alloca size input
+   mlir::Value size = cgf.emitScalarExpr(e->getArg(0));
+ 
+-  // The alignment of the alloca should correspond to __BIGGEST_ALIGNMENT__.
+-  const TargetInfo &ti = cgf.getContext().getTargetInfo();
+-  const CharUnits suitableAlignmentInBytes =
+-      cgf.getContext().toCharUnitsFromBits(ti.getSuitableAlign());
++  // Without an argument for it, the alignment of the alloca should correspond
++  // to __BIGGEST_ALIGNMENT__.
++  const ASTContext &astContext = cgf.getContext();
++  const CharUnits alignmentInBytes = astContext.toCharUnitsFromBits(
++      hasAlignArgument
++          ? e->getArg(1)->EvaluateKnownConstInt(astContext).getZExtValue()
++          : astContext.getTargetInfo().getSuitableAlign());
+ 
+   // Emit the alloca op with type `u8 *` to match the semantics of
+   // `llvm.alloca`. We later bitcast the type to `void *` to match the
+@@ -707,10 +713,11 @@ static RValue emitBuiltinAlloca(CIRGenFunction &cgf, const CallExpr *e,
+   CIRGenBuilderTy &builder = cgf.getBuilder();
+   mlir::Value allocaAddr = builder.createAlloca(
+       cgf.getLoc(e->getSourceRange()), builder.getUInt8PtrTy(),
+-      builder.getUInt8Ty(), "bi_alloca", suitableAlignmentInBytes, size);
++      builder.getUInt8Ty(), "bi_alloca", alignmentInBytes, size);
+ 
+   // Initialize the allocated buffer if required.
+-  if (builtinID != Builtin::BI__builtin_alloca_uninitialized) {
++  if (builtinID != Builtin::BI__builtin_alloca_uninitialized &&
++      builtinID != Builtin::BI__builtin_alloca_with_align_uninitialized) {
+     // Initialize the alloca with the given size and alignment according to
+     // the lang opts. Only the trivial non-initialization is supported for
+     // now.
+@@ -2455,9 +2462,9 @@ RValue CIRGenFunction::emitBuiltinExpr(const GlobalDecl &gd, unsigned builtinID,
+   case Builtin::BI_alloca:
+   case Builtin::BI__builtin_alloca_uninitialized:
+   case Builtin::BI__builtin_alloca:
+-    return emitBuiltinAlloca(*this, e, builtinID);
+   case Builtin::BI__builtin_alloca_with_align_uninitialized:
+   case Builtin::BI__builtin_alloca_with_align:
++    return emitBuiltinAlloca(*this, e, builtinID);
+   case Builtin::BI__builtin_infer_alloc_token:
+     return errorBuiltinNYI(*this, e, builtinID);
+   case Builtin::BIbzero:
+diff --git a/clang/test/CIR/CodeGenBuiltins/builtin-alloca-with-align.c b/clang/test/CIR/CodeGenBuiltins/builtin-alloca-with-align.c
+new file mode 100644
+index 000000000..dbe2068f5
+--- /dev/null
++++ b/clang/test/CIR/CodeGenBuiltins/builtin-alloca-with-align.c
+@@ -0,0 +1,12 @@
++// RUN: %clang_cc1 -triple x86_64-unknown-linux-gnu -fclangir -emit-cir %s -o %t.cir
++// RUN: FileCheck --input-file=%t.cir %s
++
++void *f(unsigned long n) { return __builtin_alloca_with_align(n, 1024); }
++// CHECK-LABEL: cir.func{{.*}} @f
++// CHECK:         cir.alloca "bi_alloca" align(128) size(%{{.*}}) : !cir.ptr<!u8i>
++
++void *g(unsigned long n) {
++  return __builtin_alloca_with_align_uninitialized(n, 64);
++}
++// CHECK-LABEL: cir.func{{.*}} @g
++// CHECK:         cir.alloca "bi_alloca" align(8) size(%{{.*}}) : !cir.ptr<!u8i>

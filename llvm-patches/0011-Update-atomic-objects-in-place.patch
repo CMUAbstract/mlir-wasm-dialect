@@ -1,0 +1,486 @@
+Subject: [CIR] Update atomic objects in place
+
+Compound assignment to an atomic object crashed while reporting that it is not
+implemented, and decrementing an atomic bool or pointer was rejected. Follow the
+classic code generator: use cir.atomic.fetch when it computes the same value as
+the promoted arithmetic, and otherwise a loop on cir.atomic.cmpxchg. The loop
+compares the integer representation, so that it terminates for a NaN.
+
+---
+ clang/lib/CIR/CodeGen/CIRGenAtomic.cpp          |  87 ++++++++++++
+ clang/lib/CIR/CodeGen/CIRGenExprScalar.cpp      | 181 +++++++++++++++++-------
+ clang/lib/CIR/CodeGen/CIRGenFunction.h          |  12 ++
+ clang/test/CIR/CodeGen/atomic-compound-assign.c |  42 ++++++
+ clang/test/CIR/CodeGen/atomic-inc-dec-loop.c    |  23 +++
+ clang/test/CIR/CodeGen/enum-bool-nyi.c          |  24 ----
+ 6 files changed, 296 insertions(+), 73 deletions(-)
+
+diff --git a/clang/lib/CIR/CodeGen/CIRGenAtomic.cpp b/clang/lib/CIR/CodeGen/CIRGenAtomic.cpp
+index 7820ab4d3..d01051c37 100644
+--- a/clang/lib/CIR/CodeGen/CIRGenAtomic.cpp
++++ b/clang/lib/CIR/CodeGen/CIRGenAtomic.cpp
+@@ -1807,6 +1807,93 @@ void CIRGenFunction::emitAtomicStore(RValue rvalue, LValue dest,
+   assert(!cir::MissingFeatures::opLoadStoreAtomic());
+ }
+ 
++/// Read a scalar of type \p valueTy out of the integer it is stored as.
++static mlir::Value convertAtomicIntToScalar(CIRGenBuilderTy &builder,
++                                            mlir::Location loc,
++                                            mlir::Value intValue,
++                                            mlir::Type valueTy) {
++  if (mlir::isa<cir::BoolType>(valueTy))
++    return builder.createCast(loc, cir::CastKind::int_to_bool, intValue,
++                              valueTy);
++  if (mlir::isa<cir::PointerType>(valueTy))
++    return builder.createIntToPtr(intValue, valueTy);
++  if (mlir::isa<cir::IntType>(valueTy))
++    return builder.createIntCast(intValue, valueTy);
++  return builder.createBitcast(loc, intValue, valueTy);
++}
++
++/// Inverse of convertAtomicIntToScalar.
++static mlir::Value convertScalarToAtomicInt(CIRGenBuilderTy &builder,
++                                            mlir::Location loc,
++                                            mlir::Value value,
++                                            cir::IntType intTy) {
++  if (mlir::isa<cir::BoolType>(value.getType()))
++    return builder.createCast(loc, cir::CastKind::bool_to_int, value, intTy);
++  if (mlir::isa<cir::PointerType>(value.getType()))
++    return builder.createPtrToInt(value, intTy);
++  if (mlir::isa<cir::IntType>(value.getType()))
++    return builder.createIntCast(value, intTy);
++  return builder.createBitcast(loc, value, intTy);
++}
++
++CIRGenFunction::AtomicUpdateResult CIRGenFunction::emitAtomicReadModifyWrite(
++    LValue lvalue, SourceLocation sourceLoc,
++    llvm::function_ref<mlir::Value(mlir::Value)> update) {
++  mlir::Location loc = getLoc(sourceLoc);
++  AtomicInfo atomics(*this, lvalue, loc);
++  mlir::Type valueCIRTy = convertType(atomics.getValueType());
++
++  if (atomics.shouldUseLibCall() || atomics.hasPadding()) {
++    assert(!cir::MissingFeatures::atomicUseLibCall());
++    cgm.errorNYI(sourceLoc, "emitAtomicReadModifyWrite: atomic lib call");
++    mlir::Value undef = cir::ConstantOp::create(
++        builder, loc, valueCIRTy, cir::PoisonAttr::get(valueCIRTy));
++    return {undef, undef};
++  }
++
++  Address addr = atomics.castToAtomicIntPointer(atomics.getAtomicAddress());
++  auto intTy = mlir::cast<cir::IntType>(addr.getElementType());
++  Address oldIntAddr =
++      createTempAlloca(intTy, addr.getAlignment(), loc, "atomic-update.old");
++  CharUnits valueAlign =
++      getContext().getTypeAlignInChars(atomics.getValueType());
++  Address newValueAddr =
++      createTempAlloca(valueCIRTy, valueAlign, loc, "atomic-update.new");
++
++  cir::LoadOp initial =
++      builder.createLoad(loc, addr, lvalue.isVolatileQualified());
++  initial.setMemOrder(cir::MemOrder::SequentiallyConsistent);
++  decorateOperationWithTBAA(initial, lvalue.getTBAAInfo());
++  builder.createStore(loc, initial, oldIntAddr);
++
++  builder.createDoWhile(
++      loc,
++      /*condBuilder=*/
++      [&](mlir::OpBuilder &, mlir::Location loc) {
++        mlir::Value expected = builder.createLoad(loc, oldIntAddr);
++        mlir::Value newValue = update(
++            convertAtomicIntToScalar(builder, loc, expected, valueCIRTy));
++        builder.createStore(loc, newValue, newValueAddr);
++        auto cmpxchg = cir::AtomicCmpXchgOp::create(
++            builder, loc, intTy, builder.getBoolTy(), addr.getPointer(),
++            expected, convertScalarToAtomicInt(builder, loc, newValue, intTy),
++            cir::MemOrder::SequentiallyConsistent,
++            cir::MemOrder::SequentiallyConsistent, cir::SyncScopeKind::System,
++            builder.getAlignmentAttr(addr.getAlignment()), /*weak=*/false,
++            lvalue.isVolatileQualified());
++        // On success, the observed value is the expected one, so the store
++        // does not change the old value.
++        builder.createStore(loc, cmpxchg.getOld(), oldIntAddr);
++        builder.createCondition(builder.createNot(cmpxchg.getSuccess()));
++      },
++      /*bodyBuilder=*/
++      [&](mlir::OpBuilder &, mlir::Location loc) { builder.createYield(loc); });
++
++  mlir::Value oldInt = builder.createLoad(loc, oldIntAddr);
++  return {convertAtomicIntToScalar(builder, loc, oldInt, valueCIRTy),
++          builder.createLoad(loc, newValueAddr)};
++}
++
+ void CIRGenFunction::emitAtomicInit(Expr *init, LValue dest) {
+   AtomicInfo atomics(*this, dest, getLoc(init->getSourceRange()));
+ 
+diff --git a/clang/lib/CIR/CodeGen/CIRGenExprScalar.cpp b/clang/lib/CIR/CodeGen/CIRGenExprScalar.cpp
+index c62bfe623..def1b851a 100644
+--- a/clang/lib/CIR/CodeGen/CIRGenExprScalar.cpp
++++ b/clang/lib/CIR/CodeGen/CIRGenExprScalar.cpp
+@@ -638,6 +638,26 @@ public:
+ 
+   mlir::Value emitFixedPointIncDec(const UnaryOperator *e, mlir::Value value,
+                                    QualType type);
++
++  mlir::Value emitPointerIncDec(const UnaryOperator *e, mlir::Value pointer,
++                                QualType pointeeType) {
++    mlir::Location loc = cgf.getLoc(e->getSourceRange());
++    mlir::Value stride;
++    if (const VariableArrayType *vla =
++            cgf.getContext().getAsVariableArrayType(pointeeType)) {
++      stride = cgf.getVLASize(vla).numElts;
++      if (!e->isIncrementOp())
++        stride = builder.createNeg(loc, stride, /*nsw=*/true);
++    } else {
++      stride = builder.getSInt32(e->isIncrementOp() ? 1 : -1, loc);
++    }
++    assert(!cir::MissingFeatures::emitCheckedInBoundsGEP());
++    return builder.createPtrStride(
++        loc, pointer, stride,
++        cgf.getPtrOffsetFlags(pointer, /*signedIndices=*/false,
++                              !e->isIncrementOp()));
++  }
++
+   mlir::Value emitScalarPrePostIncDec(const UnaryOperator *e, LValue lv) {
+     assert(!cir::MissingFeatures::openMPLastprivateConditional());
+ 
+@@ -678,14 +698,22 @@ public:
+                                   builder.getBoolTy());
+       }
+ 
+-      // Decrement of a bool-like value is not implemented yet.
+-      // See https://github.com/llvm/llvm-project/issues/247673.
++      // bool-- -> bool = ((int)bool - 1 != 0), which inverts the value.
+       if (!isInc && valType->hasBooleanConversionSemantics()) {
+-        cgf.cgm.errorNYI(e->getSourceRange(),
+-                         "atomic decrement of a bool-like value");
+-        // Return a well-typed value so that callers which store the result do
+-        // not dereference a null mlir::Value after the diagnostic.
+-        return builder.getFalse(loc);
++        CIRGenFunction::AtomicUpdateResult update =
++            cgf.emitAtomicReadModifyWrite(
++                lv, e->getExprLoc(),
++                [&](mlir::Value old) { return builder.createNot(loc, old); });
++        return isPre ? update.newValue : update.oldValue;
++      }
++
++      if (const PointerType *ptrTy = valType->getAs<PointerType>()) {
++        CIRGenFunction::AtomicUpdateResult update =
++            cgf.emitAtomicReadModifyWrite(
++                lv, e->getExprLoc(), [&](mlir::Value old) {
++                  return emitPointerIncDec(e, old, ptrTy->getPointeeType());
++                });
++        return isPre ? update.newValue : update.oldValue;
+       }
+ 
+       // Special case for atomic increment / decrement on integers, emit
+@@ -796,29 +824,7 @@ public:
+         value = emitIntIncOrDec(e, input, /*nsw=*/false);
+       }
+     } else if (const PointerType *ptr = type->getAs<PointerType>()) {
+-      QualType type = ptr->getPointeeType();
+-      if (const VariableArrayType *vla =
+-              cgf.getContext().getAsVariableArrayType(type)) {
+-        mlir::Location loc = cgf.getLoc(e->getSourceRange());
+-        mlir::Value numElts = cgf.getVLASize(vla).numElts;
+-        if (!e->isIncrementOp())
+-          numElts = cgf.getBuilder().createNeg(loc, numElts, /*nsw=*/true);
+-        assert(!cir::MissingFeatures::emitCheckedInBoundsGEP());
+-        value = cgf.getBuilder().createPtrStride(
+-            loc, value, numElts,
+-            cgf.getPtrOffsetFlags(value, /*signedIndices=*/false,
+-                                  !e->isIncrementOp()));
+-      } else {
+-        // For everything else, we can just do a simple increment.
+-        mlir::Location loc = cgf.getLoc(e->getSourceRange());
+-        int amount = e->isIncrementOp() ? 1 : -1;
+-        mlir::Value amt = builder.getSInt32(amount, loc);
+-        assert(!cir::MissingFeatures::emitCheckedInBoundsGEP());
+-        value = builder.createPtrStride(
+-            loc, value, amt,
+-            cgf.getPtrOffsetFlags(value, /*signedIndices=*/false,
+-                                  !e->isIncrementOp()));
+-      }
++      value = emitPointerIncDec(e, value, ptr->getPointeeType());
+     } else if (type->isVectorType()) {
+       if (type->hasIntegerRepresentation()) {
+         value = emitIntIncOrDec(e, input, /*nsw=*/false);
+@@ -1246,6 +1252,9 @@ public:
+ 
+   mlir::Value emitFixedPointBinOp(const BinOpInfo &ops);
+ 
++  mlir::Value tryEmitAtomicFetchAssign(const CompoundAssignOperator *e,
++                                       const BinOpInfo &opInfo, LValue lhsLV,
++                                       QualType rhsTy, QualType valueTy);
+   LValue emitCompoundAssignLValue(
+       const CompoundAssignOperator *e,
+       mlir::Value (ScalarExprEmitter::*f)(const BinOpInfo &),
+@@ -1748,6 +1757,65 @@ public:
+   }
+ };
+ 
++/// Emit a compound assignment to an atomic object as a single
++/// cir.atomic.fetch, and return the new value. Returns null if the operation
++/// has no such form or would compute something else than the promoted
++/// arithmetic.
++mlir::Value ScalarExprEmitter::tryEmitAtomicFetchAssign(
++    const CompoundAssignOperator *e, const BinOpInfo &opInfo, LValue lhsLV,
++    QualType rhsTy, QualType valueTy) {
++  mlir::Type cirTy = cgf.convertType(valueTy);
++  QualType computationTy = e->getComputationResultType();
++  bool isFloating = valueTy->isRealFloatingType();
++  if (isFloating) {
++    // Floating-point atomic operations cannot model constrained FP semantics.
++    if (opInfo.fpFeatures.isFPConstrained() ||
++        !cgf.getContext().hasSameUnqualifiedType(valueTy, computationTy) ||
++        !llvm::has_single_bit(
++            mlir::cast<cir::FPTypeInterface>(cirTy).getWidth()))
++      return {};
++  } else if (!valueTy->isIntegerType() || valueTy->isBitIntType() ||
++             valueTy->hasBooleanConversionSemantics() ||
++             !computationTy->isIntegerType() ||
++             (valueTy->isUnsignedIntegerType() &&
++              cgf.sanOpts.has(SanitizerKind::UnsignedIntegerOverflow)) ||
++             cgf.getLangOpts().getSignedOverflowBehavior() ==
++                 LangOptions::SOB_Trapping) {
++    return {};
++  }
++
++  cir::AtomicFetchKind kind;
++  switch (opInfo.opcode) {
++  case BO_AddAssign:
++    kind = cir::AtomicFetchKind::Add;
++    break;
++  case BO_SubAssign:
++    kind = cir::AtomicFetchKind::Sub;
++    break;
++  case BO_AndAssign:
++    kind = cir::AtomicFetchKind::And;
++    break;
++  case BO_OrAssign:
++    kind = cir::AtomicFetchKind::Or;
++    break;
++  case BO_XorAssign:
++    kind = cir::AtomicFetchKind::Xor;
++    break;
++  default:
++    return {};
++  }
++
++  mlir::Value amount =
++      emitScalarConversion(opInfo.rhs, rhsTy, valueTy, e->getExprLoc());
++  return cir::AtomicFetchOp::create(
++             builder, cgf.getLoc(e->getSourceRange()), lhsLV.getPointer(),
++             amount, kind, cir::MemOrder::SequentiallyConsistent,
++             cir::SyncScopeKind::System,
++             builder.getAlignmentAttr(lhsLV.getAlignment()),
++             lhsLV.isVolatileQualified(), /*fetch_first=*/false)
++      ->getResult(0);
++}
++
+ LValue ScalarExprEmitter::emitCompoundAssignLValue(
+     const CompoundAssignOperator *e,
+     mlir::Value (ScalarExprEmitter::*func)(const BinOpInfo &),
+@@ -1785,29 +1853,43 @@ LValue ScalarExprEmitter::emitCompoundAssignLValue(
+   // Load/convert the LHS
+   LValue lhsLV = cgf.emitLValue(e->getLHS());
+ 
+-  if (lhsTy->getAs<AtomicType>()) {
+-    cgf.cgm.errorNYI(result.getLoc(), "atomic lvalue assign");
+-    return LValue();
+-  }
+-
+-  opInfo.lhs = emitLoadOfLValue(lhsLV, e->getExprLoc());
+-
+   CIRGenFunction::CIRGenFPOptionsRAII fpOptsRAII(cgf, opInfo.fpFeatures);
+   CIRGenFunction::SourceLocRAIIObject sourceloc{cgf, e->getSourceRange()};
+   SourceLocation loc = e->getExprLoc();
+-  if (!promotionTypeLHS.isNull())
+-    opInfo.lhs = emitScalarConversion(opInfo.lhs, lhsTy, promotionTypeLHS, loc);
+-  else
+-    opInfo.lhs = emitScalarConversion(opInfo.lhs, lhsTy,
+-                                      e->getComputationLHSType(), loc);
+ 
+-  // Expand the binary operator.
+-  result = (this->*func)(opInfo);
++  auto computeNewValue = [&](mlir::Value oldValue, QualType valueTy) {
++    if (!promotionTypeLHS.isNull())
++      opInfo.lhs =
++          emitScalarConversion(oldValue, valueTy, promotionTypeLHS, loc);
++    else
++      opInfo.lhs = emitScalarConversion(oldValue, valueTy,
++                                        e->getComputationLHSType(), loc);
++
++    // Expand the binary operator.
++    mlir::Value newValue = (this->*func)(opInfo);
+ 
+-  // Convert the result back to the LHS type,
+-  // potentially with Implicit Conversion sanitizer check.
+-  result = emitScalarConversion(result, promotionTypeCR, lhsTy, loc,
++    // Convert the result back to the LHS type,
++    // potentially with Implicit Conversion sanitizer check.
++    return emitScalarConversion(newValue, promotionTypeCR, valueTy, loc,
+                                 ScalarConversionOpts(cgf.sanOpts));
++  };
++
++  if (const AtomicType *atomicTy = lhsTy->getAs<AtomicType>()) {
++    QualType valueTy = atomicTy->getValueType();
++    QualType rhsTy =
++        promotionTypeRHS.isNull() ? e->getRHS()->getType() : promotionTypeRHS;
++    result = tryEmitAtomicFetchAssign(e, opInfo, lhsLV, rhsTy, valueTy);
++    if (!result)
++      result = cgf.emitAtomicReadModifyWrite(lhsLV, loc,
++                                             [&](mlir::Value oldValue) {
++                                               return computeNewValue(oldValue,
++                                                                      valueTy);
++                                             })
++                   .newValue;
++    return lhsLV;
++  }
++
++  result = computeNewValue(emitLoadOfLValue(lhsLV, e->getExprLoc()), lhsTy);
+ 
+   // Store the result value into the LHS lvalue. Bit-fields are handled
+   // specially because the result is altered by the store, i.e., [C99 6.5.16p1]
+@@ -2135,8 +2217,9 @@ mlir::Value CIRGenFunction::emitPointerArithmetic(
+ 
+   assert(!cir::MissingFeatures::sanitizers());
+ 
+-  const PointerType *pointerType =
+-      pointerOperand->getType()->getAs<PointerType>();
++  const PointerType *pointerType = pointerOperand->getType()
++                                       .getAtomicUnqualifiedType()
++                                       ->getAs<PointerType>();
+   if (!pointerType) {
+     cgm.errorNYI("Objective-C:pointer arithmetic with non-pointer type");
+     return nullptr;
+diff --git a/clang/lib/CIR/CodeGen/CIRGenFunction.h b/clang/lib/CIR/CodeGen/CIRGenFunction.h
+index 68672feb0..792775110 100644
+--- a/clang/lib/CIR/CodeGen/CIRGenFunction.h
++++ b/clang/lib/CIR/CodeGen/CIRGenFunction.h
+@@ -2018,6 +2018,18 @@ public:
+   void emitAtomicStore(RValue rvalue, LValue dest, cir::MemOrder order,
+                        bool isVolatile, bool isInit);
+ 
++  /// The value of an atomic object before and after an update.
++  struct AtomicUpdateResult {
++    mlir::Value oldValue;
++    mlir::Value newValue;
++  };
++
++  /// Atomically replace the scalar in \p lvalue by the result of \p update on
++  /// its value, retrying until no other thread wrote it in the meantime.
++  AtomicUpdateResult emitAtomicReadModifyWrite(
++      LValue lvalue, SourceLocation loc,
++      llvm::function_ref<mlir::Value(mlir::Value)> update);
++
+   /// An emitted atomic order or scope value with optional constant evaluation.
+   struct EmittedOrderOrScope {
+     mlir::Value value;
+diff --git a/clang/test/CIR/CodeGen/atomic-compound-assign.c b/clang/test/CIR/CodeGen/atomic-compound-assign.c
+new file mode 100644
+index 000000000..29980bf2c
+--- /dev/null
++++ b/clang/test/CIR/CodeGen/atomic-compound-assign.c
+@@ -0,0 +1,42 @@
++// RUN: %clang_cc1 -triple wasm32-unknown-wasi -fclangir -emit-cir %s -o %t.cir
++// RUN: FileCheck --input-file=%t.cir %s
++
++void add(_Atomic int *p, long long x) { *p += x; }
++// CHECK-LABEL: cir.func{{.*}} @add
++// CHECK:         %[[AMOUNT:.*]] = cir.cast integral %{{.*}} : !s64i -> !s32i
++// CHECK:         cir.atomic.fetch add seq_cst syncscope(system) %{{.*}}, %[[AMOUNT]] align(4) : (!cir.ptr<!s32i>, !s32i) -> !s32i
++
++float sub(_Atomic float *p, float x) { return *p -= x; }
++// CHECK-LABEL: cir.func{{.*}} @sub
++// CHECK:         cir.atomic.fetch sub seq_cst {{.*}} : (!cir.ptr<!cir.float>, !cir.float) -> !cir.float
++
++void multiply(_Atomic short *p, int x) { *p *= x; }
++// CHECK-LABEL: cir.func{{.*}} @multiply
++// CHECK:         %[[X:.*]] = cir.load align(4) %{{.*}} : !cir.ptr<!s32i>, !s32i
++// CHECK:         %[[PTR:.*]] = cir.load deref align(4) %{{.*}} : !cir.ptr<!cir.ptr<!s16i>>, !cir.ptr<!s16i>
++// CHECK:         %[[FIRST:.*]] = cir.load {{.*}}atomic(seq_cst) %[[PTR]] : !cir.ptr<!s16i>, !s16i
++// CHECK:         cir.store {{.*}}%[[FIRST]], %[[OLD:.*]] : !s16i, !cir.ptr<!s16i>
++// CHECK:         cir.do {
++// CHECK-NEXT:      cir.yield
++// CHECK-NEXT:    } while {
++// CHECK:           %[[EXPECTED:.*]] = cir.load {{.*}}%[[OLD]] : !cir.ptr<!s16i>, !s16i
++// CHECK:           %[[WIDE:.*]] = cir.cast integral %[[EXPECTED]] : !s16i -> !s32i
++// CHECK:           %[[PRODUCT:.*]] = cir.mul nsw %[[WIDE]], %[[X]] : !s32i
++// CHECK:           %[[NEW:.*]] = cir.cast integral %[[PRODUCT]] : !s32i -> !s16i
++// CHECK:           %[[OBSERVED:.*]], %[[SUCCESS:.*]] = cir.atomic.cmpxchg success(seq_cst) failure(seq_cst) syncscope(system) %[[PTR]], %[[EXPECTED]], %[[NEW]]
++// CHECK:           cir.store {{.*}}%[[OBSERVED]], %[[OLD]] : !s16i, !cir.ptr<!s16i>
++// CHECK:           %[[FAILED:.*]] = cir.not %[[SUCCESS]] : !cir.bool
++// CHECK:           cir.condition(%[[FAILED]])
++
++void add_double(_Atomic float *p, double x) { *p += x; }
++// CHECK-LABEL: cir.func{{.*}} @add_double
++// CHECK:         cir.atomic.cmpxchg {{.*}} : (!cir.ptr<!u32i>, !u32i, !u32i) -> (!u32i, !cir.bool)
++
++void toggle(_Atomic _Bool *p) { *p ^= 1; }
++// CHECK-LABEL: cir.func{{.*}} @toggle
++// CHECK:         cir.atomic.cmpxchg {{.*}} : (!cir.ptr<!u8i>, !u8i, !u8i) -> (!u8i, !cir.bool)
++
++void advance(_Atomic(int *) *p) { (*p)++; }
++// CHECK-LABEL: cir.func{{.*}} @advance
++// CHECK:         cir.ptr_stride
++// CHECK:         cir.atomic.cmpxchg {{.*}} : (!cir.ptr<!u32i>, !u32i, !u32i) -> (!u32i, !cir.bool)
+diff --git a/clang/test/CIR/CodeGen/atomic-inc-dec-loop.c b/clang/test/CIR/CodeGen/atomic-inc-dec-loop.c
+new file mode 100644
+index 000000000..8842e2057
+--- /dev/null
++++ b/clang/test/CIR/CodeGen/atomic-inc-dec-loop.c
+@@ -0,0 +1,23 @@
++// RUN: %clang_cc1 -std=c23 -triple wasm32-unknown-wasi -fclangir -emit-cir %s -o %t.cir
++// RUN: FileCheck --input-file=%t.cir %s
++
++_Bool decrement_bool(_Atomic _Bool *p) { return (*p)--; }
++// CHECK-LABEL: cir.func{{.*}} @decrement_bool
++// CHECK:         } while {
++// CHECK:           %[[OLD:.*]] = cir.cast int_to_bool %{{.*}} : !u8i -> !cir.bool
++// CHECK:           cir.not %[[OLD]] : !cir.bool
++// CHECK:           cir.atomic.cmpxchg
++
++int *increment_pointer(_Atomic(int *) *p) { return ++*p; }
++// CHECK-LABEL: cir.func{{.*}} @increment_pointer
++// CHECK:         } while {
++// CHECK:           cir.ptr_stride
++// CHECK:           cir.atomic.cmpxchg
++
++enum E : bool { Zero, One };
++
++enum E decrement_bool_enum(_Atomic(enum E) *p) { return --*p; }
++// CHECK-LABEL: cir.func{{.*}} @decrement_bool_enum
++// CHECK:         } while {
++// CHECK:           cir.not %{{.*}} : !cir.bool
++// CHECK:           cir.atomic.cmpxchg
+diff --git a/clang/test/CIR/CodeGen/enum-bool-nyi.c b/clang/test/CIR/CodeGen/enum-bool-nyi.c
+deleted file mode 100644
+index 78ba338b0..000000000
+--- a/clang/test/CIR/CodeGen/enum-bool-nyi.c
++++ /dev/null
+@@ -1,24 +0,0 @@
+-// Atomic decrement of a bool-like value is not lowered yet: it must report an
+-// NYI diagnostic instead of building an atomic operation whose operand
+-// constraint excludes !cir.bool. The proper lowering is tracked in
+-// https://github.com/llvm/llvm-project/issues/247673.
+-
+-enum E : bool { Zero, One };
+-
+-// RUN: %clang_cc1 -triple x86_64-unknown-linux-gnu -std=c23 -fclangir -emit-cir -DPRE %s -verify -o /dev/null
+-// RUN: %clang_cc1 -triple x86_64-unknown-linux-gnu -std=c23 -fclangir -emit-cir -DPOST %s -verify -o /dev/null
+-// RUN: %clang_cc1 -triple x86_64-unknown-linux-gnu -std=c23 -fclangir -emit-cir -DASSIGN %s -verify -o /dev/null
+-
+-#ifdef PRE
+-void pre(_Atomic(enum E) *p) { --*p; } // expected-error {{atomic decrement of a bool-like value}}
+-#endif
+-
+-#ifdef POST
+-void post(_Atomic(_Bool) *p) { (*p)--; } // expected-error {{atomic decrement of a bool-like value}}
+-#endif
+-
+-#ifdef ASSIGN
+-// The rejected decrement's result still flows into a store; codegen must not
+-// crash (dereference a null mlir::Value) after the diagnostic.
+-void assign(_Atomic(enum E) *p) { enum E x; x = (*p)--; } // expected-error {{atomic decrement of a bool-like value}}
+-#endif
