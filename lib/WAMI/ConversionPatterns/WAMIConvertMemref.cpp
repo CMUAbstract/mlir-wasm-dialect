@@ -200,9 +200,10 @@ struct GlobalOpLowering : public OpConversionPattern<memref::GlobalOp> {
               [](const APInt &index) { return index.isSignedIntN(32); }))
         return rewriter.notifyMatchFailure(
             op, "index constant exceeds 32-bit range");
-      initialValue = denseIndices.mapValues(
-          rewriter.getI32Type(),
-          [](const APInt &index) { return index.trunc(32); });
+      initialValue =
+          denseIndices.mapValues(rewriter.getI32Type(), [](const APInt &index) {
+            return index.trunc(32);
+          });
     }
     DataOp::create(rewriter, loc, rewriter.getStringAttr(symName + "_data"),
                    initialValue, baseAddress,
