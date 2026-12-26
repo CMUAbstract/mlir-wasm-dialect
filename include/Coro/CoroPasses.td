@@ -57,6 +57,10 @@ def CoroToWAMI : Pass<"coro-to-wami", "ModuleOp"> {
     runtime slots (continuation + state), one per coro.spawn call site, so
     resume can continue from a paused continuation rather than rematerializing
     a fresh one.
+
+    A call site that spawns again returns the same handle and replaces its
+    previous coroutine, even a suspended one. Programs that keep several
+    coroutines alive at once must spawn each of them from its own call site.
   }];
   let dependentDialects = [
     "wasmssa::WasmSSADialect",
