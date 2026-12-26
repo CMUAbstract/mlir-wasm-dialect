@@ -17,6 +17,7 @@
 #include "Preparation/LabelAddresses.h"
 #include "Preparation/LanewiseOperations.h"
 #include "Preparation/LoopCarriedAggregates.h"
+#include "Preparation/OverflowChecks.h"
 #include "WAMI/WAMIDialect.h"
 
 #include "mlir/Dialect/Arith/IR/Arith.h"
@@ -113,6 +114,7 @@ struct ConvertCIRToCore final : impl::ConvertCIRToCoreBase<ConvertCIRToCore> {
   void runOnOperation() override {
     ModuleOp module = getOperation();
     lowerLabelAddresses(module);
+    legalizeOverflowChecks(module);
     eraseUnreachableBlocksOfFunctions(module);
 
     ConversionContext context(module);
