@@ -1,5 +1,4 @@
-//===- WAMIConvertMemref.cpp - MemRef to WasmSSA/WAMI conversion --*- C++
-//-*-===//
+//===- WAMIConvertMemref.cpp - MemRef to WasmSSA/WAMI conversion ----------===//
 //
 // This file is licensed under the Apache License v2.0 with LLVM Exceptions.
 // See https://llvm.org/LICENSE.txt for license information.
@@ -13,221 +12,149 @@
 //===----------------------------------------------------------------------===//
 
 #include "WAMIConvertMemref.h"
+#include "WAMIConversionUtils.h"
 
 #include "WAMI/WAMIOps.h"
 #include "mlir/Dialect/Arith/IR/Arith.h"
 #include "mlir/Dialect/MemRef/IR/MemRef.h"
 #include "mlir/Dialect/WasmSSA/IR/WasmSSA.h"
-#include "mlir/IR/BuiltinOps.h"
 #include "mlir/IR/SymbolTable.h"
+#include "llvm/Support/MathExtras.h"
 
 namespace mlir::wami {
 
-//===----------------------------------------------------------------------===//
-// Helper Functions
-//===----------------------------------------------------------------------===//
+/// WebAssembly toolchains conventionally leave the first 1KB of linear memory
+/// unused.
+static constexpr uint32_t kFirstDataAddress = 1024;
 
-int64_t computeMemRefSize(MemRefType memRefType, int64_t alignment) {
-  auto shape = memRefType.getShape();
-
-  // Compute the total number of elements
-  int64_t totalElements = 1;
-  for (int64_t dimSize : shape) {
-    if (ShapedType::isDynamic(dimSize))
-      return -1; // Dynamic size
-    totalElements *= dimSize;
-  }
-
-  // Determine the size of each element
-  Type elementType = memRefType.getElementType();
-  int64_t elementSize = 0;
-  if (elementType.isIntOrFloat())
-    elementSize = elementType.getIntOrFloatBitWidth() / 8;
-  else
-    return -1; // Unsupported element type
-
-  // Calculate the total memory size
-  int64_t totalMemorySize = totalElements * elementSize;
-
-  // Adjust for alignment
-  int64_t alignedMemorySize =
-      ((totalMemorySize + alignment - 1) / alignment) * alignment;
-
-  return alignedMemorySize;
+static int64_t elementSizeInBytes(Type elementType) {
+  return elementType.getIntOrFloatBitWidth() / 8;
 }
 
-/// Ensure a wasmssa.import_func exists for a runtime function.
-/// Inserts a declaration at the module top if no symbol with the same name
-/// currently exists.
+/// Returns the size of \p memRefType rounded up to \p alignment, or nullopt
+/// if it has a dynamic shape or its elements are neither integers nor floats.
+static std::optional<int64_t> staticSizeInBytes(MemRefType memRefType,
+                                                int64_t alignment) {
+  Type elementType = memRefType.getElementType();
+  if (!memRefType.hasStaticShape() || !elementType.isIntOrFloat())
+    return std::nullopt;
+  return llvm::alignTo(
+      memRefType.getNumElements() * elementSizeInBytes(elementType), alignment);
+}
+
+/// Name of the wasmssa.global holding the address of a memref.global.
+static std::string baseAddressGlobalName(StringRef memrefGlobalName) {
+  return (memrefGlobalName + "_base").str();
+}
+
+/// Declares the runtime function \p symName as a wasmssa.import_func at the
+/// top of the module unless a symbol with that name already exists.
 static void ensureRuntimeImport(Operation *anchor,
                                 ConversionPatternRewriter &rewriter,
                                 StringRef symName, FunctionType type) {
   auto module = anchor->getParentOfType<ModuleOp>();
-  if (!module)
-    return;
-
+  assert(module && "conversion runs on a ModuleOp");
   if (SymbolTable::lookupSymbolIn(module, symName))
     return;
 
   OpBuilder::InsertionGuard guard(rewriter);
   rewriter.setInsertionPointToStart(module.getBody());
-  wasmssa::FuncImportOp::create(rewriter, anchor->getLoc(), symName, "env",
-                                symName, type);
+  wasmssa::FuncImportOp::create(rewriter, anchor->getLoc(), symName,
+                                kDefaultImportModule, symName, type);
 }
 
-//===----------------------------------------------------------------------===//
-// BaseAddressAnalysis Implementation
-//===----------------------------------------------------------------------===//
-
-WAMIBaseAddressAnalysis::WAMIBaseAddressAnalysis(ModuleOp &moduleOp) {
-  // Start from 1024 - this is the WebAssembly convention to skip the first 1KB
-  uint32_t baseAddress = 1024;
-
-  moduleOp.walk([this, &baseAddress](memref::GlobalOp op) {
-    auto symName = op.getSymName().str();
-
-    // Get alignment requirement for this global
+WAMIBaseAddressAnalysis::WAMIBaseAddressAnalysis(ModuleOp moduleOp) {
+  uint32_t baseAddress = kFirstDataAddress;
+  moduleOp.walk([&](memref::GlobalOp op) {
     int64_t alignment = op.getAlignment().value_or(1);
+    if (alignment > 1)
+      baseAddress = llvm::alignTo(baseAddress, alignment);
+    baseAddresses.try_emplace(op.getSymName(), baseAddress);
 
-    // Align the base address to the required alignment boundary
-    // Formula: alignedAddr = ((addr + alignment - 1) / alignment) * alignment
-    if (alignment > 1) {
-      baseAddress = ((baseAddress + alignment - 1) / alignment) * alignment;
-    }
-
-    // Assign the aligned address to this global
-    baseAddressMap.emplace(symName, baseAddress);
-
-    // Compute size and advance to next position
-    int64_t size = computeMemRefSize(op.getType(), alignment);
-    if (size > 0)
-      baseAddress += size;
+    std::optional<int64_t> size = staticSizeInBytes(op.getType(), alignment);
+    if (size && *size > 0)
+      baseAddress += *size;
   });
 }
 
-uint32_t
-WAMIBaseAddressAnalysis::getBaseAddress(const std::string &globalOpName) const {
-  auto it = baseAddressMap.find(globalOpName);
-  if (it != baseAddressMap.end())
-    return it->second;
-  return 0;
+/// Returns the value of \p index if it is an integer arith.constant, possibly
+/// behind an unrealized_conversion_cast: applyPartialConversion does not
+/// materialize converted constants, so type-converted constant indices appear
+/// as unrealized_conversion_cast(arith.constant).
+static std::optional<int64_t> getConstantIndexValue(Value index) {
+  if (auto castOp = index.getDefiningOp<UnrealizedConversionCastOp>();
+      castOp && castOp.getNumOperands() == 1)
+    index = castOp.getOperand(0);
+  auto constOp = index.getDefiningOp<arith::ConstantOp>();
+  if (!constOp)
+    return std::nullopt;
+  auto intAttr = dyn_cast<IntegerAttr>(constOp.getValue());
+  if (!intAttr)
+    return std::nullopt;
+  return intAttr.getValue().getSExtValue();
+}
+
+/// Computes the i32 linear-memory address of the element of \p memRefType at
+/// \p indices:
+///   base + offset * elementSize + sum(indices[i] * strides[i] * elementSize)
+///
+/// Address arithmetic uses arith ops (not wasmssa ops) so that MLIR's
+/// standard CSE and LICM passes can optimize them before final lowering.
+static FailureOr<Value>
+computeElementAddress(Operation *op, Value base, MemRefType memRefType,
+                      ValueRange indices, ConversionPatternRewriter &rewriter) {
+  Location loc = op->getLoc();
+  SmallVector<int64_t, 4> strides;
+  int64_t offset;
+  if (failed(memRefType.getStridesAndOffset(strides, offset)))
+    return rewriter.notifyMatchFailure(
+        op, "Cannot compute strides and offset for the given MemRefType.");
+  if (ShapedType::isDynamic(offset))
+    return rewriter.notifyMatchFailure(
+        op, "Cannot handle dynamic offset in the MemRefType.");
+
+  Type elementType = memRefType.getElementType();
+  Value address = base;
+  if (offset != 0) {
+    Value byteOffset = arith::ConstantOp::create(
+        rewriter, loc,
+        rewriter.getI32IntegerAttr(offset * elementSizeInBytes(elementType)));
+    address = arith::AddIOp::create(rewriter, loc, address, byteOffset);
+  }
+
+  for (auto [index, stride] : llvm::zip(indices, strides)) {
+    if (ShapedType::isDynamic(stride))
+      return rewriter.notifyMatchFailure(
+          op, "Cannot handle dynamic strides in the MemRefType.");
+
+    int64_t byteStride = stride * elementSizeInBytes(elementType);
+    Value byteStrideConst = arith::ConstantOp::create(
+        rewriter, loc, rewriter.getI32IntegerAttr(byteStride));
+
+    Value indexOffset;
+    if (std::optional<int64_t> constIndex = getConstantIndexValue(index)) {
+      indexOffset = arith::ConstantOp::create(
+          rewriter, loc, rewriter.getI32IntegerAttr(*constIndex * byteStride));
+    } else {
+      Value i32Index = index;
+      if (!index.getType().isInteger(32))
+        i32Index = arith::TruncIOp::create(rewriter, loc, rewriter.getI32Type(),
+                                           index);
+      indexOffset =
+          arith::MulIOp::create(rewriter, loc, i32Index, byteStrideConst);
+    }
+    address = arith::AddIOp::create(rewriter, loc, address, indexOffset);
+  }
+
+  return address;
 }
 
 namespace {
 
-//===----------------------------------------------------------------------===//
-// Pointer Computation Helper
-//===----------------------------------------------------------------------===//
-
-/// Generates WebAssembly-style pointer computation for memref access.
-/// Returns the computed i32 address for the given memref base and indices.
-std::pair<LogicalResult, Value> generatePointerComputation(
-    Operation *op, Value base, MemRefType memRefType, ValueRange indices,
-    const TypeConverter *typeConverter, ConversionPatternRewriter &rewriter) {
-  Location loc = op->getLoc();
-
-  // Get strides and offset for the memref layout
-  SmallVector<int64_t, 4> strides;
-  int64_t offset;
-  if (failed(memRefType.getStridesAndOffset(strides, offset))) {
-    return std::make_pair(
-        rewriter.notifyMatchFailure(
-            op, "Cannot compute strides and offset for the given MemRefType."),
-        Value());
-  }
-
-  // Start with the base address (already i32)
-  Value result = base;
-
-  // Add the base offset if non-zero
-  // Address = base + offset * elementSize + sum(indices[i] * strides[i] *
-  // elementSize)
-  //
-  // Address arithmetic uses arith ops (not wasmssa ops) so that MLIR's
-  // standard CSE and LICM passes can optimize them before final lowering.
-  if (!ShapedType::isDynamic(offset) && offset != 0) {
-    Type memRefElementType = memRefType.getElementType();
-    int64_t elementSize = memRefElementType.getIntOrFloatBitWidth() / 8;
-    int64_t byteOffset = offset * elementSize;
-    Value offsetConst = arith::ConstantOp::create(
-        rewriter, loc, rewriter.getI32IntegerAttr(byteOffset));
-    result = arith::AddIOp::create(rewriter, loc, result, offsetConst);
-  } else if (ShapedType::isDynamic(offset)) {
-    return std::make_pair(
-        rewriter.notifyMatchFailure(
-            op, "Cannot handle dynamic offset in the MemRefType."),
-        Value());
-  }
-
-  // Compute: base + offset * elementSize + sum(indices[i] * strides[i] *
-  // elementSize)
-  for (int64_t i = 0; i < memRefType.getRank(); i++) {
-    if (ShapedType::isDynamic(strides[i])) {
-      return std::make_pair(
-          rewriter.notifyMatchFailure(
-              op, "Cannot handle dynamic strides in the MemRefType."),
-          Value());
-    }
-
-    Type memRefElementType = memRefType.getElementType();
-    int64_t elementSize = memRefElementType.getIntOrFloatBitWidth() / 8;
-
-    // Create constants for stride and element size multiplication
-    auto strideXSize = strides[i] * elementSize;
-    Value strideConst = arith::ConstantOp::create(
-        rewriter, loc, rewriter.getI32IntegerAttr(strideXSize));
-
-    Value index = indices[i];
-
-    // Try to extract a constant value from the index.
-    // After type conversion, constant indices appear as
-    // unrealized_conversion_cast(arith.constant) because
-    // applyPartialConversion doesn't call materializations.
-    std::optional<int64_t> constIndexVal;
-    if (auto constOp = index.getDefiningOp<arith::ConstantOp>()) {
-      if (auto intAttr = dyn_cast<IntegerAttr>(constOp.getValue()))
-        constIndexVal = intAttr.getValue().getSExtValue();
-    } else if (auto castOp =
-                   index.getDefiningOp<UnrealizedConversionCastOp>()) {
-      if (castOp.getNumOperands() == 1) {
-        if (auto constOp =
-                castOp.getOperand(0).getDefiningOp<arith::ConstantOp>()) {
-          if (auto intAttr = dyn_cast<IntegerAttr>(constOp.getValue()))
-            constIndexVal = intAttr.getValue().getSExtValue();
-        }
-      }
-    }
-
-    Value indexOffset;
-    if (constIndexVal) {
-      // Fold index * strideXSize at compile time
-      int64_t foldedVal = *constIndexVal * strideXSize;
-      indexOffset = arith::ConstantOp::create(
-          rewriter, loc, rewriter.getI32IntegerAttr(foldedVal));
-    } else {
-      // Dynamic index — keep the MulIOp
-      if (!index.getType().isInteger(32)) {
-        index = arith::TruncIOp::create(rewriter, loc, rewriter.getI32Type(),
-                                        index);
-      }
-      indexOffset = arith::MulIOp::create(rewriter, loc, index, strideConst);
-    }
-
-    // Add to running total
-    result = arith::AddIOp::create(rewriter, loc, result, indexOffset);
-  }
-
-  return std::make_pair(success(), result);
-}
-
-//===----------------------------------------------------------------------===//
-// Global Memory Patterns
-//===----------------------------------------------------------------------===//
-
 /// Converts memref.global to wami.data + wasmssa.global
 struct GlobalOpLowering : public OpConversionPattern<memref::GlobalOp> {
   GlobalOpLowering(TypeConverter &typeConverter, MLIRContext *context,
-                   WAMIBaseAddressAnalysis &baseAddressAnalysis)
+                   const WAMIBaseAddressAnalysis &baseAddressAnalysis)
       : OpConversionPattern<memref::GlobalOp>(typeConverter, context),
         baseAddressAnalysis(baseAddressAnalysis) {}
 
@@ -235,44 +162,31 @@ struct GlobalOpLowering : public OpConversionPattern<memref::GlobalOp> {
   matchAndRewrite(memref::GlobalOp op, OpAdaptor adaptor,
                   ConversionPatternRewriter &rewriter) const override {
     Location loc = op.getLoc();
-    auto symName = op.getSymName();
-    auto baseAddress = baseAddressAnalysis.getBaseAddress(symName.str());
+    StringRef symName = op.getSymName();
+    IntegerAttr baseAddress =
+        rewriter.getI32IntegerAttr(baseAddressAnalysis.getBaseAddress(symName));
 
-    // Get the initial value if present
-    auto initialValue = op.getInitialValue();
+    if (std::optional<Attribute> initialValue = op.getInitialValue())
+      DataOp::create(rewriter, loc, rewriter.getStringAttr(symName + "_data"),
+                     cast<ElementsAttr>(*initialValue), baseAddress);
 
-    if (initialValue.has_value()) {
-      // Create wami.data operation for the data section
-      std::string dataSymName = (symName + "_data").str();
-      auto elementsAttr = cast<ElementsAttr>(initialValue.value());
-      DataOp::create(rewriter, loc, rewriter.getStringAttr(dataSymName),
-                     elementsAttr, rewriter.getI32IntegerAttr(baseAddress));
-    }
-
-    // Create wasmssa.global to store the base address
-    // The global holds an i32 value representing the memory address
-    std::string baseSymName = (symName + "_base").str();
-
-    // Create the global op using the OpTy::create interface
     auto globalOp = wasmssa::GlobalOp::create(
-        rewriter, loc, rewriter.getStringAttr(baseSymName),
+        rewriter, loc, rewriter.getStringAttr(baseAddressGlobalName(symName)),
         TypeAttr::get(rewriter.getI32Type()),
         /*isMutable=*/rewriter.getUnitAttr(),
         /*exported=*/nullptr);
-
-    // Add initializer region with the base address constant
     Block *initBlock = rewriter.createBlock(&globalOp.getInitializer());
     rewriter.setInsertionPointToStart(initBlock);
-    Value baseAddrConst = wasmssa::ConstOp::create(
-        rewriter, loc, rewriter.getI32IntegerAttr(baseAddress));
-    wasmssa::ReturnOp::create(rewriter, loc, baseAddrConst);
+    Value baseAddressConst =
+        wasmssa::ConstOp::create(rewriter, loc, baseAddress);
+    wasmssa::ReturnOp::create(rewriter, loc, baseAddressConst);
 
     rewriter.eraseOp(op);
     return success();
   }
 
 private:
-  WAMIBaseAddressAnalysis &baseAddressAnalysis;
+  const WAMIBaseAddressAnalysis &baseAddressAnalysis;
 };
 
 /// Converts memref.get_global to wasmssa.global_get
@@ -282,17 +196,12 @@ struct GetGlobalOpLowering : public OpConversionPattern<memref::GetGlobalOp> {
   LogicalResult
   matchAndRewrite(memref::GetGlobalOp op, OpAdaptor adaptor,
                   ConversionPatternRewriter &rewriter) const override {
-    // Get the base address from the corresponding global
-    std::string baseSymName = (op.getName() + "_base").str();
     rewriter.replaceOpWithNewOp<wasmssa::GlobalGetOp>(
-        op, rewriter.getI32Type(), rewriter.getStringAttr(baseSymName));
+        op, rewriter.getI32Type(),
+        rewriter.getStringAttr(baseAddressGlobalName(op.getName())));
     return success();
   }
 };
-
-//===----------------------------------------------------------------------===//
-// Load/Store Patterns
-//===----------------------------------------------------------------------===//
 
 /// Converts memref.load to wami.load with address computation
 struct LoadOpLowering : public OpConversionPattern<memref::LoadOp> {
@@ -301,17 +210,15 @@ struct LoadOpLowering : public OpConversionPattern<memref::LoadOp> {
   LogicalResult
   matchAndRewrite(memref::LoadOp op, OpAdaptor adaptor,
                   ConversionPatternRewriter &rewriter) const override {
-    auto [result, pointer] = generatePointerComputation(
-        op, adaptor.getMemref(), op.getMemRefType(), adaptor.getIndices(),
-        typeConverter, rewriter);
+    MemRefType memRefType = op.getMemRefType();
+    FailureOr<Value> address = computeElementAddress(
+        op, adaptor.getMemref(), memRefType, adaptor.getIndices(), rewriter);
+    if (failed(address))
+      return failure();
 
-    if (failed(result))
-      return result;
-
-    auto elementType = op.getMemRefType().getElementType();
-    auto resultType = getTypeConverter()->convertType(elementType);
-
-    rewriter.replaceOpWithNewOp<LoadOp>(op, resultType, pointer);
+    rewriter.replaceOpWithNewOp<LoadOp>(
+        op, getTypeConverter()->convertType(memRefType.getElementType()),
+        *address);
     return success();
   }
 };
@@ -323,51 +230,43 @@ struct StoreOpLowering : public OpConversionPattern<memref::StoreOp> {
   LogicalResult
   matchAndRewrite(memref::StoreOp op, OpAdaptor adaptor,
                   ConversionPatternRewriter &rewriter) const override {
-    auto [result, pointer] = generatePointerComputation(
-        op, adaptor.getMemref(), op.getMemRefType(), adaptor.getIndices(),
-        typeConverter, rewriter);
+    FailureOr<Value> address =
+        computeElementAddress(op, adaptor.getMemref(), op.getMemRefType(),
+                              adaptor.getIndices(), rewriter);
+    if (failed(address))
+      return failure();
 
-    if (failed(result))
-      return result;
-
-    rewriter.replaceOpWithNewOp<StoreOp>(op, pointer, adaptor.getValue());
+    rewriter.replaceOpWithNewOp<StoreOp>(op, *address, adaptor.getValue());
     return success();
   }
 };
 
-//===----------------------------------------------------------------------===//
-// Allocation Patterns
-//===----------------------------------------------------------------------===//
-
-/// Converts memref.alloc to malloc call
-struct AllocOpLowering : public OpConversionPattern<memref::AllocOp> {
-  using OpConversionPattern<memref::AllocOp>::OpConversionPattern;
+/// Converts a static-size allocation to a malloc call.
+template <typename AllocLikeOp>
+struct AllocLikeOpLowering : public OpConversionPattern<AllocLikeOp> {
+  using OpConversionPattern<AllocLikeOp>::OpConversionPattern;
 
   LogicalResult
-  matchAndRewrite(memref::AllocOp op, OpAdaptor adaptor,
+  matchAndRewrite(AllocLikeOp op, typename AllocLikeOp::Adaptor adaptor,
                   ConversionPatternRewriter &rewriter) const override {
-    Location loc = op.getLoc();
-    MemRefType memRefType = op.getType();
-
-    int64_t alignment = adaptor.getAlignment().value_or(1);
-    int64_t size = computeMemRefSize(memRefType, alignment);
-
-    if (size < 0)
+    std::optional<int64_t> size =
+        staticSizeInBytes(op.getType(), adaptor.getAlignment().value_or(1));
+    if (!size)
       return rewriter.notifyMatchFailure(op, "Cannot compute memref size");
 
     Value sizeConst = wasmssa::ConstOp::create(
-        rewriter, loc, rewriter.getI32IntegerAttr(size));
-
+        rewriter, op.getLoc(), rewriter.getI32IntegerAttr(*size));
     ensureRuntimeImport(
         op, rewriter, "malloc",
         rewriter.getFunctionType(rewriter.getI32Type(), rewriter.getI32Type()));
-
-    // Call malloc and return the pointer as i32
     rewriter.replaceOpWithNewOp<wasmssa::FuncCallOp>(
         op, rewriter.getI32Type(), "malloc", ValueRange{sizeConst});
     return success();
   }
 };
+using AllocOpLowering = AllocLikeOpLowering<memref::AllocOp>;
+// TODO: Could optimize small fixed-size allocas to use locals
+using AllocaOpLowering = AllocLikeOpLowering<memref::AllocaOp>;
 
 /// Converts memref.dealloc to free call
 struct DeallocOpLowering : public OpConversionPattern<memref::DeallocOp> {
@@ -379,56 +278,18 @@ struct DeallocOpLowering : public OpConversionPattern<memref::DeallocOp> {
     ensureRuntimeImport(
         op, rewriter, "free",
         rewriter.getFunctionType(rewriter.getI32Type(), TypeRange{}));
-
-    // Call free with the pointer
     rewriter.replaceOpWithNewOp<wasmssa::FuncCallOp>(
         op, TypeRange{}, "free", ValueRange{adaptor.getMemref()});
     return success();
   }
 };
 
-/// Converts memref.alloca to malloc call (could be optimized to stack later)
-struct AllocaOpLowering : public OpConversionPattern<memref::AllocaOp> {
-  using OpConversionPattern<memref::AllocaOp>::OpConversionPattern;
-
-  LogicalResult
-  matchAndRewrite(memref::AllocaOp op, OpAdaptor adaptor,
-                  ConversionPatternRewriter &rewriter) const override {
-    // For simplicity, treat alloca like alloc (use malloc)
-    // TODO: Could optimize small fixed-size allocas to use locals
-    Location loc = op.getLoc();
-    MemRefType memRefType = op.getType();
-
-    int64_t alignment = adaptor.getAlignment().value_or(1);
-    int64_t size = computeMemRefSize(memRefType, alignment);
-
-    if (size < 0)
-      return rewriter.notifyMatchFailure(op, "Cannot compute memref size");
-
-    Value sizeConst = wasmssa::ConstOp::create(
-        rewriter, loc, rewriter.getI32IntegerAttr(size));
-
-    ensureRuntimeImport(
-        op, rewriter, "malloc",
-        rewriter.getFunctionType(rewriter.getI32Type(), rewriter.getI32Type()));
-
-    rewriter.replaceOpWithNewOp<wasmssa::FuncCallOp>(
-        op, rewriter.getI32Type(), "malloc", ValueRange{sizeConst});
-    return success();
-  }
-};
-
 } // namespace
-
-//===----------------------------------------------------------------------===//
-// Pattern Population
-//===----------------------------------------------------------------------===//
 
 void populateWAMIConvertMemrefPatterns(
     TypeConverter &typeConverter, RewritePatternSet &patterns,
-    WAMIBaseAddressAnalysis &baseAddressAnalysis) {
+    const WAMIBaseAddressAnalysis &baseAddressAnalysis) {
   MLIRContext *context = patterns.getContext();
-
   patterns.add<GlobalOpLowering>(typeConverter, context, baseAddressAnalysis);
   patterns.add<GetGlobalOpLowering, LoadOpLowering, StoreOpLowering,
                AllocOpLowering, DeallocOpLowering, AllocaOpLowering>(
