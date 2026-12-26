@@ -294,6 +294,12 @@ enum : uint8_t {
   F32ReinterpretI32 = 0xBE,
   F64ReinterpretI64 = 0xBF,
 
+  I32Extend8S = 0xC0,
+  I32Extend16S = 0xC1,
+  I64Extend8S = 0xC2,
+  I64Extend16S = 0xC3,
+  I64Extend32S = 0xC4,
+
   RefNull = 0xD0,
   RefFunc = 0xD2,
 

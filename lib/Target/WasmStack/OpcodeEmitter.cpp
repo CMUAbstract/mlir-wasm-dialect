@@ -322,6 +322,11 @@ OpcodeEmitter::tryEmitFixedOpcodeOp(Operation *op) {
       {TypeID::get<I64ReinterpretF64Op>(), I64ReinterpretF64},
       {TypeID::get<F32ReinterpretI32Op>(), F32ReinterpretI32},
       {TypeID::get<F64ReinterpretI64Op>(), F64ReinterpretI64},
+      {TypeID::get<I32Extend8SOp>(), I32Extend8S},
+      {TypeID::get<I32Extend16SOp>(), I32Extend16S},
+      {TypeID::get<I64Extend8SOp>(), I64Extend8S},
+      {TypeID::get<I64Extend16SOp>(), I64Extend16S},
+      {TypeID::get<I64Extend32SOp>(), I64Extend32S},
   };
   static const DenseMap<TypeID, uint8_t> miscPrefixedOps = {
       {TypeID::get<I32TruncSatF32SOp>(), I32TruncSatF32S},

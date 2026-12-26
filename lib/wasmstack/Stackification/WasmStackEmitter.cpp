@@ -8,6 +8,7 @@
 
 #include "WasmStackEmitter.h"
 #include "LoweringUtils.h"
+#include "NumericConversions.h"
 #include "WAMI/WAMIOps.h"
 #include "mlir/IR/BuiltinOps.h"
 #include "mlir/Support/DebugStringHelper.h"
@@ -91,12 +92,10 @@ private:
   template <typename DstOp> void emitSourceLocalAccess(Operation *op);
 
   void emitConst(wasmssa::ConstOp constOp);
-  void emitSelect(wami::SelectOp selectOp);
+  template <typename SrcOp> void emitSelect(SrcOp selectOp);
   void emitUnrealizedCast(UnrealizedConversionCastOp castOp);
-  void emitIntFloatConversion(Operation *srcOp, bool isSigned);
-  template <typename SignedOp, typename UnsignedOp>
-  void createSignedOrUnsigned(Location loc, bool isSigned, Type inputType,
-                              Type resultType);
+  void emitIntFloatConversion(Operation *op);
+  void emitExtendLowBits(wasmssa::ExtendLowBitsSOp extendOp);
   template <typename Op>
   void createMemoryAccess(Location loc, Type type, Type memoryType);
   void emitLoad(wami::LoadOp loadOp);
@@ -371,10 +370,14 @@ void WasmStackEmitter::emitOperation(Operation *op) {
       .Case<wasmssa::CeilOp>([&](auto) { emitUnaryOp<FCeilOp>(op); })
       .Case<wasmssa::FloorOp>([&](auto) { emitUnaryOp<FFloorOp>(op); })
       .Case<wasmssa::TruncOp>([&](auto) { emitUnaryOp<FTruncOp>(op); })
-      .Case<wasmssa::ConvertSOp, wami::TruncSOp>(
-          [&](auto) { emitIntFloatConversion(op, /*isSigned=*/true); })
-      .Case<wasmssa::ConvertUOp, wami::TruncUOp>(
-          [&](auto) { emitIntFloatConversion(op, /*isSigned=*/false); })
+      .Case<wasmssa::NearestOp>([&](auto) { emitUnaryOp<FNearestOp>(op); })
+      .Case<wasmssa::ConvertSOp, wasmssa::ConvertUOp, wasmssa::TruncSIOp,
+            wasmssa::TruncUIOp, wasmssa::TruncSatSIOp, wasmssa::TruncSatUIOp,
+            wasmssa::ReinterpretOp, wami::TruncSOp, wami::TruncUOp>(
+          [&](auto) { emitIntFloatConversion(op); })
+      .Case([&](wasmssa::ExtendLowBitsSOp extendOp) {
+        emitExtendLowBits(extendOp);
+      })
       .Case<wasmssa::PromoteOp>([&](auto) { emitCastOp<F64PromoteF32Op>(op); })
       .Case<wasmssa::DemoteOp>([&](auto) { emitCastOp<F32DemoteF64Op>(op); })
       .Case<wasmssa::ExtendSI32Op>(
@@ -392,7 +395,8 @@ void WasmStackEmitter::emitOperation(Operation *op) {
           [&](auto) { emitSourceLocalAccess<LocalTeeOp>(op); })
       .Case([&](wami::LoadOp loadOp) { emitLoad(loadOp); })
       .Case([&](wami::StoreOp storeOp) { emitStore(storeOp); })
-      .Case([&](wami::SelectOp selectOp) { emitSelect(selectOp); })
+      .Case<wami::SelectOp, wasmssa::SelectOp>(
+          [&](auto selectOp) { emitSelect(selectOp); })
       .Case([&](wami::RefFuncOp refFuncOp) { emitRefFunc(refFuncOp); })
       .Case([&](wami::RefNullOp refNullOp) { emitRefNull(refNullOp); })
       .Case([&](wami::ContNewOp contNewOp) { emitContNew(contNewOp); })
@@ -420,7 +424,7 @@ void WasmStackEmitter::emitConst(wasmssa::ConstOp constOp) {
   materializeResult(loc, constOp.getResult());
 }
 
-void WasmStackEmitter::emitSelect(wami::SelectOp selectOp) {
+template <typename SrcOp> void WasmStackEmitter::emitSelect(SrcOp selectOp) {
   Location loc = selectOp.getLoc();
   // select pops the condition, then the false value, then the true value.
   if (!emitOperand(selectOp.getTrueValue()) ||
@@ -578,54 +582,27 @@ Block *WasmStackEmitter::emitTerminatorAndGetNext(Operation *terminator) {
   return nullptr;
 }
 
-template <typename SignedOp, typename UnsignedOp>
-void WasmStackEmitter::createSignedOrUnsigned(Location loc, bool isSigned,
-                                              Type inputType, Type resultType) {
-  if (isSigned)
-    SignedOp::create(builder, loc, inputType, resultType);
-  else
-    UnsignedOp::create(builder, loc, inputType, resultType);
-}
-
-void WasmStackEmitter::emitIntFloatConversion(Operation *srcOp, bool isSigned) {
-  Location loc = srcOp->getLoc();
-  Value input = srcOp->getOperand(0);
-  Value result = srcOp->getResult(0);
-  Type in = input.getType();
-  Type out = result.getType();
-
+void WasmStackEmitter::emitIntFloatConversion(Operation *op) {
+  Value input = op->getOperand(0);
+  Value result = op->getResult(0);
   if (!emitOperand(input))
     return;
+  if (failed(emitIntFloatInstruction(builder, op)))
+    return fail(op, "unsupported conversion from " +
+                        debugString(input.getType()) + " to " +
+                        debugString(result.getType()));
+  materializeResult(op->getLoc(), result);
+}
 
-  if (out.isF32() && in.isInteger(32))
-    createSignedOrUnsigned<F32ConvertI32SOp, F32ConvertI32UOp>(loc, isSigned,
-                                                               in, out);
-  else if (out.isF32() && in.isInteger(64))
-    createSignedOrUnsigned<F32ConvertI64SOp, F32ConvertI64UOp>(loc, isSigned,
-                                                               in, out);
-  else if (out.isF64() && in.isInteger(32))
-    createSignedOrUnsigned<F64ConvertI32SOp, F64ConvertI32UOp>(loc, isSigned,
-                                                               in, out);
-  else if (out.isF64() && in.isInteger(64))
-    createSignedOrUnsigned<F64ConvertI64SOp, F64ConvertI64UOp>(loc, isSigned,
-                                                               in, out);
-  // arith.fptosi/fptoui have undefined behavior for out-of-range values, so
-  // saturating truncation is a valid and safer lowering than trapping.
-  else if (out.isInteger(32) && in.isF32())
-    createSignedOrUnsigned<I32TruncSatF32SOp, I32TruncSatF32UOp>(loc, isSigned,
-                                                                 in, out);
-  else if (out.isInteger(32) && in.isF64())
-    createSignedOrUnsigned<I32TruncSatF64SOp, I32TruncSatF64UOp>(loc, isSigned,
-                                                                 in, out);
-  else if (out.isInteger(64) && in.isF32())
-    createSignedOrUnsigned<I64TruncSatF32SOp, I64TruncSatF32UOp>(loc, isSigned,
-                                                                 in, out);
-  else if (out.isInteger(64) && in.isF64())
-    createSignedOrUnsigned<I64TruncSatF64SOp, I64TruncSatF64UOp>(loc, isSigned,
-                                                                 in, out);
-  else
-    return fail(srcOp, "unsupported conversion from " + debugString(in) +
-                           " to " + debugString(out));
+void WasmStackEmitter::emitExtendLowBits(wasmssa::ExtendLowBitsSOp extendOp) {
+  Location loc = extendOp.getLoc();
+  Value result = extendOp.getResult();
+  if (!emitOperand(extendOp.getInput()))
+    return;
+  if (failed(emitSignExtendInstruction(
+          builder, loc, result.getType(),
+          extendOp.getBitsToTake().getValue().getZExtValue())))
+    return fail(extendOp, "unsupported sign extension width");
   materializeResult(loc, result);
 }
 

@@ -215,4 +215,34 @@ def WasmStack_FGeOp : WasmStack_CompareOp<"ge"> {
   let summary = "Float greater than or equal";
 }
 
+class WasmStack_SignExtendOp<string mnemonic, string stackType>
+    : WasmStack_FixedEffectOp<mnemonic, [stackType], [stackType]> {
+  let assemblyFormat = "attr-dict";
+}
+
+def WasmStack_I32Extend8SOp
+    : WasmStack_SignExtendOp<"i32.extend8_s", StackI32> {
+  let summary = "Sign-extend the low 8 bits of an i32";
+}
+
+def WasmStack_I32Extend16SOp
+    : WasmStack_SignExtendOp<"i32.extend16_s", StackI32> {
+  let summary = "Sign-extend the low 16 bits of an i32";
+}
+
+def WasmStack_I64Extend8SOp
+    : WasmStack_SignExtendOp<"i64.extend8_s", StackI64> {
+  let summary = "Sign-extend the low 8 bits of an i64";
+}
+
+def WasmStack_I64Extend16SOp
+    : WasmStack_SignExtendOp<"i64.extend16_s", StackI64> {
+  let summary = "Sign-extend the low 16 bits of an i64";
+}
+
+def WasmStack_I64Extend32SOp
+    : WasmStack_SignExtendOp<"i64.extend32_s", StackI64> {
+  let summary = "Sign-extend the low 32 bits of an i64";
+}
+
 #endif // WASMSTACK_NUMERIC_OPS
