@@ -469,6 +469,16 @@ LogicalResult StackVerifier::verifyResumeLike(Operation *op,
   return success();
 }
 
+/// The continuation type named by a continuation reference, or null for other
+/// types.
+static FlatSymbolRefAttr getContTypeName(Type type) {
+  if (auto nonNull = dyn_cast<ContRefNonNullType>(type))
+    return nonNull.getTypeName();
+  if (auto nullable = dyn_cast<ContRefType>(type))
+    return nullable.getTypeName();
+  return {};
+}
+
 /// A suspension with tag signature `tagSig` branches to `label` carrying the
 /// tag's inputs and a continuation that takes the tag's results.
 LogicalResult StackVerifier::verifyLabelHandler(Operation *op,
@@ -492,12 +502,8 @@ LogicalResult StackVerifier::verifyLabelHandler(Operation *op,
              << idx << " for " << label << ": expected " << targetTypes[idx]
              << " but handler provides " << tagSig.getInput(idx);
 
-  FlatSymbolRefAttr targetContRef;
-  if (auto nonNull = dyn_cast<ContRefNonNullType>(targetTypes.back()))
-    targetContRef = nonNull.getTypeName();
-  else if (auto nullable = dyn_cast<ContRefType>(targetTypes.back()))
-    targetContRef = nullable.getTypeName();
-  else
+  FlatSymbolRefAttr targetContRef = getContTypeName(targetTypes.back());
+  if (!targetContRef)
     return op->emitError("handler label ")
            << label << " must end with continuation reference type";
 
@@ -533,9 +539,28 @@ LogicalResult StackVerifier::verifySwitch(SwitchOp op) {
   if (!tagSig->getInputs().empty())
     return op.emitError("switch tag must have empty inputs");
 
-  SmallVector<Type> expected = llvm::to_vector(contSig->getInputs());
-  expected.push_back(nonNullContRef(op.getContTypeAttr()));
-  return popValues(expected);
+  // The engine passes the suspended current continuation as the last argument
+  // of the target, so only the arguments before it are on the stack.
+  ArrayRef<Type> targetInputs = contSig->getInputs();
+  FlatSymbolRefAttr currentCont =
+      targetInputs.empty() ? nullptr : getContTypeName(targetInputs.back());
+  if (!currentCont)
+    return op.emitError("switch target must take a continuation reference as "
+                        "its last argument");
+  FailureOr<FunctionType> currentContSig =
+      resolveContSig(op, currentCont, "switch current continuation");
+  if (failed(currentContSig))
+    return failure();
+  if (contSig->getResults() != tagSig->getResults() ||
+      currentContSig->getResults() != tagSig->getResults())
+    return op.emitError("switch continuation and tag result types must match");
+
+  SmallVector<Type> expected = llvm::to_vector(targetInputs.drop_back());
+  expected.push_back(ContRefType::get(op.getContext(), op.getContTypeAttr()));
+  if (failed(popValues(expected)))
+    return failure();
+  llvm::append_range(valueStack, currentContSig->getInputs());
+  return success();
 }
 
 /// Parameters live in locals, so the function frame starts with an empty

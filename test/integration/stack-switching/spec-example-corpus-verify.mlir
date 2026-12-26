@@ -131,12 +131,12 @@ wasmstack.module @spec_fun_pipes {
 
 // CHECK-LABEL: wasmstack.module @spec_scheduler2_switch
 wasmstack.module @spec_scheduler2_switch {
-  wasmstack.type.func @task_ft = (i32) -> ()
+  wasmstack.type.func @task_ft = (i32, !wasmstack.contref<@task_ct>) -> ()
   wasmstack.type.cont @task_ct = cont @task_ft
   wasmstack.tag @yield : () -> ()
   wasmstack.import_func "puti" from "wizeng" as @print_i32 : (i32) -> ()
 
-  wasmstack.func @task : (i32) -> () {
+  wasmstack.func @task : (i32, !wasmstack.contref<@task_ct>) -> () {
     wasmstack.local.get 0 : i32
     wasmstack.call @print_i32 : (i32) -> ()
     wasmstack.return
@@ -146,6 +146,7 @@ wasmstack.module @spec_scheduler2_switch {
   // CHECK: wasmstack.resume @task_ct (@yield -> switch)
   wasmstack.func @entry_resume_switch : () -> () {
     wasmstack.i32.const 1
+    wasmstack.ref.null : !wasmstack.contref<@task_ct>
     wasmstack.ref.func @task
     wasmstack.cont.new @task_ct
     wasmstack.i32.const 1401
@@ -164,6 +165,8 @@ wasmstack.module @spec_scheduler2_switch {
     wasmstack.i32.const 1411
     wasmstack.call @print_i32 : (i32) -> ()
     wasmstack.switch @task_ct (tag: @yield)
+    wasmstack.drop : !wasmstack.contref<@task_ct>
+    wasmstack.drop : i32
     wasmstack.i32.const 1412
     wasmstack.call @print_i32 : (i32) -> ()
     wasmstack.return

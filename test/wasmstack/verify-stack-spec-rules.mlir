@@ -176,3 +176,45 @@ wasmstack.module @br_table_checks_operands_against_every_target {
     }
   }
 }
+
+// -----
+
+wasmstack.module @switch_stack_effect {
+  wasmstack.type.func @ft = (i32, !wasmstack.contref<@ct>) -> ()
+  wasmstack.type.cont @ct = cont @ft
+  wasmstack.tag @t : () -> ()
+  wasmstack.func @f : (!wasmstack.contref<@ct>) -> () {
+    wasmstack.i32.const 1
+    wasmstack.local.get 0 : !wasmstack.contref<@ct>
+    wasmstack.switch @ct (tag: @t)
+    wasmstack.drop : !wasmstack.contref<@ct>
+    wasmstack.drop : i32
+  }
+}
+
+// -----
+
+wasmstack.module @switch_target_without_continuation_argument {
+  wasmstack.type.func @ft = (i32) -> ()
+  wasmstack.type.cont @ct = cont @ft
+  wasmstack.tag @t : () -> ()
+  wasmstack.func @f : (!wasmstack.contref<@ct>) -> () {
+    wasmstack.i32.const 1
+    wasmstack.local.get 0 : !wasmstack.contref<@ct>
+    // expected-error @+1 {{switch target must take a continuation reference as its last argument}}
+    wasmstack.switch @ct (tag: @t)
+  }
+}
+
+// -----
+
+wasmstack.module @switch_result_mismatch {
+  wasmstack.type.func @ft = (!wasmstack.contref<@ct>) -> ()
+  wasmstack.type.cont @ct = cont @ft
+  wasmstack.tag @t : () -> i32
+  wasmstack.func @f : (!wasmstack.contref<@ct>) -> () {
+    wasmstack.local.get 0 : !wasmstack.contref<@ct>
+    // expected-error @+1 {{switch continuation and tag result types must match}}
+    wasmstack.switch @ct (tag: @t)
+  }
+}

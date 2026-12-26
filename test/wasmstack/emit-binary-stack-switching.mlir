@@ -30,6 +30,13 @@ wasmstack.module @emit_stack_switching {
   wasmstack.type.cont @ct = cont @ft
   wasmstack.tag @yield : () -> ()
 
+  wasmstack.type.func @peer_ft = (!wasmstack.contref<@peer_ct>) -> ()
+  wasmstack.type.cont @peer_ct = cont @peer_ft
+
+  wasmstack.func @peer : (!wasmstack.contref<@peer_ct>) -> () {
+    wasmstack.return
+  }
+
   wasmstack.func @worker : () -> () {
     wasmstack.return
   }
@@ -54,9 +61,10 @@ wasmstack.module @emit_stack_switching {
 
     wasmstack.suspend @yield
 
-    wasmstack.ref.func @worker
-    wasmstack.cont.new @ct
-    wasmstack.switch @ct (tag: @yield)
+    wasmstack.ref.func @peer
+    wasmstack.cont.new @peer_ct
+    wasmstack.switch @peer_ct (tag: @yield)
+    wasmstack.drop : !wasmstack.contref<@peer_ct>
 
     wasmstack.ref.func @worker
     wasmstack.cont.new @ct
