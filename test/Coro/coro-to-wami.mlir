@@ -31,8 +31,8 @@ module {
 
 // CHECK: wami.type.func @coro_ft_generator_b0 = (i32) -> i32
 // CHECK: wami.type.cont @coro_ct_generator_b0 = cont @coro_ft_generator_b0
-// CHECK: wasmssa.global @coro_slot_generator_1_state i32 mutable
-// CHECK: wasmssa.global @coro_slot_generator_1_cont !wami.cont<@coro_ct_generator_b0, true> mutable
+// CHECK: wasmssa.global @coro_slot_1_state i32 mutable
+// CHECK: wasmssa.global @coro_slot_1_cont !wami.cont<@coro_ct_generator_b0, true> mutable
 // CHECK: wami.tag @coro_tag_generator : (i32) -> i32
 // CHECK-LABEL: wasmssa.func @coro.rt.resume.generator
 // CHECK: wami.resume %{{.*}}(%{{.*}}) @coro_ct_generator_b0 [#wami.on_label<tag = @coro_tag_generator, level = 0>]
@@ -42,8 +42,8 @@ module {
 // CHECK-LABEL: wasmssa.func @main
 // CHECK: wami.ref.func @coro.impl.generator
 // CHECK: wami.cont.new
-// CHECK: wasmssa.global_set @coro_slot_generator_1_cont
-// CHECK: wasmssa.global_get @coro_slot_generator_1_cont
+// CHECK: wasmssa.global_set @coro_slot_1_cont
+// CHECK: wasmssa.global_get @coro_slot_1_cont
 // CHECK-NEXT: wasmssa.call @coro.rt.resume.generator
 // CHECK: wasmssa.call @coro.rt.resume.generator
 // CHECK-NOT: wasmssa.call @coro.spawn.generator

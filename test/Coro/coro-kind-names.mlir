@@ -1,4 +1,4 @@
-// RUN: wasm-opt %s -split-input-file --coro-verify-intrinsics --coro-normalize --wami-convert-all --coro-to-wami | FileCheck %s --check-prefix=WAMI
+// RUN: wasm-opt %s -split-input-file --coro-verify-intrinsics --coro-normalize --wami-convert-all --coro-to-wami | wasm-opt -split-input-file | FileCheck %s --check-prefix=WAMI
 // RUN: wasm-opt %s -split-input-file --coro-verify-intrinsics --coro-normalize | mlir-opt -split-input-file --convert-to-llvm --reconcile-unrealized-casts | wasm-opt -split-input-file --coro-to-llvm | FileCheck %s --check-prefix=LLVM
 
 // Kinds that differ only in punctuation must not share generated symbols.
@@ -41,6 +41,7 @@ module {
 
 // Kinds need not be bare identifiers.
 
+// WAMI: wasmssa.global @coro_slot_1_state
 // WAMI-LABEL: wasmssa.func @spawn_dashed
 // WAMI: wami.ref.func @"coro.impl.a-b" : <@"coro.impl.a-b">
 
