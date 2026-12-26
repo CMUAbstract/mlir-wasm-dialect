@@ -1,0 +1,44 @@
+Subject: [CIR] Keep the full width of integer constants
+
+Building a constant from an APSInt went through uint64_t, which asserted for the
+wider values of an __int128.
+
+---
+ clang/lib/CIR/CodeGen/CIRGenBuilder.cpp    |  4 ++--
+ clang/test/CIR/CodeGen/wide-int-constant.c | 13 +++++++++++++
+ 2 files changed, 15 insertions(+), 2 deletions(-)
+
+diff --git a/clang/lib/CIR/CodeGen/CIRGenBuilder.cpp b/clang/lib/CIR/CodeGen/CIRGenBuilder.cpp
+index 9756c491e..f6837789e 100644
+--- a/clang/lib/CIR/CodeGen/CIRGenBuilder.cpp
++++ b/clang/lib/CIR/CodeGen/CIRGenBuilder.cpp
+@@ -68,8 +68,8 @@ cir::ConstantOp CIRGenBuilderTy::getConstInt(mlir::Location loc,
+   bool isSigned = intVal.isSigned();
+   unsigned width = intVal.getBitWidth();
+   cir::IntType t = isSigned ? getSIntNTy(width) : getUIntNTy(width);
+-  return getConstInt(loc, t,
+-                     isSigned ? intVal.getSExtValue() : intVal.getZExtValue());
++  const llvm::APInt &value = intVal;
++  return cir::ConstantOp::create(*this, loc, cir::IntAttr::get(t, value));
+ }
+ 
+ cir::ConstantOp CIRGenBuilderTy::getConstInt(mlir::Location loc,
+diff --git a/clang/test/CIR/CodeGen/wide-int-constant.c b/clang/test/CIR/CodeGen/wide-int-constant.c
+new file mode 100644
+index 000000000..bee7d7502
+--- /dev/null
++++ b/clang/test/CIR/CodeGen/wide-int-constant.c
+@@ -0,0 +1,13 @@
++// RUN: %clang_cc1 -triple x86_64-unknown-linux-gnu -fclangir -emit-cir %s -o %t.cir
++// RUN: FileCheck --input-file=%t.cir %s
++
++const struct { unsigned __int128 u; __int128 s; } g = {
++    (unsigned __int128)1 << 100, -((__int128)1 << 100)};
++
++unsigned __int128 wide_unsigned(void) { return g.u; }
++// CHECK-LABEL: cir.func{{.*}} @wide_unsigned
++// CHECK:         cir.const #cir.int<1267650600228229401496703205376> : !u128i
++
++__int128 wide_signed(void) { return g.s; }
++// CHECK-LABEL: cir.func{{.*}} @wide_signed
++// CHECK:         cir.const #cir.int<-1267650600228229401496703205376> : !s128i

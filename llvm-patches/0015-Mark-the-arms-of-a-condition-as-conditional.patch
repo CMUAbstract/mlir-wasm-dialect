@@ -1,0 +1,66 @@
+Subject: [CIR] Mark the arms of a condition as conditional
+
+The special case for a conditional operator used as a condition did not record
+that its arms are evaluated conditionally. A conditional nested in an arm then
+took itself for the outermost one and opened a cleanup scope inside the arm,
+which made the IR invalid.
+
+---
+ clang/lib/CIR/CodeGen/CIRGenExpr.cpp              |  9 +++++++--
+ clang/test/CIR/CodeGen/nested-condition-cleanup.c | 19 +++++++++++++++++++
+ 2 files changed, 26 insertions(+), 2 deletions(-)
+
+diff --git a/clang/lib/CIR/CodeGen/CIRGenExpr.cpp b/clang/lib/CIR/CodeGen/CIRGenExpr.cpp
+index fa09fa0ef..5c344c627 100644
+--- a/clang/lib/CIR/CodeGen/CIRGenExpr.cpp
++++ b/clang/lib/CIR/CodeGen/CIRGenExpr.cpp
+@@ -3045,17 +3045,22 @@ mlir::Value CIRGenFunction::emitOpOnBoolExpr(mlir::Location loc,
+     Expr *trueExpr = condOp->getTrueExpr();
+     Expr *falseExpr = condOp->getFalseExpr();
+     mlir::Value condV = emitOpOnBoolExpr(loc, condOp->getCond());
++    ConditionalEvaluation eval(*this, loc);
+ 
+     mlir::Value ternaryOpRes =
+         cir::TernaryOp::create(
+             builder, loc, condV, /*thenBuilder=*/
+-            [this, trueExpr](mlir::OpBuilder &b, mlir::Location loc) {
++            [this, trueExpr, &eval](mlir::OpBuilder &b, mlir::Location loc) {
++              eval.beginEvaluation();
+               mlir::Value lhs = emitScalarExpr(trueExpr);
++              eval.endEvaluation();
+               cir::YieldOp::create(b, loc, lhs);
+             },
+             /*elseBuilder=*/
+-            [this, falseExpr](mlir::OpBuilder &b, mlir::Location loc) {
++            [this, falseExpr, &eval](mlir::OpBuilder &b, mlir::Location loc) {
++              eval.beginEvaluation();
+               mlir::Value rhs = emitScalarExpr(falseExpr);
++              eval.endEvaluation();
+               cir::YieldOp::create(b, loc, rhs);
+             })
+             .getResult();
+diff --git a/clang/test/CIR/CodeGen/nested-condition-cleanup.c b/clang/test/CIR/CodeGen/nested-condition-cleanup.c
+new file mode 100644
+index 000000000..8d8e151c1
+--- /dev/null
++++ b/clang/test/CIR/CodeGen/nested-condition-cleanup.c
+@@ -0,0 +1,19 @@
++// RUN: %clang_cc1 -triple x86_64-unknown-linux-gnu -fclangir -emit-cir %s -o %t.cir
++// RUN: FileCheck --input-file=%t.cir %s
++
++struct S { int x; long long y; };
++
++int nested_conditional(int a, int b, int c, struct S s, struct S t) {
++  return ((a ? b : (b ? a : c)) ? s : t).x;
++}
++// CHECK-LABEL: cir.func{{.*}} @nested_conditional
++// CHECK:         cir.ternary(%{{.*}}, true {
++// CHECK:         }, false {
++// CHECK-NOT:       cir.cleanup.scope
++// CHECK:           cir.yield %{{.*}} : !s32i
++// CHECK:         })
++
++int nested_logical_or(int a, int b, int c, struct S s, struct S t) {
++  return ((a ? b : (b || c)) ? s : t).x;
++}
++// CHECK-LABEL: cir.func{{.*}} @nested_logical_or

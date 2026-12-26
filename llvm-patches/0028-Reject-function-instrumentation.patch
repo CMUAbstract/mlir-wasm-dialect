@@ -1,0 +1,41 @@
+Subject: [CIR] Reject function instrumentation
+
+-finstrument-functions and -pg were silently ignored, so that the program lost
+the calls to the profiling functions.
+
+---
+ clang/lib/CIR/CodeGen/CIRGenFunction.cpp          | 8 ++++++++
+ clang/test/CIR/CodeGen/instrument-functions-nyi.c | 6 ++++++
+ 2 files changed, 14 insertions(+)
+
+diff --git a/clang/lib/CIR/CodeGen/CIRGenFunction.cpp b/clang/lib/CIR/CodeGen/CIRGenFunction.cpp
+index 151ed117d..af21c6d66 100644
+--- a/clang/lib/CIR/CodeGen/CIRGenFunction.cpp
++++ b/clang/lib/CIR/CodeGen/CIRGenFunction.cpp
+@@ -588,6 +588,14 @@ void CIRGenFunction::startFunction(GlobalDecl gd, QualType returnType,
+     curSEHParent = gd;
+   curFuncDecl = (d ? d->getNonClosureContext() : nullptr);
+ 
++  const CodeGenOptions &codeGenOpts = cgm.getCodeGenOpts();
++  if ((codeGenOpts.InstrumentFunctions ||
++       codeGenOpts.InstrumentFunctionsAfterInlining ||
++       codeGenOpts.InstrumentFunctionEntryBare ||
++       codeGenOpts.InstrumentForProfiling) &&
++      curFuncDecl && !curFuncDecl->hasAttr<NoInstrumentFunctionAttr>())
++    cgm.errorNYI(loc, "instrumentation of functions");
++
+   // Recursion is disallowed for C++ main, OpenCL, HLSL, SYCL device code and
+   // CUDA/HIP kernels.
+   if (fd &&
+diff --git a/clang/test/CIR/CodeGen/instrument-functions-nyi.c b/clang/test/CIR/CodeGen/instrument-functions-nyi.c
+new file mode 100644
+index 000000000..7974466bc
+--- /dev/null
++++ b/clang/test/CIR/CodeGen/instrument-functions-nyi.c
+@@ -0,0 +1,6 @@
++// RUN: %clang_cc1 -triple x86_64-unknown-linux-gnu -fclangir -emit-cir -finstrument-functions -verify %s -o /dev/null
++// RUN: %clang_cc1 -triple x86_64-unknown-linux-gnu -fclangir -emit-cir -pg -verify %s -o /dev/null
++
++void instrumented(void) {} // expected-error {{instrumentation of functions}}
++
++__attribute__((no_instrument_function)) void excluded(void) {}

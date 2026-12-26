@@ -1,0 +1,178 @@
+Subject: [CIR] Initialize a flexible array before tail padding
+
+The initializer of a flexible array member lies over the tail padding of its
+record. Creating the constant asserted if the record has a padding member after
+the array. Leave that member out of the constant, because its zeros would
+overwrite the array. Keep a constant whose members are all zero as a record as
+well, because a zero of the record type does not cover the array.
+
+---
+ clang/lib/CIR/CodeGen/CIRGenExprConstant.cpp       | 22 ++++++++++++++++---
+ clang/lib/CIR/Dialect/IR/CIRAttrs.cpp              | 25 +++++++++++++++++++---
+ clang/lib/CIR/Lowering/LoweringHelpers.cpp         | 19 +++++++++-------
+ .../test/CIR/CodeGen/flexible-array-tail-padding.c | 22 +++++++++++++++++++
+ 4 files changed, 74 insertions(+), 14 deletions(-)
+
+diff --git a/clang/lib/CIR/CodeGen/CIRGenExprConstant.cpp b/clang/lib/CIR/CodeGen/CIRGenExprConstant.cpp
+index 1ce8e67fa..628a77d2a 100644
+--- a/clang/lib/CIR/CodeGen/CIRGenExprConstant.cpp
++++ b/clang/lib/CIR/CodeGen/CIRGenExprConstant.cpp
+@@ -38,11 +38,22 @@
+ using namespace clang;
+ using namespace clang::CIRGen;
+ 
++/// Whether \p init provides elements for a member of type \p memberTy that is
++/// a flexible array.
++static bool initializesFlexibleArray(mlir::Type memberTy,
++                                     mlir::Attribute init) {
++  auto arrayTy = mlir::dyn_cast<cir::ArrayType>(memberTy);
++  return arrayTy && arrayTy.getSize() == 0 &&
++         mlir::cast<mlir::TypedAttr>(init).getType() != memberTy;
++}
++
+ /// Collects the initializer elements for the members of \p recordTy that are
+ /// stored, in order, taking a zero initializer for any member left unset.
+ /// \p elements is indexed by member, which is not the same as being indexed by
+ /// stored element. A zero-width bit-field owns no bytes and so takes no
+-/// element at all.  Fails if a member has no zero initializer.
++/// element at all.  The initializer of a flexible array member covers the tail
++/// padding of the record, so nothing is stored after it.  Fails if a member has
++/// no zero initializer.
+ static bool
+ collectStoredInitializers(CIRGenBuilderTy &builder, cir::RecordType recordTy,
+                           llvm::ArrayRef<mlir::Attribute> elements,
+@@ -57,6 +68,8 @@ collectStoredInitializers(CIRGenBuilderTy &builder, cir::RecordType recordTy,
+         return false;
+     }
+     stored.push_back(elt);
++    if (initializesFlexibleArray(memberTy, elt))
++      break;
+   }
+   return true;
+ }
+@@ -466,8 +479,11 @@ mlir::Attribute buildRecordHelper(ConstantEmitter &emitter,
+   if (!collectStoredInitializers(builder, recordTy, elements, storedElements))
+     return {};
+ 
+-  return builder.getConstRecordOrZeroAttr(builder.getArrayAttr(storedElements),
+-                                          recordTy);
++  mlir::ArrayAttr storedMembers = builder.getArrayAttr(storedElements);
++  for (auto [memberTy, elt] : llvm::zip_equal(recordTy.getMembers(), elements))
++    if (elt && initializesFlexibleArray(memberTy, elt))
++      return cir::ConstRecordAttr::get(recordTy, storedMembers);
++  return builder.getConstRecordOrZeroAttr(storedMembers, recordTy);
+ }
+ 
+ mlir::Attribute buildRecord(ConstantEmitter &emitter, InitListExpr *ile,
+diff --git a/clang/lib/CIR/Dialect/IR/CIRAttrs.cpp b/clang/lib/CIR/Dialect/IR/CIRAttrs.cpp
+index 15c918170..954c5c239 100644
+--- a/clang/lib/CIR/Dialect/IR/CIRAttrs.cpp
++++ b/clang/lib/CIR/Dialect/IR/CIRAttrs.cpp
+@@ -287,9 +287,28 @@ ConstRecordAttr::verify(function_ref<InFlightDiagnostic()> emitError,
+   // bit-field's bits are packed into the element of the member that owns its
+   // access unit, and a zero-width bit-field has no bits to store at all.
+   llvm::SmallVector<mlir::Type> storedMembers;
+-  for (mlir::Type memberTy : sTy.getMembers())
+-    if (cir::memberOwnsBytes(memberTy))
+-      storedMembers.push_back(cir::memberStorageType(memberTy));
++  llvm::SmallVector<cir::RecordMemberKind> storedKinds;
++  for (auto [memberTy, kind] :
++       llvm::zip_equal(sTy.getMembers(), sTy.getMemberKinds())) {
++    if (!cir::memberOwnsBytes(memberTy))
++      continue;
++    storedMembers.push_back(cir::memberStorageType(memberTy));
++    storedKinds.push_back(kind);
++  }
++
++  // The initializer of a flexible array member covers the tail padding of the
++  // record, so it takes the place of the padding members after it.
++  size_t numElements = members.size();
++  if (numElements > 0 && numElements < storedMembers.size() &&
++      isValidFlexibleArrayInit(
++          storedMembers[numElements - 1],
++          mlir::cast<mlir::TypedAttr>(members[numElements - 1]).getType()) &&
++      llvm::all_of(
++          llvm::drop_begin(storedKinds, numElements),
++          [](cir::RecordMemberKind kind) {
++            return kind == cir::RecordMemberKind::Pad;
++          }))
++    storedMembers.truncate(numElements);
+ 
+   if (storedMembers.size() != members.size())
+     return emitError() << "number of elements must match";
+diff --git a/clang/lib/CIR/Lowering/LoweringHelpers.cpp b/clang/lib/CIR/Lowering/LoweringHelpers.cpp
+index da8cbaf38..45a920925 100644
+--- a/clang/lib/CIR/Lowering/LoweringHelpers.cpp
++++ b/clang/lib/CIR/Lowering/LoweringHelpers.cpp
+@@ -795,19 +795,22 @@ static mlir::Type adjustGlobalStructTypeForInit(
+   // arbitrary number of elements. A ConstRecordAttr can be created with one of
+   // these, and our verifier allows it. However, the LLVM implementation does
+   // NOT permit this, so we widen that trailing member to the initializer's
+-  // array type (packing the struct if that changes the layout).
++  // array type (packing the struct if that changes the layout). The constant
++  // has no elements for the tail padding that the initializer covers.
+   bool widenedFAM = false;
+-  if (auto fam =
+-          mlir::dyn_cast<mlir::LLVM::LLVMArrayType>(structTy.getBody().back());
++  if (auto fam = mlir::dyn_cast<mlir::LLVM::LLVMArrayType>(
++          structTy.getBody()[initMembers.size() - 1]);
+       fam && fam.getNumElements() == 0) {
+     mlir::Type lastInitType =
+         mlir::cast<mlir::TypedAttr>(initMembers.back()).getType();
+     if (mlir::cast<cir::ArrayType>(lastInitType).getSize() != 0) {
++      curOffset -= dataLayout.getTypeSize(newBody.back()).getFixedValue();
+       newBody.back() = adjustGlobalTypeForInit(
+           converter.convertType(lastInitType), initMembers.back(), converter,
+           dataLayout, failedType);
+       if (!newBody.back())
+         return {};
++      curOffset += dataLayout.getTypeSize(newBody.back()).getFixedValue();
+       packed = packed || shouldPackFAMStruct(dataLayout, newBody);
+       widenedFAM = true;
+       changed = true;
+@@ -818,12 +821,12 @@ static mlir::Type adjustGlobalStructTypeForInit(
+     return structTy;
+ 
+   // We've likely reduced the alignment, so make sure we put padding 'behind'
+-  // it.  We can skip this in the FAM case, since a Flexible array member is not
+-  // allowed to be initialized unless it is the 'last' element.  So it doesn't
+-  // need to be padded out.
+-  if (!widenedFAM) {
++  // it.  In the FAM case, that is only needed if the initializer is shorter
++  // than the tail padding it replaces.
++  if (!widenedFAM || newBody.size() < origBody.size()) {
+     uint64_t declaredSize = dataLayout.getTypeSize(structTy).getFixedValue();
+-    assert(curOffset <= declaredSize && "body bigger than type?");
++    assert((widenedFAM || curOffset <= declaredSize) &&
++           "body bigger than type?");
+     if (curOffset < declaredSize)
+       newBody.push_back(mlir::LLVM::LLVMArrayType::get(
+           mlir::IntegerType::get(structTy.getContext(), 8),
+diff --git a/clang/test/CIR/CodeGen/flexible-array-tail-padding.c b/clang/test/CIR/CodeGen/flexible-array-tail-padding.c
+new file mode 100644
+index 000000000..ea582a39b
+--- /dev/null
++++ b/clang/test/CIR/CodeGen/flexible-array-tail-padding.c
+@@ -0,0 +1,22 @@
++// RUN: %clang_cc1 -triple x86_64-unknown-linux-gnu -fclangir -emit-cir %s -o %t.cir
++// RUN: FileCheck --check-prefix=CIR --input-file=%t.cir %s
++// RUN: %clang_cc1 -triple x86_64-unknown-linux-gnu -fclangir -emit-llvm %s -o %t-cir.ll
++// RUN: FileCheck --check-prefix=LLVM --input-file=%t-cir.ll %s
++
++struct Bits { unsigned a : 4; char d[]; };
++// CIR-DAG: !rec_Bits = !cir.struct<"Bits" {{.*}}data !cir.array<!s8i x 0>, pad !cir.array<!u8i x 3>}>
++
++struct Bits shorter = {5, {1, 2}};
++// CIR-DAG:  cir.global external @shorter = #cir.const_record<{#cir.int<5> : !u8i, #cir.const_array<[#cir.int<1> : !s8i, #cir.int<2> : !s8i]> : !cir.array<!s8i x 2>}> : !rec_Bits
++// LLVM-DAG: @shorter = global { i8, [2 x i8], [1 x i8] } { i8 5, [2 x i8] c"\01\02", [1 x i8] zeroinitializer }
++
++struct Bits longer = {5, {1, 2, 3, 4, 5, 6}};
++// CIR-DAG:  cir.global external @longer = #cir.const_record<{#cir.int<5> : !u8i, #cir.const_array<{{.*}}> : !cir.array<!s8i x 6>}> : !rec_Bits
++// LLVM-DAG: @longer = global { i8, [6 x i8] } { i8 5, [6 x i8] c"\01\02\03\04\05\06" }
++
++struct Bits zeros = {0, {0, 0, 0, 0, 0, 0}};
++// CIR-DAG:  cir.global external @zeros = #cir.const_record<{#cir.int<0> : !u8i, #cir.zero : !cir.array<!s8i x 6>}> : !rec_Bits
++// LLVM-DAG: @zeros = global { i8, [6 x i8] } zeroinitializer
++
++struct Bits without_array = {5};
++// CIR-DAG:  cir.global external @without_array = #cir.const_record<{#cir.int<5> : !u8i, #cir.zero : !cir.array<!s8i x 0>, #cir.zero : !cir.array<!u8i x 3>}> : !rec_Bits

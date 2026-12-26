@@ -1,0 +1,40 @@
+Subject: [CIR] Offset a symbol address in an integer constant
+
+A static integer initialized with an address was rejected if the offset into the
+symbol does not fall on an element, for which CIR uses a byte offset.
+
+---
+ clang/lib/CIR/CodeGen/CIRGenExprConstant.cpp   | 4 ++++
+ clang/test/CIR/CodeGen/integer-global-offset.c | 9 +++++++++
+ 2 files changed, 13 insertions(+)
+
+diff --git a/clang/lib/CIR/CodeGen/CIRGenExprConstant.cpp b/clang/lib/CIR/CodeGen/CIRGenExprConstant.cpp
+index 628a77d2a..34520d829 100644
+--- a/clang/lib/CIR/CodeGen/CIRGenExprConstant.cpp
++++ b/clang/lib/CIR/CodeGen/CIRGenExprConstant.cpp
+@@ -936,6 +936,10 @@ mlir::Attribute ConstantLValueEmitter::tryEmit() {
+     if (auto gv = mlir::dyn_cast<cir::GlobalViewAttr>(attr))
+       return cir::GlobalViewAttr::get(destTy, gv.getSymbol(), gv.getIndices());
+ 
++    if (auto go = mlir::dyn_cast<cir::GlobalOffsetAttr>(attr))
++      return cir::GlobalOffsetAttr::get(destTy, go.getSymbol(), go.getOffset(),
++                                        go.getInbounds());
++
+     if (mlir::isa<cir::PointerType>(destTy))
+       return attr;
+   }
+diff --git a/clang/test/CIR/CodeGen/integer-global-offset.c b/clang/test/CIR/CodeGen/integer-global-offset.c
+new file mode 100644
+index 000000000..a78cd0350
+--- /dev/null
++++ b/clang/test/CIR/CodeGen/integer-global-offset.c
+@@ -0,0 +1,9 @@
++// RUN: %clang_cc1 -triple x86_64-unknown-linux-gnu -fclangir -emit-cir %s -o %t.cir
++// RUN: FileCheck --check-prefix=CIR --input-file=%t.cir %s
++// RUN: %clang_cc1 -triple x86_64-unknown-linux-gnu -fclangir -emit-llvm %s -o %t-cir.ll
++// RUN: FileCheck --check-prefix=LLVM --input-file=%t-cir.ll %s
++
++int arr[4];
++unsigned long address = (unsigned long)&arr[1] + 3;
++// CIR:  cir.global external @address = #cir.global_offset<@arr, 7> : !u64i
++// LLVM: @address = global i64 ptrtoint (ptr getelementptr {{.*}}(i8, ptr @arr, i64 7) to i64)

@@ -1,0 +1,40 @@
+Subject: [CIR] Fix the constant width in sizeof of a variable-length array
+
+getSize() returns a 64-bit APInt, which getConstAPInt rejects with an assertion
+when size_t is 32 bits wide. gcc.c-torture/execute/20040411-1.c crashed.
+
+---
+ clang/lib/CIR/CodeGen/CIRGenExprScalar.cpp | 5 ++---
+ clang/test/CIR/CodeGen/vla-wasm32.c        | 6 ++++++
+ 2 files changed, 8 insertions(+), 3 deletions(-)
+
+diff --git a/clang/lib/CIR/CodeGen/CIRGenExprScalar.cpp b/clang/lib/CIR/CodeGen/CIRGenExprScalar.cpp
+index bcd21763fcab..c02f52e27285 100644
+--- a/clang/lib/CIR/CodeGen/CIRGenExprScalar.cpp
++++ b/clang/lib/CIR/CodeGen/CIRGenExprScalar.cpp
+@@ -3409,9 +3409,8 @@ mlir::Value ScalarExprEmitter::VisitUnaryExprOrTypeTraitExpr(
+         CharUnits eltSize = cgf.getContext().getTypeSizeInChars(vlaSize.type);
+         if (!eltSize.isOne()) {
+           mlir::Location loc = cgf.getLoc(e->getSourceRange());
+-          mlir::Value eltSizeValue =
+-              builder.getConstAPInt(numElts.getLoc(), numElts.getType(),
+-                                    cgf.cgm.getSize(eltSize).getValue());
++          mlir::Value eltSizeValue = builder.getConstInt(
++              numElts.getLoc(), numElts.getType(), eltSize.getQuantity());
+           return builder.createMul(loc, eltSizeValue, numElts,
+                                    cir::OverflowFlags::NoUnsignedWrap);
+         }
+diff --git a/clang/test/CIR/CodeGen/vla-wasm32.c b/clang/test/CIR/CodeGen/vla-wasm32.c
+index 475d3a323067..22f956d1a47d 100644
+--- a/clang/test/CIR/CodeGen/vla-wasm32.c
++++ b/clang/test/CIR/CodeGen/vla-wasm32.c
+@@ -9,3 +9,9 @@ void dynamic_alloca(int n) { int a[n]; }
+ // CHECK:         %[[COUNT:.*]] = cir.cast integral %{{.*}} : !s32i -> !u32i
+ // CHECK:         %[[SIZE:.*]] = cir.cast integral %[[COUNT]] : !u32i -> !u64i
+ // CHECK:         cir.alloca "a" {{.*}} size(%[[SIZE]]) : !cir.ptr<!s32i>
++
++unsigned long vla_size(int n) { return sizeof(int[n]); }
++
++// CHECK-LABEL: cir.func{{.*}} @vla_size
++// CHECK:         %[[ELEMENT_SIZE:.*]] = cir.const #cir.int<4> : !u32i
++// CHECK:         cir.mul nuw %[[ELEMENT_SIZE]], %{{.*}} : !u32i
