@@ -11,6 +11,7 @@
 #include "WasmBinaryConstants.h"
 #include "mlir/IR/BuiltinAttributes.h"
 #include "wasmstack/WasmStackOps.h"
+#include "llvm/Support/MathExtras.h"
 #include <optional>
 
 using namespace mlir;
@@ -268,14 +269,6 @@ static uint32_t getU32Attr(Operation *op, StringRef name) {
   return attr.getValue().getZExtValue();
 }
 
-/// Not llvm::Log2_32: an alignment of 0 must encode as 0.
-static uint32_t floorLog2(uint32_t value) {
-  uint32_t log2 = 0;
-  for (; value > 1; value >>= 1)
-    ++log2;
-  return log2;
-}
-
 std::optional<LogicalResult>
 OpcodeEmitter::tryEmitFixedOpcodeOp(Operation *op) {
   using namespace wc::Opcode;
@@ -329,30 +322,34 @@ OpcodeEmitter::tryEmitFixedOpcodeOp(Operation *op) {
       {TypeID::get<LocalSetOp>(), LocalSet},
       {TypeID::get<LocalTeeOp>(), LocalTee},
   };
-  static const DenseMap<TypeID, uint8_t> memargOps = {
-      {TypeID::get<I32LoadOp>(), I32Load},
-      {TypeID::get<I64LoadOp>(), I64Load},
-      {TypeID::get<F32LoadOp>(), F32Load},
-      {TypeID::get<F64LoadOp>(), F64Load},
-      {TypeID::get<I32Load8SOp>(), I32Load8S},
-      {TypeID::get<I32Load8UOp>(), I32Load8U},
-      {TypeID::get<I32Load16SOp>(), I32Load16S},
-      {TypeID::get<I32Load16UOp>(), I32Load16U},
-      {TypeID::get<I64Load8SOp>(), I64Load8S},
-      {TypeID::get<I64Load8UOp>(), I64Load8U},
-      {TypeID::get<I64Load16SOp>(), I64Load16S},
-      {TypeID::get<I64Load16UOp>(), I64Load16U},
-      {TypeID::get<I64Load32SOp>(), I64Load32S},
-      {TypeID::get<I64Load32UOp>(), I64Load32U},
-      {TypeID::get<I32StoreOp>(), I32Store},
-      {TypeID::get<I64StoreOp>(), I64Store},
-      {TypeID::get<F32StoreOp>(), F32Store},
-      {TypeID::get<F64StoreOp>(), F64Store},
-      {TypeID::get<I32Store8Op>(), I32Store8},
-      {TypeID::get<I32Store16Op>(), I32Store16},
-      {TypeID::get<I64Store8Op>(), I64Store8},
-      {TypeID::get<I64Store16Op>(), I64Store16},
-      {TypeID::get<I64Store32Op>(), I64Store32},
+  struct MemoryAccess {
+    uint8_t opcode;
+    uint32_t naturalAlign;
+  };
+  static const DenseMap<TypeID, MemoryAccess> memargOps = {
+      {TypeID::get<I32LoadOp>(), {I32Load, 4}},
+      {TypeID::get<I64LoadOp>(), {I64Load, 8}},
+      {TypeID::get<F32LoadOp>(), {F32Load, 4}},
+      {TypeID::get<F64LoadOp>(), {F64Load, 8}},
+      {TypeID::get<I32Load8SOp>(), {I32Load8S, 1}},
+      {TypeID::get<I32Load8UOp>(), {I32Load8U, 1}},
+      {TypeID::get<I32Load16SOp>(), {I32Load16S, 2}},
+      {TypeID::get<I32Load16UOp>(), {I32Load16U, 2}},
+      {TypeID::get<I64Load8SOp>(), {I64Load8S, 1}},
+      {TypeID::get<I64Load8UOp>(), {I64Load8U, 1}},
+      {TypeID::get<I64Load16SOp>(), {I64Load16S, 2}},
+      {TypeID::get<I64Load16UOp>(), {I64Load16U, 2}},
+      {TypeID::get<I64Load32SOp>(), {I64Load32S, 4}},
+      {TypeID::get<I64Load32UOp>(), {I64Load32U, 4}},
+      {TypeID::get<I32StoreOp>(), {I32Store, 4}},
+      {TypeID::get<I64StoreOp>(), {I64Store, 8}},
+      {TypeID::get<F32StoreOp>(), {F32Store, 4}},
+      {TypeID::get<F64StoreOp>(), {F64Store, 8}},
+      {TypeID::get<I32Store8Op>(), {I32Store8, 1}},
+      {TypeID::get<I32Store16Op>(), {I32Store16, 2}},
+      {TypeID::get<I64Store8Op>(), {I64Store8, 1}},
+      {TypeID::get<I64Store16Op>(), {I64Store16, 2}},
+      {TypeID::get<I64Store32Op>(), {I64Store32, 4}},
   };
   static const DenseMap<TypeID, uint8_t> memoryIndexOps = {
       {TypeID::get<MemorySizeOp>(), MemorySize},
@@ -373,9 +370,17 @@ OpcodeEmitter::tryEmitFixedOpcodeOp(Operation *op) {
     writer.writeULEB128(getU32Attr(op, "index"));
     return success();
   }
-  if (auto opcode = lookupOpcode(memargOps, op)) {
-    writer.writeByte(*opcode);
-    writer.writeULEB128(floorLog2(getU32Attr(op, "align")));
+  if (auto it = memargOps.find(op->getName().getTypeID());
+      it != memargOps.end()) {
+    auto [opcode, naturalAlign] = it->second;
+    uint32_t align = getU32Attr(op, "align");
+    if (!llvm::isPowerOf2_32(align) || align > naturalAlign)
+      return op->emitOpError("alignment ")
+             << align
+             << " is not a power of two up to the natural alignment of "
+             << naturalAlign;
+    writer.writeByte(opcode);
+    writer.writeULEB128(llvm::Log2_32(align));
     writer.writeULEB128(getU32Attr(op, "offset"));
     return success();
   }
