@@ -1,0 +1,79 @@
+// RUN: wasm-opt %s --convert-cir-to-core --split-input-file --verify-diagnostics
+
+!s32i = !cir.int<s, 32>
+// expected-error@+1 {{convert-cir-to-core: unsupported target: the data layout of the module makes pointers 8 bytes wide, wasm32 needs 4}}
+module {
+cir.func @needs_a_wasm32_data_layout(%a: !s32i) -> !s32i {
+  cir.return %a : !s32i
+}
+}
+
+// -----
+
+!rec_H = !cir.struct<"H" {data !cir.f16}>
+module attributes {dlti.dl_spec = #dlti.dl_spec<!cir.ptr<!cir.void> = #cir.ptr_spec<size = 32, abi = 32, preferred = 32, index = 32>>} {
+// expected-error@+2 {{convert-cir-to-core: unsupported type '!cir.f16' in a function signature}}
+// expected-error@+1 {{failed to legalize operation 'cir.func'}}
+cir.func private @half_precision_in_a_record(!rec_H)
+}
+
+// -----
+
+!s129i = !cir.int<s, 129>
+module attributes {dlti.dl_spec = #dlti.dl_spec<!cir.ptr<!cir.void> = #cir.ptr_spec<size = 32, abi = 32, preferred = 32, index = 32>>} {
+cir.func @integer_wider_than_128_bits(%p: !cir.ptr<!s129i>) {
+// expected-error@+2 {{convert-cir-to-core: unsupported type '!cir.int<s, 129>'}}
+// expected-error@+1 {{failed to legalize operation 'cir.const'}}
+  %0 = cir.const #cir.int<1> : !s129i
+  cir.return
+}
+}
+
+// -----
+
+!u8i = !cir.int<u, 8>
+module attributes {dlti.dl_spec = #dlti.dl_spec<!cir.ptr<!cir.void> = #cir.ptr_spec<size = 32, abi = 32, preferred = 32, index = 32>>} {
+cir.func @operation_without_a_pattern() -> !cir.ptr<!u8i> {
+// expected-error@+1 {{failed to legalize operation 'cir.address_of_return_address'}}
+  %0 = cir.address_of_return_address : !cir.ptr<!u8i>
+  cir.return %0 : !cir.ptr<!u8i>
+}
+}
+
+// -----
+
+module attributes {dlti.dl_spec = #dlti.dl_spec<!cir.ptr<!cir.void> = #cir.ptr_spec<size = 32, abi = 32, preferred = 32, index = 32>>} {
+// expected-error@+2 {{convert-cir-to-core: unsupported symbol list @llvm.unknown}}
+// expected-error@+1 {{failed to legalize operation 'cir.global'}}
+cir.global "private" appending @llvm.unknown = #cir.zero : !cir.array<!cir.ptr<!cir.void> x 1>
+}
+
+// -----
+
+!s32i = !cir.int<s, 32>
+module attributes {dlti.dl_spec = #dlti.dl_spec<!cir.ptr<!cir.void> = #cir.ptr_spec<size = 32, abi = 32, preferred = 32, index = 32>>} {
+cir.func private @vfork() -> !s32i attributes {returns_twice}
+cir.func @spawn() {
+// expected-error@+2 {{convert-cir-to-core: unsupported nonlocal jump through @vfork}}
+// expected-error@+1 {{failed to legalize operation 'cir.call'}}
+  %0 = cir.call @vfork() {returns_twice} : () -> !s32i
+  cir.return
+}
+}
+
+// -----
+
+module attributes {dlti.dl_spec = #dlti.dl_spec<!cir.ptr<!cir.void> = #cir.ptr_spec<size = 32, abi = 32, preferred = 32, index = 32>>} {
+// expected-error@+2 {{convert-cir-to-core: unsupported function signature with 1024 wasm parameters, of which engines accept 1000}}
+// expected-error@+1 {{failed to legalize operation 'cir.func'}}
+cir.func private @more_lanes_than_parameters(!cir.vector<1024 x !cir.float>)
+}
+
+// -----
+
+!s32i = !cir.int<s, 32>
+module attributes {dlti.dl_spec = #dlti.dl_spec<!cir.ptr<!cir.void> = #cir.ptr_spec<size = 32, abi = 32, preferred = 32, index = 32>>} {
+// expected-error@+2 {{convert-cir-to-core: unsupported address space 1 of @wasm_global}}
+// expected-error@+1 {{failed to legalize operation 'cir.global'}}
+cir.global external target_address_space(1) @wasm_global = #cir.int<0> : !s32i align(4)
+}

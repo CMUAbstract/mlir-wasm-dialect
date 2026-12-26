@@ -1,0 +1,274 @@
+// RUN: wasm-opt %s --convert-cir-to-core | FileCheck %s
+
+!s8i = !cir.int<s, 8>
+!u8i = !cir.int<u, 8>
+!u16i = !cir.int<u, 16>
+!s32i = !cir.int<s, 32>
+!u32i = !cir.int<u, 32>
+!s64i = !cir.int<s, 64>
+!s128i = !cir.int<s, 128>
+!s16i = !cir.int<s, 16>
+!u64i = !cir.int<u, 64>
+
+!rec_A = !cir.struct<"A" {data !s32i, data !s32i}>
+!rec_I = !cir.struct<"I" {data !s32i}>
+!rec_C = !cir.struct<"C" {data !s8i}>
+!rec_B5 = !cir.struct<"B5" {bitfield !cir.bitfield<!u8i, [#cir.bitfield_decl<!s32i, 5>]>, pad !cir.array<!u8i x 3>}>
+!rec_B53 = !cir.struct<"B53" {bitfield !cir.bitfield<!u8i, [#cir.bitfield_decl<!s32i, 5>, #cir.bitfield_decl<!s32i, 3>]>, pad !cir.array<!u8i x 3>}>
+!rec_BE = !cir.struct<"BE" {data !s32i, empty !cir.bitfield<!u8i, [#cir.bitfield_decl<!s32i, 3, unnamed>]>}>
+!rec_BZ = !cir.struct<"BZ" {data !s32i, empty !cir.bitfield<[#cir.bitfield_decl<!s32i, 0, unnamed>]>}>
+!rec_EU = !cir.struct<"EU" {empty !cir.bitfield<!u8i, [#cir.bitfield_decl<!s32i, 3, unnamed>]>}>
+!rec_EU0 = !cir.struct<"EU0" {empty !cir.bitfield<[#cir.bitfield_decl<!s32i, 0, unnamed>]>}>
+!rec_Z = !cir.struct<"Z" {empty !cir.array<!s32i x 0>}>
+!rec_E = !cir.struct<"E" {}>
+!rec_EX = !cir.struct<"EX" {empty !rec_E, data !s32i}>
+!rec_EN = !cir.struct<"EN" {empty !rec_E}>
+!rec_EA = !cir.struct<"EA" {empty !cir.array<!rec_E x 3>}>
+!rec_FX = !cir.struct<"FX" {data !s32i, data !cir.array<!s8i x 0>}>
+!rec_A1 = !cir.struct<"A1" {data !cir.array<!s32i x 1>}>
+!rec_A1S = !cir.struct<"A1S" {data !cir.array<!rec_I x 1>}>
+!rec_A2 = !cir.struct<"A2" {data !cir.array<!s32i x 2>}>
+!rec_U1 = !cir.union<"U1" {data !s32i}>
+!rec_UF = !cir.union<"UF" {data !s32i, data !cir.float}>
+!rec_UCI = !cir.union<"UCI" {data !cir.array<!s8i x 4>, data !s32i}>
+!rec_USI = !cir.union<"USI" {data !rec_I}>
+!rec_UE = !cir.union<"UE" {}>
+!rec_AL = !cir.struct<"AL" {data !s32i, pad !cir.array<!u8i x 12>}>
+!rec_CA = !cir.struct<"CA" {data !s8i, pad !cir.array<!u8i x 3>}>
+!rec_PI = !cir.struct<"PI" {data !s32i}>
+!rec_CF = !cir.struct<"CF" {data !cir.complex<!cir.float>}>
+!rec_LD = !cir.struct<"LD" {data !cir.long_double<!cir.f128>}>
+!rec_I128 = !cir.struct<"I128" {data !s128i}>
+!rec_V = !cir.struct<"V" {data !cir.vector<4 x !s32i>}>
+!rec_BB = !cir.struct<"BB" {data !cir.bool}>
+!rec_ZX = !cir.struct<"ZX" {empty !cir.array<!s32i x 0>, data !s32i}>
+!rec_LB = !cir.struct<"LB" {bitfield !cir.bitfield<!u64i, [#cir.bitfield_decl<!s64i, 33>]>}>
+!rec_LB2 = !cir.struct<"LB2" {bitfield !cir.bitfield<!u8i, [#cir.bitfield_decl<!s64i, 3>]>, pad !cir.array<!u8i x 7>}>
+!rec_B32 = !cir.struct<"B32" {bitfield !cir.bitfield<!u32i, [#cir.bitfield_decl<!s32i, 32>]>}>
+!rec_SB = !cir.struct<"SB" {bitfield !cir.bitfield<!u16i, [#cir.bitfield_decl<!s16i, 9>]>}>
+!rec_UB = !cir.union<"UB" {bitfield !cir.bitfield<!u8i, [#cir.bitfield_decl<!s32i, 5>]>}, padding = {!cir.array<!u8i x 3>}>
+!rec_UB2 = !cir.union<"UB2" {bitfield !cir.bitfield<!u8i, [#cir.bitfield_decl<!s32i, 5>]>, bitfield !cir.bitfield<!u8i, [#cir.bitfield_decl<!s32i, 3>]>}, padding = {!cir.array<!u8i x 3>}>
+!rec_UEI = !cir.union<"UEI" {empty !rec_E, data !s32i}>
+!rec_UZ = !cir.union<"UZ" {empty !cir.array<!s32i x 0>, data !cir.float}>
+!rec_UBI = !cir.struct<"UBI" {empty !cir.bitfield<!u8i, [#cir.bitfield_decl<!s32i, 5, unnamed>]>, data !s32i}>
+!rec_CP = !cir.struct<"CP" {data !s8i, pad !cir.array<!u8i x 3>, empty !cir.bitfield<[#cir.bitfield_decl<!s32i, 0, unnamed>]>}>
+!rec_anon2E0 = !cir.struct<"anon.0" {data !s32i}>
+!rec_UID = !cir.union<"UID" {data !rec_anon2E0, empty !rec_E, empty !cir.array<!s32i x 0>}>
+!rec_BLE = !cir.struct<"BLE" {data !rec_EU, data !s32i}>
+!rec_EUA = !cir.struct<"EUA" {data !rec_EU}>
+!rec_AP = !cir.struct<"AP" {data !rec_A}>
+!rec_NF = !cir.struct<"NF" {bitfield !cir.bitfield<!u8i, [#cir.bitfield_decl<!s32i, 5>]>, pad !cir.array<!u8i x 3>, empty !cir.bitfield<[#cir.bitfield_decl<!s32i, 0, unnamed>]>, empty !cir.bitfield<!u8i, [#cir.bitfield_decl<!s32i, 3, unnamed>]>, pad !cir.array<!u8i x 3>}>
+!rec_P5 = !cir.struct<"P5" {bitfield !cir.bitfield<!u8i, [#cir.bitfield_decl<!s32i, 5>]>}>
+!rec_I24 = !cir.struct<"I24" {bitfield !cir.bitfield<!u32i, [#cir.bitfield_decl<!s32i, 24>]>}>
+!rec_X1 = !cir.struct<"X1" {data !s32i, empty !cir.array<!s32i x 0>}>
+!rec_X3 = !cir.struct<"X3" {empty !cir.array<!cir.array<!s32i x 0> x 3>, data !cir.float}>
+!rec_X4 = !cir.struct<"X4" {data !cir.array<!rec_EU x 2>, data !s32i}>
+!rec_X5 = !cir.struct<"X5" {empty !cir.array<!rec_E x 0>, data !s32i}>
+!rec_X6 = !cir.struct<"X6" {data !cir.array<!rec_EU x 2>}>
+!rec_X7 = !cir.struct<"X7" {bitfield !cir.bitfield<!u8i, [#cir.bitfield_decl<!s32i, 3, unnamed>, #cir.bitfield_decl<!s32i, 5>]>, pad !cir.array<!u8i x 3>}>
+!rec_X8 = !cir.struct<"X8" {bitfield !cir.bitfield<!u32i, [#cir.bitfield_decl<!s32i, 5>, #cir.bitfield_decl<!s32i, 27, unnamed>]>}>
+!rec_X9 = !cir.struct<"X9" {bitfield !cir.bitfield<!u8i, [#cir.bitfield_decl<!cir.bool, 1>]>}>
+!rec_Xa = !cir.struct<"Xa" {data !cir.array<!cir.array<!s32i x 1> x 1>}>
+!rec_Xc = !cir.struct<"Xc" {data !s32i, data !cir.array<!rec_E x 0>}>
+!rec_Xd = !cir.struct<"Xd" {data !rec_anon2E0, data !s8i}>
+!rec_anon2E1 = !cir.struct<"anon.1" {}>
+!rec_anon2E2 = !cir.union<"anon.2" {data !s32i}>
+!rec_Xf = !cir.struct<"Xf" {empty !rec_anon2E1, data !rec_anon2E2}>
+!rec_anon2E3 = !cir.struct<"anon.3" {bitfield !cir.bitfield<!u8i, [#cir.bitfield_decl<!s32i, 5>]>, pad !cir.array<!u8i x 3>}>
+!rec_Xg = !cir.struct<"Xg" {data !rec_anon2E3}>
+!rec_Xh = !cir.struct<"Xh" {data !s64i}>
+!rec_Xk = !cir.struct<"Xk" {bitfield !cir.bitfield<!u32i, [#cir.bitfield_decl<!s32i, 8, unnamed>, #cir.bitfield_decl<!s32i, 24>]>}>
+
+module attributes {dlti.dl_spec = #dlti.dl_spec<!cir.ptr<!cir.void> = #cir.ptr_spec<size = 32, abi = 32, preferred = 32, index = 32>>} {
+
+// CHECK-LABEL: func.func private @pass_A(
+// CHECK-SAME:    i32, i32)
+cir.func private @pass_A(!rec_A) -> !rec_A
+// CHECK-LABEL: func.func private @pass_I(
+// CHECK-SAME:    i32) -> i32
+cir.func private @pass_I(!rec_I) -> !rec_I
+// CHECK-LABEL: func.func private @pass_C(
+// CHECK-SAME:    i32) -> i32
+cir.func private @pass_C(!rec_C) -> !rec_C
+// CHECK-LABEL: func.func private @pass_B5(
+// CHECK-SAME:    i32) -> i32
+cir.func private @pass_B5(!rec_B5) -> !rec_B5
+// CHECK-LABEL: func.func private @pass_B53(
+// CHECK-SAME:    i32, i32)
+cir.func private @pass_B53(!rec_B53) -> !rec_B53
+// CHECK-LABEL: func.func private @pass_BE(
+// CHECK-SAME:    i32, i32)
+cir.func private @pass_BE(!rec_BE) -> !rec_BE
+// CHECK-LABEL: func.func private @pass_BZ(
+// CHECK-SAME:    i32) -> i32
+cir.func private @pass_BZ(!rec_BZ) -> !rec_BZ
+// CHECK-LABEL: func.func private @pass_EU(
+// CHECK-SAME:    )
+cir.func private @pass_EU(!rec_EU) -> !rec_EU
+// CHECK-LABEL: func.func private @pass_EU0(
+// CHECK-SAME:    )
+cir.func private @pass_EU0(!rec_EU0) -> !rec_EU0
+// CHECK-LABEL: func.func private @pass_Z(
+// CHECK-SAME:    )
+cir.func private @pass_Z(!rec_Z) -> !rec_Z
+// CHECK-LABEL: func.func private @pass_EX(
+// CHECK-SAME:    i32) -> i32
+cir.func private @pass_EX(!rec_EX) -> !rec_EX
+// CHECK-LABEL: func.func private @pass_EN(
+// CHECK-SAME:    )
+cir.func private @pass_EN(!rec_EN) -> !rec_EN
+// CHECK-LABEL: func.func private @pass_EA(
+// CHECK-SAME:    )
+cir.func private @pass_EA(!rec_EA) -> !rec_EA
+// CHECK-LABEL: func.func private @pass_FX(
+// CHECK-SAME:    i32, i32)
+cir.func private @pass_FX(!rec_FX) -> !rec_FX
+// CHECK-LABEL: func.func private @pass_A1(
+// CHECK-SAME:    i32) -> i32
+cir.func private @pass_A1(!rec_A1) -> !rec_A1
+// CHECK-LABEL: func.func private @pass_A1S(
+// CHECK-SAME:    i32) -> i32
+cir.func private @pass_A1S(!rec_A1S) -> !rec_A1S
+// CHECK-LABEL: func.func private @pass_A2(
+// CHECK-SAME:    i32, i32)
+cir.func private @pass_A2(!rec_A2) -> !rec_A2
+// CHECK-LABEL: func.func private @pass_U1(
+// CHECK-SAME:    i32) -> i32
+cir.func private @pass_U1(!rec_U1) -> !rec_U1
+// CHECK-LABEL: func.func private @pass_UF(
+// CHECK-SAME:    i32, i32)
+cir.func private @pass_UF(!rec_UF) -> !rec_UF
+// CHECK-LABEL: func.func private @pass_UCI(
+// CHECK-SAME:    i32, i32)
+cir.func private @pass_UCI(!rec_UCI) -> !rec_UCI
+// CHECK-LABEL: func.func private @pass_USI(
+// CHECK-SAME:    i32) -> i32
+cir.func private @pass_USI(!rec_USI) -> !rec_USI
+// CHECK-LABEL: func.func private @pass_UE(
+// CHECK-SAME:    )
+cir.func private @pass_UE(!rec_UE) -> !rec_UE
+// CHECK-LABEL: func.func private @pass_AL(
+// CHECK-SAME:    i32, i32)
+cir.func private @pass_AL(!rec_AL) -> !rec_AL
+// CHECK-LABEL: func.func private @pass_CA(
+// CHECK-SAME:    i32, i32)
+cir.func private @pass_CA(!rec_CA) -> !rec_CA
+// CHECK-LABEL: func.func private @pass_PI(
+// CHECK-SAME:    i32) -> i32
+cir.func private @pass_PI(!rec_PI) -> !rec_PI
+// CHECK-LABEL: func.func private @pass_CF(
+// CHECK-SAME:    i32, i32)
+cir.func private @pass_CF(!rec_CF) -> !rec_CF
+// CHECK-LABEL: func.func private @pass_LD(
+// CHECK-SAME:    i32, f128)
+cir.func private @pass_LD(!rec_LD) -> !rec_LD
+// CHECK-LABEL: func.func private @pass_I128(
+// CHECK-SAME:    i32, i128)
+cir.func private @pass_I128(!rec_I128) -> !rec_I128
+// CHECK-LABEL: func.func private @pass_V(
+// CHECK-SAME:    i32, i32)
+cir.func private @pass_V(!rec_V) -> !rec_V
+// CHECK-LABEL: func.func private @pass_BB(
+// CHECK-SAME:    i32) -> i32
+cir.func private @pass_BB(!rec_BB) -> !rec_BB
+// CHECK-LABEL: func.func private @pass_ZX(
+// CHECK-SAME:    i32) -> i32
+cir.func private @pass_ZX(!rec_ZX) -> !rec_ZX
+// CHECK-LABEL: func.func private @pass_LB(
+// CHECK-SAME:    i64) -> i64
+cir.func private @pass_LB(!rec_LB) -> !rec_LB
+// CHECK-LABEL: func.func private @pass_LB2(
+// CHECK-SAME:    i64) -> i64
+cir.func private @pass_LB2(!rec_LB2) -> !rec_LB2
+// CHECK-LABEL: func.func private @pass_B32(
+// CHECK-SAME:    i32) -> i32
+cir.func private @pass_B32(!rec_B32) -> !rec_B32
+// CHECK-LABEL: func.func private @pass_SB(
+// CHECK-SAME:    i32) -> i32
+cir.func private @pass_SB(!rec_SB) -> !rec_SB
+// CHECK-LABEL: func.func private @pass_UB(
+// CHECK-SAME:    i32) -> i32
+cir.func private @pass_UB(!rec_UB) -> !rec_UB
+// CHECK-LABEL: func.func private @pass_UB2(
+// CHECK-SAME:    i32, i32)
+cir.func private @pass_UB2(!rec_UB2) -> !rec_UB2
+// CHECK-LABEL: func.func private @pass_UEI(
+// CHECK-SAME:    i32) -> i32
+cir.func private @pass_UEI(!rec_UEI) -> !rec_UEI
+// CHECK-LABEL: func.func private @pass_UZ(
+// CHECK-SAME:    f32) -> f32
+cir.func private @pass_UZ(!rec_UZ) -> !rec_UZ
+// CHECK-LABEL: func.func private @pass_UBI(
+// CHECK-SAME:    i32, i32)
+cir.func private @pass_UBI(!rec_UBI) -> !rec_UBI
+// CHECK-LABEL: func.func private @pass_CP(
+// CHECK-SAME:    i32, i32)
+cir.func private @pass_CP(!rec_CP) -> !rec_CP
+// CHECK-LABEL: func.func private @pass_UID(
+// CHECK-SAME:    i32) -> i32
+cir.func private @pass_UID(!rec_UID) -> !rec_UID
+// CHECK-LABEL: func.func private @pass_BLE(
+// CHECK-SAME:    i32, i32)
+cir.func private @pass_BLE(!rec_BLE) -> !rec_BLE
+// CHECK-LABEL: func.func private @pass_EUA(
+// CHECK-SAME:    )
+cir.func private @pass_EUA(!rec_EUA) -> !rec_EUA
+// CHECK-LABEL: func.func private @pass_AP(
+// CHECK-SAME:    i32, i32)
+cir.func private @pass_AP(!rec_AP) -> !rec_AP
+// CHECK-LABEL: func.func private @pass_NF(
+// CHECK-SAME:    i32, i32)
+cir.func private @pass_NF(!rec_NF) -> !rec_NF
+// CHECK-LABEL: func.func private @pass_P5(
+// CHECK-SAME:    i32, i32)
+cir.func private @pass_P5(!rec_P5) -> !rec_P5
+// CHECK-LABEL: func.func private @pass_I24(
+// CHECK-SAME:    i32) -> i32
+cir.func private @pass_I24(!rec_I24) -> !rec_I24
+// CHECK-LABEL: func.func private @pass_X1(
+// CHECK-SAME:    i32) -> i32
+cir.func private @pass_X1(!rec_X1) -> !rec_X1
+// CHECK-LABEL: func.func private @pass_X3(
+// CHECK-SAME:    f32) -> f32
+cir.func private @pass_X3(!rec_X3) -> !rec_X3
+// CHECK-LABEL: func.func private @pass_X4(
+// CHECK-SAME:    i32, i32)
+cir.func private @pass_X4(!rec_X4) -> !rec_X4
+// CHECK-LABEL: func.func private @pass_X5(
+// CHECK-SAME:    i32) -> i32
+cir.func private @pass_X5(!rec_X5) -> !rec_X5
+// CHECK-LABEL: func.func private @pass_X6(
+// CHECK-SAME:    )
+cir.func private @pass_X6(!rec_X6) -> !rec_X6
+// CHECK-LABEL: func.func private @pass_X7(
+// CHECK-SAME:    i32) -> i32
+cir.func private @pass_X7(!rec_X7) -> !rec_X7
+// CHECK-LABEL: func.func private @pass_X8(
+// CHECK-SAME:    i32) -> i32
+cir.func private @pass_X8(!rec_X8) -> !rec_X8
+// CHECK-LABEL: func.func private @pass_X9(
+// CHECK-SAME:    i32) -> i32
+cir.func private @pass_X9(!rec_X9) -> !rec_X9
+// CHECK-LABEL: func.func private @pass_Xa(
+// CHECK-SAME:    i32) -> i32
+cir.func private @pass_Xa(!rec_Xa) -> !rec_Xa
+// CHECK-LABEL: func.func private @pass_Xc(
+// CHECK-SAME:    i32, i32)
+cir.func private @pass_Xc(!rec_Xc) -> !rec_Xc
+// CHECK-LABEL: func.func private @pass_Xd(
+// CHECK-SAME:    i32, i32)
+cir.func private @pass_Xd(!rec_Xd) -> !rec_Xd
+// CHECK-LABEL: func.func private @pass_Xf(
+// CHECK-SAME:    i32) -> i32
+cir.func private @pass_Xf(!rec_Xf) -> !rec_Xf
+// CHECK-LABEL: func.func private @pass_Xg(
+// CHECK-SAME:    i32) -> i32
+cir.func private @pass_Xg(!rec_Xg) -> !rec_Xg
+// CHECK-LABEL: func.func private @pass_Xh(
+// CHECK-SAME:    i64) -> i64
+cir.func private @pass_Xh(!rec_Xh) -> !rec_Xh
+// CHECK-LABEL: func.func private @pass_Xk(
+// CHECK-SAME:    i32) -> i32
+cir.func private @pass_Xk(!rec_Xk) -> !rec_Xk
+
+}

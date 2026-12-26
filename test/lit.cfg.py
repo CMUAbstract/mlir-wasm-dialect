@@ -84,6 +84,9 @@ llvm_config.add_tool_substitutions(
     wabt_tools, tool_dirs + [config.environment.get("PATH", "")]
 )
 
+if config.enable_cir:
+    config.available_features.add("cir")
+
 if all(tool.was_resolved for tool in wabt_tools):
     config.available_features.add("wabt")
 

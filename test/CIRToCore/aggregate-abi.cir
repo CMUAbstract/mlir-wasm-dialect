@@ -1,0 +1,342 @@
+// RUN: wasm-opt %s --convert-cir-to-core | FileCheck %s
+
+!s8i = !cir.int<s, 8>
+!s32i = !cir.int<s, 32>
+!f128 = !cir.long_double<!cir.f128>
+
+!rec_S = !cir.struct<"S" {data !s32i, data !s32i}>
+!rec_I = !cir.struct<"I" {data !s32i}>
+!rec_C = !cir.struct<"C" {data !s8i}>
+!rec_D = !cir.struct<"D" {data !cir.double}>
+!rec_LD = !cir.struct<"LD" {data !f128}>
+!rec_PI = !cir.struct<"PI" packed {data !s32i}>
+!rec_E = !cir.struct<"E" {}>
+!rec_TU = !cir.union<"TU" {data !cir.ptr<!s32i>, data !cir.ptr<!s8i>}>
+!v4s32 = !cir.vector<4 x !s32i>
+!v1s32 = !cir.vector<1 x !s32i>
+!v2s8 = !cir.vector<2 x !s8i>
+!v1ld = !cir.vector<1 x !f128>
+!rec_V = !cir.struct<"V" {data !v2s8}>
+!cfloat = !cir.complex<!cir.float>
+
+module attributes {cir.record_layouts = {TU = #cir.record_layout<arg_passing_kind = can_pass_in_regs, has_trivial_dtor = true, record_align = 4, transparent_union = true>}, dlti.dl_spec = #dlti.dl_spec<!cir.ptr<!cir.void> = #cir.ptr_spec<size = 32, abi = 32, preferred = 32, index = 32>>} {
+
+// CHECK-LABEL: func.func @aggregate_parameter_is_the_callers_copy(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: i32, [[ARG1:%[^ ,:)]+]]: i32) {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[ARG0]], [[ARG1]] : i32, i32)
+// CHECK-NEXT:    [[BB1]]([[V0:%[^ ,:)]+]]: i32, [[V1:%[^ ,:)]+]]: i32):
+// CHECK-NEXT:    [[V2:%[^ ,:)]+]] = arith.constant 8 : i32
+// CHECK-NEXT:    wami.memory_copy [[V1]], [[V0]], [[V2]]
+// CHECK-NEXT:    return
+// CHECK-NEXT:  }
+cir.func @aggregate_parameter_is_the_callers_copy(%s: !rec_S, %p: !cir.ptr<!rec_S>) {
+  cir.store align(4) %s, %p : !rec_S, !cir.ptr<!rec_S>
+  cir.return
+}
+
+// CHECK-LABEL: func.func @aggregate_result_is_stored_by_the_callee(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: i32, [[ARG1:%[^ ,:)]+]]: i32) {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[ARG1]] : i32)
+// CHECK-NEXT:    [[BB1]]([[V0:%[^ ,:)]+]]: i32):
+// CHECK-NEXT:    [[V1:%[^ ,:)]+]] = wami.alloca size 8 align 4 : i32
+// CHECK-NEXT:    [[V2:%[^ ,:)]+]] = arith.constant 8 : i32
+// CHECK-NEXT:    wami.memory_copy [[V1]], [[V0]], [[V2]]
+// CHECK-NEXT:    [[V3:%[^ ,:)]+]] = arith.constant 8 : i32
+// CHECK-NEXT:    wami.memory_copy [[ARG0]], [[V1]], [[V3]]
+// CHECK-NEXT:    return
+// CHECK-NEXT:  }
+cir.func @aggregate_result_is_stored_by_the_callee(%p: !cir.ptr<!rec_S>) -> !rec_S {
+  %0 = cir.load align(4) %p : !cir.ptr<!rec_S>, !rec_S
+  cir.return %0 : !rec_S
+}
+
+// CHECK-LABEL: func.func @aggregate_call(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: i32, [[ARG1:%[^ ,:)]+]]: i32) {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[ARG0]], [[ARG1]] : i32, i32)
+// CHECK-NEXT:    [[BB1]]([[V0:%[^ ,:)]+]]: i32, [[V1:%[^ ,:)]+]]: i32):
+// CHECK-NEXT:    [[V2:%[^ ,:)]+]] = wami.alloca size 8 align 4 : i32
+// CHECK-NEXT:    call @aggregate_result_is_stored_by_the_callee([[V2]], [[V1]]) : (i32, i32) -> ()
+// CHECK-NEXT:    [[V3:%[^ ,:)]+]] = wami.alloca size 8 align 4 : i32
+// CHECK-NEXT:    [[V4:%[^ ,:)]+]] = arith.constant 8 : i32
+// CHECK-NEXT:    wami.memory_copy [[V3]], [[V2]], [[V4]]
+// CHECK-NEXT:    call @aggregate_parameter_is_the_callers_copy([[V3]], [[V1]]) : (i32, i32) -> ()
+// CHECK-NEXT:    return
+// CHECK-NEXT:  }
+cir.func @aggregate_call(%s: !rec_S, %p: !cir.ptr<!rec_S>) {
+  %0 = cir.call @aggregate_result_is_stored_by_the_callee(%p) : (!cir.ptr<!rec_S>) -> !rec_S
+  cir.call @aggregate_parameter_is_the_callers_copy(%0, %p) : (!rec_S, !cir.ptr<!rec_S>) -> ()
+  cir.return
+}
+
+// CHECK-LABEL: func.func @unwrapped_int(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: i32) -> i32 {
+// CHECK-NEXT:    [[V0:%[^ ,:)]+]] = wami.alloca size 4 align 4 : i32
+// CHECK-NEXT:    wami.store [[V0]], [[ARG0]] align 4 : i32
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[V0]] : i32)
+// CHECK-NEXT:    [[BB1]]([[V1:%[^ ,:)]+]]: i32):
+// CHECK-NEXT:    [[V2:%[^ ,:)]+]] = wami.load [[V1]] align 4 : i32
+// CHECK-NEXT:    return [[V2]] : i32
+// CHECK-NEXT:  }
+cir.func @unwrapped_int(%s: !rec_I) -> !rec_I {
+  cir.return %s : !rec_I
+}
+
+// CHECK-LABEL: func.func @unwrapped_char_has_unspecified_upper_bits(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: i32) -> i32 {
+// CHECK-NEXT:    [[V0:%[^ ,:)]+]] = arith.trunci [[ARG0]] : i32 to i8
+// CHECK-NEXT:    [[V1:%[^ ,:)]+]] = wami.alloca size 1 align 1 : i32
+// CHECK-NEXT:    wami.scalar_store [[V1]], [[V0]] align 1 : i8
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[V1]] : i32)
+// CHECK-NEXT:    [[BB1]]([[V2:%[^ ,:)]+]]: i32):
+// CHECK-NEXT:    [[V3:%[^ ,:)]+]] = wami.scalar_load [[V2]] align 1 : i8
+// CHECK-NEXT:    [[V4:%[^ ,:)]+]] = arith.extui [[V3]] : i8 to i32
+// CHECK-NEXT:    return [[V4]] : i32
+// CHECK-NEXT:  }
+cir.func @unwrapped_char_has_unspecified_upper_bits(%s: !rec_C) -> !rec_C {
+  cir.return %s : !rec_C
+}
+
+// CHECK-LABEL: func.func @unwrapped_packed_int_is_unaligned(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: i32) -> i32 {
+// CHECK-NEXT:    [[V0:%[^ ,:)]+]] = wami.alloca size 4 align 1 : i32
+// CHECK-NEXT:    wami.store [[V0]], [[ARG0]] align 1 : i32
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[V0]] : i32)
+// CHECK-NEXT:    [[BB1]]([[V1:%[^ ,:)]+]]: i32):
+// CHECK-NEXT:    [[V2:%[^ ,:)]+]] = wami.load [[V1]] align 1 : i32
+// CHECK-NEXT:    return [[V2]] : i32
+// CHECK-NEXT:  }
+cir.func @unwrapped_packed_int_is_unaligned(%s: !rec_PI) -> !rec_PI {
+  cir.return %s : !rec_PI
+}
+
+// CHECK-LABEL: func.func @unwrapped_double(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: f64) -> f64 {
+// CHECK-NEXT:    [[V0:%[^ ,:)]+]] = wami.alloca size 8 align 8 : i32
+// CHECK-NEXT:    wami.store [[V0]], [[ARG0]] align 8 : f64
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[V0]] : i32)
+// CHECK-NEXT:    [[BB1]]([[V1:%[^ ,:)]+]]: i32):
+// CHECK-NEXT:    [[V2:%[^ ,:)]+]] = wami.load [[V1]] align 8 : f64
+// CHECK-NEXT:    return [[V2]] : f64
+// CHECK-NEXT:  }
+cir.func @unwrapped_double(%s: !rec_D) -> !rec_D {
+  cir.return %s : !rec_D
+}
+
+// CHECK-LABEL: func.func @unwrapped_long_double_result_uses_memory(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: i32, [[ARG1:%[^ ,:)]+]]: f128) {
+// CHECK-NEXT:    [[V0:%[^ ,:)]+]] = wami.alloca size 16 align 16 : i32
+// CHECK-NEXT:    wami.scalar_store [[V0]], [[ARG1]] align 16 : f128
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[V0]] : i32)
+// CHECK-NEXT:    [[BB1]]([[V1:%[^ ,:)]+]]: i32):
+// CHECK-NEXT:    [[V2:%[^ ,:)]+]] = arith.constant 16 : i32
+// CHECK-NEXT:    wami.memory_copy [[ARG0]], [[V1]], [[V2]]
+// CHECK-NEXT:    return
+// CHECK-NEXT:  }
+cir.func @unwrapped_long_double_result_uses_memory(%s: !rec_LD) -> !rec_LD {
+  cir.return %s : !rec_LD
+}
+
+// CHECK-LABEL: func.func @empty_records_vanish(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: i32) {
+// CHECK-NEXT:    [[V0:%[^ ,:)]+]] = wami.alloca size 0 align 1 : i32
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[V0]], [[ARG0]] : i32, i32)
+// CHECK-NEXT:    [[BB1]]([[V1:%[^ ,:)]+]]: i32, [[V2:%[^ ,:)]+]]: i32):
+// CHECK-NEXT:    return
+// CHECK-NEXT:  }
+cir.func @empty_records_vanish(%s: !rec_E, %x: !s32i) -> !rec_E {
+  cir.return %s : !rec_E
+}
+
+// CHECK-LABEL: func.func @transparent_union_is_its_first_member(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: i32, [[ARG1:%[^ ,:)]+]]: i32) {
+// CHECK-NEXT:    [[V0:%[^ ,:)]+]] = wami.alloca size 4 align 4 : i32
+// CHECK-NEXT:    wami.store [[V0]], [[ARG0]] align 4 : i32
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[V0]], [[ARG1]] : i32, i32)
+// CHECK-NEXT:    [[BB1]]([[V1:%[^ ,:)]+]]: i32, [[V2:%[^ ,:)]+]]: i32):
+// CHECK-NEXT:    [[V3:%[^ ,:)]+]] = arith.constant 4 : i32
+// CHECK-NEXT:    wami.memory_copy [[V2]], [[V1]], [[V3]]
+// CHECK-NEXT:    return
+// CHECK-NEXT:  }
+cir.func @transparent_union_is_its_first_member(%u: !rec_TU, %p: !cir.ptr<!rec_TU>) {
+  cir.store align(4) %u, %p : !rec_TU, !cir.ptr<!rec_TU>
+  cir.return
+}
+
+// CHECK-LABEL: func.func @complex_uses_memory(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: i32, [[ARG1:%[^ ,:)]+]]: i32) {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[ARG1]] : i32)
+// CHECK-NEXT:    [[BB1]]([[V0:%[^ ,:)]+]]: i32):
+// CHECK-NEXT:    [[V1:%[^ ,:)]+]] = arith.constant 8 : i32
+// CHECK-NEXT:    wami.memory_copy [[ARG0]], [[V0]], [[V1]]
+// CHECK-NEXT:    return
+// CHECK-NEXT:  }
+cir.func @complex_uses_memory(%c: !cfloat) -> !cfloat {
+  cir.return %c : !cfloat
+}
+
+// CHECK-LABEL: func.func @vector_lanes_are_separate_parameters(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: i32, [[ARG1:%[^ ,:)]+]]: i32, [[ARG2:%[^ ,:)]+]]: i32, [[ARG3:%[^ ,:)]+]]: i32, [[ARG4:%[^ ,:)]+]]: i32) {
+// CHECK-NEXT:    [[V0:%[^ ,:)]+]] = wami.alloca size 16 align 16 : i32
+// CHECK-NEXT:    wami.store [[V0]], [[ARG1]] : i32
+// CHECK-NEXT:    [[V1:%[^ ,:)]+]] = arith.constant 4 : i32
+// CHECK-NEXT:    [[V2:%[^ ,:)]+]] = arith.addi [[V0]], [[V1]] : i32
+// CHECK-NEXT:    wami.store [[V2]], [[ARG2]] : i32
+// CHECK-NEXT:    [[V3:%[^ ,:)]+]] = arith.constant 8 : i32
+// CHECK-NEXT:    [[V4:%[^ ,:)]+]] = arith.addi [[V0]], [[V3]] : i32
+// CHECK-NEXT:    wami.store [[V4]], [[ARG3]] : i32
+// CHECK-NEXT:    [[V5:%[^ ,:)]+]] = arith.constant 12 : i32
+// CHECK-NEXT:    [[V6:%[^ ,:)]+]] = arith.addi [[V0]], [[V5]] : i32
+// CHECK-NEXT:    wami.store [[V6]], [[ARG4]] : i32
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[V0]] : i32)
+// CHECK-NEXT:    [[BB1]]([[V7:%[^ ,:)]+]]: i32):
+// CHECK-NEXT:    [[V8:%[^ ,:)]+]] = arith.constant 16 : i32
+// CHECK-NEXT:    wami.memory_copy [[ARG0]], [[V7]], [[V8]]
+// CHECK-NEXT:    return
+// CHECK-NEXT:  }
+cir.func @vector_lanes_are_separate_parameters(%v: !v4s32) -> !v4s32 {
+  cir.return %v : !v4s32
+}
+
+// CHECK-LABEL: func.func @calls(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: i32, [[ARG1:%[^ ,:)]+]]: i32, [[ARG2:%[^ ,:)]+]]: i32, [[ARG3:%[^ ,:)]+]]: f128) {
+// CHECK-NEXT:    [[V0:%[^ ,:)]+]] = wami.alloca size 4 align 4 : i32
+// CHECK-NEXT:    wami.store [[V0]], [[ARG0]] align 4 : i32
+// CHECK-NEXT:    [[V1:%[^ ,:)]+]] = arith.trunci [[ARG1]] : i32 to i8
+// CHECK-NEXT:    [[V2:%[^ ,:)]+]] = wami.alloca size 1 align 1 : i32
+// CHECK-NEXT:    wami.scalar_store [[V2]], [[V1]] align 1 : i8
+// CHECK-NEXT:    [[V3:%[^ ,:)]+]] = wami.alloca size 0 align 1 : i32
+// CHECK-NEXT:    [[V4:%[^ ,:)]+]] = wami.alloca size 16 align 16 : i32
+// CHECK-NEXT:    wami.scalar_store [[V4]], [[ARG3]] align 16 : f128
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[V0]], [[V2]], [[V3]], [[ARG2]], [[V4]] : i32, i32, i32, i32, i32)
+// CHECK-NEXT:    [[BB1]]([[V5:%[^ ,:)]+]]: i32, [[V6:%[^ ,:)]+]]: i32, [[V7:%[^ ,:)]+]]: i32, [[V8:%[^ ,:)]+]]: i32, [[V9:%[^ ,:)]+]]: i32):
+// CHECK-NEXT:    [[V10:%[^ ,:)]+]] = wami.load [[V5]] align 4 : i32
+// CHECK-NEXT:    [[V11:%[^ ,:)]+]] = call @unwrapped_int([[V10]]) : (i32) -> i32
+// CHECK-NEXT:    [[V12:%[^ ,:)]+]] = wami.alloca size 4 align 4 : i32
+// CHECK-NEXT:    wami.store [[V12]], [[V11]] align 4 : i32
+// CHECK-NEXT:    [[V13:%[^ ,:)]+]] = wami.scalar_load [[V6]] align 1 : i8
+// CHECK-NEXT:    [[V14:%[^ ,:)]+]] = arith.extui [[V13]] : i8 to i32
+// CHECK-NEXT:    [[V15:%[^ ,:)]+]] = call @unwrapped_char_has_unspecified_upper_bits([[V14]]) : (i32) -> i32
+// CHECK-NEXT:    [[V16:%[^ ,:)]+]] = arith.trunci [[V15]] : i32 to i8
+// CHECK-NEXT:    [[V17:%[^ ,:)]+]] = wami.alloca size 1 align 1 : i32
+// CHECK-NEXT:    wami.scalar_store [[V17]], [[V16]] align 1 : i8
+// CHECK-NEXT:    call @empty_records_vanish([[V8]]) : (i32) -> ()
+// CHECK-NEXT:    [[V18:%[^ ,:)]+]] = wami.alloca size 0 align 1 : i32
+// CHECK-NEXT:    [[V19:%[^ ,:)]+]] = wami.alloca size 16 align 16 : i32
+// CHECK-NEXT:    [[V20:%[^ ,:)]+]] = wami.scalar_load [[V9]] align 16 : f128
+// CHECK-NEXT:    call @unwrapped_long_double_result_uses_memory([[V19]], [[V20]]) : (i32, f128) -> ()
+// CHECK-NEXT:    return
+// CHECK-NEXT:  }
+cir.func @calls(%i: !rec_I, %c: !rec_C, %e: !rec_E, %x: !s32i, %ld: !rec_LD) {
+  %0 = cir.call @unwrapped_int(%i) : (!rec_I) -> !rec_I
+  %1 = cir.call @unwrapped_char_has_unspecified_upper_bits(%c) : (!rec_C) -> !rec_C
+  %2 = cir.call @empty_records_vanish(%e, %x) : (!rec_E, !s32i) -> !rec_E
+  %3 = cir.call @unwrapped_long_double_result_uses_memory(%ld) : (!rec_LD) -> !rec_LD
+  cir.return
+}
+
+// CHECK-LABEL: func.func @indirect_call(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: i32, [[ARG1:%[^ ,:)]+]]: i32, [[ARG2:%[^ ,:)]+]]: i32, [[ARG3:%[^ ,:)]+]]: i32, [[ARG4:%[^ ,:)]+]]: i32) {
+// CHECK-NEXT:    [[V0:%[^ ,:)]+]] = wami.alloca size 4 align 4 : i32
+// CHECK-NEXT:    wami.store [[V0]], [[ARG2]] align 4 : i32
+// CHECK-NEXT:    [[V1:%[^ ,:)]+]] = wami.alloca size 0 align 1 : i32
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[ARG0]], [[ARG1]], [[V0]], [[V1]], [[ARG3]], [[ARG4]] : i32, i32, i32, i32, i32, i32)
+// CHECK-NEXT:    [[BB1]]([[V2:%[^ ,:)]+]]: i32, [[V3:%[^ ,:)]+]]: i32, [[V4:%[^ ,:)]+]]: i32, [[V5:%[^ ,:)]+]]: i32, [[V6:%[^ ,:)]+]]: i32, [[V7:%[^ ,:)]+]]: i32):
+// CHECK-NEXT:    [[V8:%[^ ,:)]+]] = wami.alloca size 8 align 4 : i32
+// CHECK-NEXT:    [[V9:%[^ ,:)]+]] = wami.alloca size 8 align 4 : i32
+// CHECK-NEXT:    [[V10:%[^ ,:)]+]] = arith.constant 8 : i32
+// CHECK-NEXT:    wami.memory_copy [[V9]], [[V3]], [[V10]]
+// CHECK-NEXT:    [[V11:%[^ ,:)]+]] = wami.load [[V4]] align 4 : i32
+// CHECK-NEXT:    [[V12:%[^ ,:)]+]] = wami.alloca size 8 align 4 : i32
+// CHECK-NEXT:    [[V13:%[^ ,:)]+]] = arith.constant 8 : i32
+// CHECK-NEXT:    wami.memory_copy [[V12]], [[V6]], [[V13]]
+// CHECK-NEXT:    wami.call_indirect [[V2]]([[V8]], [[V9]], [[V11]], [[V12]]) : (i32, i32, i32, i32) -> ()
+// CHECK-NEXT:    [[V14:%[^ ,:)]+]] = arith.constant 8 : i32
+// CHECK-NEXT:    wami.memory_copy [[V7]], [[V8]], [[V14]]
+// CHECK-NEXT:    return
+// CHECK-NEXT:  }
+cir.func @indirect_call(%f: !cir.ptr<!cir.func<(!rec_S, !rec_I, !rec_E, !cfloat) -> !rec_S>>, %s: !rec_S, %i: !rec_I, %e: !rec_E, %c: !cfloat, %p: !cir.ptr<!rec_S>) {
+  %0 = cir.call %f(%s, %i, %e, %c) : (!cir.ptr<!cir.func<(!rec_S, !rec_I, !rec_E, !cfloat) -> !rec_S>>, !rec_S, !rec_I, !rec_E, !cfloat) -> !rec_S
+  cir.store align(4) %0, %p : !rec_S, !cir.ptr<!rec_S>
+  cir.return
+}
+
+// CHECK-LABEL: func.func @single_lane_result_is_a_scalar(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: i32) -> i32 {
+// CHECK-NEXT:    [[V0:%[^ ,:)]+]] = wami.alloca size 4 align 4 : i32
+// CHECK-NEXT:    wami.store [[V0]], [[ARG0]] : i32
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[V0]] : i32)
+// CHECK-NEXT:    [[BB1]]([[V1:%[^ ,:)]+]]: i32):
+// CHECK-NEXT:    [[V2:%[^ ,:)]+]] = wami.load [[V1]] : i32
+// CHECK-NEXT:    return [[V2]] : i32
+// CHECK-NEXT:  }
+cir.func @single_lane_result_is_a_scalar(%v: !v1s32) -> !v1s32 {
+  cir.return %v : !v1s32
+}
+
+// CHECK-LABEL: func.func @wide_lane_result_uses_memory(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: i32, [[ARG1:%[^ ,:)]+]]: f128) {
+// CHECK-NEXT:    [[V0:%[^ ,:)]+]] = wami.alloca size 16 align 16 : i32
+// CHECK-NEXT:    wami.scalar_store [[V0]], [[ARG1]] : f128
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[V0]] : i32)
+// CHECK-NEXT:    [[BB1]]([[V1:%[^ ,:)]+]]: i32):
+// CHECK-NEXT:    [[V2:%[^ ,:)]+]] = arith.constant 16 : i32
+// CHECK-NEXT:    wami.memory_copy [[ARG0]], [[V1]], [[V2]]
+// CHECK-NEXT:    return
+// CHECK-NEXT:  }
+cir.func @wide_lane_result_uses_memory(%v: !v1ld) -> !v1ld {
+  cir.return %v : !v1ld
+}
+
+// CHECK-LABEL: func.func @unwrapped_vector(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: i32, [[ARG1:%[^ ,:)]+]]: i32, [[ARG2:%[^ ,:)]+]]: i32) {
+// CHECK-NEXT:    [[V0:%[^ ,:)]+]] = wami.alloca size 2 align 2 : i32
+// CHECK-NEXT:    [[V1:%[^ ,:)]+]] = arith.trunci [[ARG1]] : i32 to i8
+// CHECK-NEXT:    wami.scalar_store [[V0]], [[V1]] : i8
+// CHECK-NEXT:    [[V2:%[^ ,:)]+]] = arith.constant 1 : i32
+// CHECK-NEXT:    [[V3:%[^ ,:)]+]] = arith.addi [[V0]], [[V2]] : i32
+// CHECK-NEXT:    [[V4:%[^ ,:)]+]] = arith.trunci [[ARG2]] : i32 to i8
+// CHECK-NEXT:    wami.scalar_store [[V3]], [[V4]] : i8
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[V0]] : i32)
+// CHECK-NEXT:    [[BB1]]([[V5:%[^ ,:)]+]]: i32):
+// CHECK-NEXT:    [[V6:%[^ ,:)]+]] = arith.constant 2 : i32
+// CHECK-NEXT:    wami.memory_copy [[ARG0]], [[V5]], [[V6]]
+// CHECK-NEXT:    return
+// CHECK-NEXT:  }
+cir.func @unwrapped_vector(%s: !rec_V) -> !rec_V {
+  cir.return %s : !rec_V
+}
+
+// CHECK-LABEL: func.func @vector_calls(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: i32, [[ARG1:%[^ ,:)]+]]: i32, [[ARG2:%[^ ,:)]+]]: i32) {
+// CHECK-NEXT:    [[V0:%[^ ,:)]+]] = wami.alloca size 4 align 4 : i32
+// CHECK-NEXT:    wami.store [[V0]], [[ARG0]] : i32
+// CHECK-NEXT:    [[V1:%[^ ,:)]+]] = wami.alloca size 2 align 2 : i32
+// CHECK-NEXT:    [[V2:%[^ ,:)]+]] = arith.trunci [[ARG1]] : i32 to i8
+// CHECK-NEXT:    wami.scalar_store [[V1]], [[V2]] : i8
+// CHECK-NEXT:    [[V3:%[^ ,:)]+]] = arith.constant 1 : i32
+// CHECK-NEXT:    [[V4:%[^ ,:)]+]] = arith.addi [[V1]], [[V3]] : i32
+// CHECK-NEXT:    [[V5:%[^ ,:)]+]] = arith.trunci [[ARG2]] : i32 to i8
+// CHECK-NEXT:    wami.scalar_store [[V4]], [[V5]] : i8
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[V0]], [[V1]] : i32, i32)
+// CHECK-NEXT:    [[BB1]]([[V6:%[^ ,:)]+]]: i32, [[V7:%[^ ,:)]+]]: i32):
+// CHECK-NEXT:    [[V8:%[^ ,:)]+]] = wami.load [[V6]] : i32
+// CHECK-NEXT:    [[V9:%[^ ,:)]+]] = call @single_lane_result_is_a_scalar([[V8]]) : (i32) -> i32
+// CHECK-NEXT:    [[V10:%[^ ,:)]+]] = wami.alloca size 4 align 4 : i32
+// CHECK-NEXT:    wami.store [[V10]], [[V9]] : i32
+// CHECK-NEXT:    [[V11:%[^ ,:)]+]] = wami.alloca size 2 align 2 : i32
+// CHECK-NEXT:    [[V12:%[^ ,:)]+]] = wami.scalar_load [[V7]] : i8
+// CHECK-NEXT:    [[V13:%[^ ,:)]+]] = arith.extsi [[V12]] : i8 to i32
+// CHECK-NEXT:    [[V14:%[^ ,:)]+]] = arith.constant 1 : i32
+// CHECK-NEXT:    [[V15:%[^ ,:)]+]] = arith.addi [[V7]], [[V14]] : i32
+// CHECK-NEXT:    [[V16:%[^ ,:)]+]] = wami.scalar_load [[V15]] : i8
+// CHECK-NEXT:    [[V17:%[^ ,:)]+]] = arith.extsi [[V16]] : i8 to i32
+// CHECK-NEXT:    call @unwrapped_vector([[V11]], [[V13]], [[V17]]) : (i32, i32, i32) -> ()
+// CHECK-NEXT:    return
+// CHECK-NEXT:  }
+cir.func @vector_calls(%v: !v1s32, %s: !rec_V) {
+  %0 = cir.call @single_lane_result_is_a_scalar(%v) : (!v1s32) -> !v1s32
+  %1 = cir.call @unwrapped_vector(%s) : (!rec_V) -> !rec_V
+  cir.return
+}
+
+}

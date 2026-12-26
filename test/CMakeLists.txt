@@ -1,4 +1,4 @@
-llvm_canonicalize_cmake_booleans(MLIR_ENABLE_BINDINGS_PYTHON)
+llvm_canonicalize_cmake_booleans(MLIR_ENABLE_BINDINGS_PYTHON WAMI_ENABLE_CIR)
 
 configure_lit_site_cfg(
   ${CMAKE_CURRENT_SOURCE_DIR}/lit.site.cfg.py.in

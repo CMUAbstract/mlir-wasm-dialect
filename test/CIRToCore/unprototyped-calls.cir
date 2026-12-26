@@ -1,0 +1,156 @@
+// RUN: wasm-opt %s --convert-cir-to-core | FileCheck %s
+
+!s32i = !cir.int<s, 32>
+
+!rec_S = !cir.struct<"S" {data !s32i, data !s32i}>
+!rec_I = !cir.struct<"I" {data !s32i}>
+
+module attributes {dlti.dl_spec = #dlti.dl_spec<!cir.ptr<!cir.void> = #cir.ptr_spec<size = 32, abi = 32, preferred = 32, index = 32>>} {
+
+// CHECK-LABEL: func.func private @unknown(
+// CHECK-SAME:    i32, i32, i32) -> i32
+cir.func no_proto private @unknown(...) -> !s32i
+// CHECK-LABEL: func.func private @never_called(
+// CHECK-SAME:    ) -> i32
+cir.func no_proto private @never_called(...) -> !s32i
+
+// CHECK-LABEL: func.func @first_call_decides_the_signature(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: i32, [[ARG1:%[^ ,:)]+]]: i32, [[ARG2:%[^ ,:)]+]]: i32) {
+// CHECK-NEXT:    [[V0:%[^ ,:)]+]] = wami.alloca size 4 align 4 : i32
+// CHECK-NEXT:    wami.store [[V0]], [[ARG1]] align 4 : i32
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[ARG0]], [[V0]], [[ARG2]] : i32, i32, i32)
+// CHECK-NEXT:    [[BB1]]([[V1:%[^ ,:)]+]]: i32, [[V2:%[^ ,:)]+]]: i32, [[V3:%[^ ,:)]+]]: i32):
+// CHECK-NEXT:    [[V4:%[^ ,:)]+]] = wami.func_address @unknown : i32
+// CHECK-NEXT:    [[V5:%[^ ,:)]+]] = wami.load [[V2]] align 4 : i32
+// CHECK-NEXT:    [[V6:%[^ ,:)]+]] = wami.alloca size 8 align 4 : i32
+// CHECK-NEXT:    [[V7:%[^ ,:)]+]] = arith.constant 8 : i32
+// CHECK-NEXT:    wami.memory_copy [[V6]], [[V3]], [[V7]]
+// CHECK-NEXT:    [[V8:%[^ ,:)]+]] = call @unknown([[V1]], [[V5]], [[V6]]) : (i32, i32, i32) -> i32
+// CHECK-NEXT:    return
+// CHECK-NEXT:  }
+cir.func @first_call_decides_the_signature(%a: !s32i, %i: !rec_I, %s: !rec_S) {
+  %f0 = cir.get_global @unknown : !cir.ptr<!cir.func<(...) -> !s32i>>
+  %g0 = cir.cast bitcast %f0 : !cir.ptr<!cir.func<(...) -> !s32i>> -> !cir.ptr<!cir.func<(!s32i, !rec_I, !rec_S) -> !s32i>>
+  %0 = cir.call %g0(%a, %i, %s) : (!cir.ptr<!cir.func<(!s32i, !rec_I, !rec_S) -> !s32i>>, !s32i, !rec_I, !rec_S) -> !s32i
+  cir.return
+}
+
+// CHECK-LABEL: func.func @later_calls_are_adapted(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: i32, [[ARG1:%[^ ,:)]+]]: f64) {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[ARG0]], [[ARG1]] : i32, f64)
+// CHECK-NEXT:    [[BB1]]([[V0:%[^ ,:)]+]]: i32, [[V1:%[^ ,:)]+]]: f64):
+// CHECK-NEXT:    [[V2:%[^ ,:)]+]] = wami.func_address @unknown : i32
+// CHECK-NEXT:    [[V3:%[^ ,:)]+]] = arith.constant 0 : i32
+// CHECK-NEXT:    [[V4:%[^ ,:)]+]] = arith.constant 0 : i32
+// CHECK-NEXT:    [[V5:%[^ ,:)]+]] = call @unknown([[V0]], [[V3]], [[V4]]) : (i32, i32, i32) -> i32
+// CHECK-NEXT:    [[V6:%[^ ,:)]+]] = wami.func_address @unknown : i32
+// CHECK-NEXT:    wami.trap
+// CHECK-NEXT:    [[V7:%[^ ,:)]+]] = ub.poison : i32
+// CHECK-NEXT:    return
+// CHECK-NEXT:  }
+cir.func @later_calls_are_adapted(%a: !s32i, %d: !cir.double) {
+  %f0 = cir.get_global @unknown : !cir.ptr<!cir.func<(...) -> !s32i>>
+  %g0 = cir.cast bitcast %f0 : !cir.ptr<!cir.func<(...) -> !s32i>> -> !cir.ptr<!cir.func<(!s32i) -> !s32i>>
+  %0 = cir.call %g0(%a) : (!cir.ptr<!cir.func<(!s32i) -> !s32i>>, !s32i) -> !s32i
+  %f1 = cir.get_global @unknown : !cir.ptr<!cir.func<(...) -> !s32i>>
+  %g1 = cir.cast bitcast %f1 : !cir.ptr<!cir.func<(...) -> !s32i>> -> !cir.ptr<!cir.func<(!cir.double) -> !s32i>>
+  %1 = cir.call %g1(%d) : (!cir.ptr<!cir.func<(!cir.double) -> !s32i>>, !cir.double) -> !s32i
+  cir.return
+}
+
+// CHECK-LABEL: func.func @address_only(
+// CHECK-SAME:    ) -> i32 {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]
+// CHECK-NEXT:    [[BB1]]:
+// CHECK-NEXT:    [[V0:%[^ ,:)]+]] = wami.func_address @never_called : i32
+// CHECK-NEXT:    return [[V0]] : i32
+// CHECK-NEXT:  }
+cir.func @address_only() -> !cir.ptr<!cir.func<(...) -> !s32i>> {
+  %0 = cir.get_global @never_called : !cir.ptr<!cir.func<(...) -> !s32i>>
+  cir.return %0 : !cir.ptr<!cir.func<(...) -> !s32i>>
+}
+
+// CHECK-LABEL: func.func @returns_record(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: i32, [[ARG1:%[^ ,:)]+]]: i32, [[ARG2:%[^ ,:)]+]]: i32) {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[ARG1]], [[ARG2]] : i32, i32)
+// CHECK-NEXT:    [[BB1]]([[V0:%[^ ,:)]+]]: i32, [[V1:%[^ ,:)]+]]: i32):
+// CHECK-NEXT:    [[V2:%[^ ,:)]+]] = arith.constant 8 : i32
+// CHECK-NEXT:    wami.memory_copy [[ARG0]], [[V1]], [[V2]]
+// CHECK-NEXT:    return
+// CHECK-NEXT:  }
+cir.func no_proto @returns_record(%a: !s32i, %s: !rec_S) -> !rec_S {
+  cir.return %s : !rec_S
+}
+
+// CHECK-LABEL: func.func @direct_call_with_surplus_arguments(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: i32, [[ARG1:%[^ ,:)]+]]: i32) {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[ARG0]], [[ARG1]] : i32, i32)
+// CHECK-NEXT:    [[BB1]]([[V0:%[^ ,:)]+]]: i32, [[V1:%[^ ,:)]+]]: i32):
+// CHECK-NEXT:    [[V2:%[^ ,:)]+]] = wami.alloca size 8 align 4 : i32
+// CHECK-NEXT:    [[V3:%[^ ,:)]+]] = wami.alloca size 8 align 4 : i32
+// CHECK-NEXT:    [[V4:%[^ ,:)]+]] = arith.constant 8 : i32
+// CHECK-NEXT:    wami.memory_copy [[V3]], [[V1]], [[V4]]
+// CHECK-NEXT:    call @returns_record([[V2]], [[V0]], [[V3]]) : (i32, i32, i32) -> ()
+// CHECK-NEXT:    return
+// CHECK-NEXT:  }
+cir.func @direct_call_with_surplus_arguments(%a: !s32i, %s: !rec_S) {
+  %0 = cir.call @returns_record(%a, %s, %a) : (!s32i, !rec_S, !s32i) -> !rec_S
+  cir.return
+}
+
+// CHECK-LABEL: func.func @missing_record_argument_is_null(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: i32) {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[ARG0]] : i32)
+// CHECK-NEXT:    [[BB1]]([[V0:%[^ ,:)]+]]: i32):
+// CHECK-NEXT:    [[V1:%[^ ,:)]+]] = wami.func_address @returns_record : i32
+// CHECK-NEXT:    [[V2:%[^ ,:)]+]] = wami.alloca size 8 align 4 : i32
+// CHECK-NEXT:    [[V3:%[^ ,:)]+]] = arith.constant 0 : i32
+// CHECK-NEXT:    call @returns_record([[V2]], [[V0]], [[V3]]) : (i32, i32, i32) -> ()
+// CHECK-NEXT:    return
+// CHECK-NEXT:  }
+cir.func @missing_record_argument_is_null(%a: !s32i) {
+  %f0 = cir.get_global @returns_record : !cir.ptr<!cir.func<(!s32i, !rec_S) -> !rec_S>>
+  %g0 = cir.cast bitcast %f0 : !cir.ptr<!cir.func<(!s32i, !rec_S) -> !rec_S>> -> !cir.ptr<!cir.func<(!s32i) -> !rec_S>>
+  %0 = cir.call %g0(%a) : (!cir.ptr<!cir.func<(!s32i) -> !rec_S>>, !s32i) -> !rec_S
+  cir.return
+}
+
+// CHECK-LABEL: func.func @ignored_record_result_needs_memory(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: i32, [[ARG1:%[^ ,:)]+]]: i32) {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[ARG0]], [[ARG1]] : i32, i32)
+// CHECK-NEXT:    [[BB1]]([[V0:%[^ ,:)]+]]: i32, [[V1:%[^ ,:)]+]]: i32):
+// CHECK-NEXT:    [[V2:%[^ ,:)]+]] = wami.func_address @returns_record : i32
+// CHECK-NEXT:    [[V3:%[^ ,:)]+]] = wami.alloca size 8 align 4 : i32
+// CHECK-NEXT:    [[V4:%[^ ,:)]+]] = arith.constant 8 : i32
+// CHECK-NEXT:    wami.memory_copy [[V3]], [[V1]], [[V4]]
+// CHECK-NEXT:    [[V5:%[^ ,:)]+]] = wami.alloca size 8 align 4 : i32
+// CHECK-NEXT:    call @returns_record([[V5]], [[V0]], [[V3]]) : (i32, i32, i32) -> ()
+// CHECK-NEXT:    return
+// CHECK-NEXT:  }
+cir.func @ignored_record_result_needs_memory(%a: !s32i, %s: !rec_S) {
+  %f0 = cir.get_global @returns_record : !cir.ptr<!cir.func<(!s32i, !rec_S) -> !rec_S>>
+  %g0 = cir.cast bitcast %f0 : !cir.ptr<!cir.func<(!s32i, !rec_S) -> !rec_S>> -> !cir.ptr<!cir.func<(!s32i, !rec_S)>>
+  cir.call %g0(%a, %s) : (!cir.ptr<!cir.func<(!s32i, !rec_S)>>, !s32i, !rec_S) -> ()
+  cir.return
+}
+
+// CHECK-LABEL: func.func @scalar_for_record_result_traps(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: i32, [[ARG1:%[^ ,:)]+]]: i32) {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[ARG0]], [[ARG1]] : i32, i32)
+// CHECK-NEXT:    [[BB1]]([[V0:%[^ ,:)]+]]: i32, [[V1:%[^ ,:)]+]]: i32):
+// CHECK-NEXT:    [[V2:%[^ ,:)]+]] = wami.func_address @returns_record : i32
+// CHECK-NEXT:    [[V3:%[^ ,:)]+]] = wami.alloca size 8 align 4 : i32
+// CHECK-NEXT:    [[V4:%[^ ,:)]+]] = arith.constant 8 : i32
+// CHECK-NEXT:    wami.memory_copy [[V3]], [[V1]], [[V4]]
+// CHECK-NEXT:    wami.trap
+// CHECK-NEXT:    [[V5:%[^ ,:)]+]] = ub.poison : i32
+// CHECK-NEXT:    return
+// CHECK-NEXT:  }
+cir.func @scalar_for_record_result_traps(%a: !s32i, %s: !rec_S) {
+  %f0 = cir.get_global @returns_record : !cir.ptr<!cir.func<(!s32i, !rec_S) -> !rec_S>>
+  %g0 = cir.cast bitcast %f0 : !cir.ptr<!cir.func<(!s32i, !rec_S) -> !rec_S>> -> !cir.ptr<!cir.func<(!s32i, !rec_S) -> !s32i>>
+  %0 = cir.call %g0(%a, %s) : (!cir.ptr<!cir.func<(!s32i, !rec_S) -> !s32i>>, !s32i, !rec_S) -> !s32i
+  cir.return
+}
+
+}
