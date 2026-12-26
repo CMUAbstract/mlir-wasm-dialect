@@ -78,12 +78,3 @@ func.func @i128_from_i64(%a: i64) {
   %x = arith.extui %a : i64 to i128
   return
 }
-
-// -----
-
-func.func @i8_negative_constant(%n: i8) -> i1 {
-  // expected-error @+1 {{failed to legalize operation 'arith.constant'}}
-  %m = arith.constant -2 : i8
-  %x = arith.cmpi ult, %n, %m : i8
-  return %x : i1
-}

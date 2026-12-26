@@ -26,6 +26,14 @@ static bool hasPositiveTripCount(scf::ForOp forOp) {
                                 : lb.getValue().slt(ub.getValue());
 }
 
+/// Returns true if the lowered loop keeps the induction variable, which is
+/// narrower than its WebAssembly type, sign-extended to compare it.
+static bool hasSignExtendedInductionVar(scf::ForOp forOp) {
+  auto type = dyn_cast<IntegerType>(forOp.getInductionVar().getType());
+  return type && !forOp.getUnsignedCmp() && type.getWidth() != 32 &&
+         type.getWidth() != 64;
+}
+
 /// Returns the i32 result of comparing the induction variable `lhs` of `forOp`
 /// with its upper bound.
 static Value createIsBelowBound(scf::ForOp forOp, Value lhs, Value upperBound,
@@ -188,10 +196,17 @@ struct ForOpLowering : public OpConversionPattern<scf::ForOp> {
       return rewriter.notifyMatchFailure(op,
                                          "unsupported induction variable type");
 
-    loop.lowerBound =
-        normalizeToType(adaptor.getLowerBound(), inductionType, loc, rewriter);
-    loop.upperBound =
-        normalizeToType(adaptor.getUpperBound(), inductionType, loc, rewriter);
+    if (hasSignExtendedInductionVar(op)) {
+      loop.lowerBound = arith::ExtSIOp::create(rewriter, loc, inductionType,
+                                               op.getLowerBound());
+      loop.upperBound = arith::ExtSIOp::create(rewriter, loc, inductionType,
+                                               op.getUpperBound());
+    } else {
+      loop.lowerBound = normalizeToType(adaptor.getLowerBound(), inductionType,
+                                        loc, rewriter);
+      loop.upperBound = normalizeToType(adaptor.getUpperBound(), inductionType,
+                                        loc, rewriter);
+    }
     loop.step =
         normalizeToType(adaptor.getStep(), inductionType, loc, rewriter);
     loop.initArgs = normalizeOperandsToTypes(adaptor.getInitArgs(),
@@ -248,9 +263,12 @@ private:
     Block *loopBody = rewriter.getInsertionBlock();
 
     Value inductionVar = loopBody->getArgument(0);
-    SmallVector<Value> yielded =
-        moveBodyAndNormalizeYielded(op.getBody(), loopBody->getArguments(),
-                                    loop.resultTypes, loc, rewriter);
+    SmallVector<Value> bodyArgs(loopBody->getArguments());
+    if (hasSignExtendedInductionVar(op))
+      bodyArgs[0] = arith::TruncIOp::create(
+          rewriter, loc, op.getInductionVar().getType(), inductionVar);
+    SmallVector<Value> yielded = moveBodyAndNormalizeYielded(
+        op.getBody(), bodyArgs, loop.resultTypes, loc, rewriter);
 
     Value nextInduction =
         wasmssa::AddOp::create(rewriter, loc, inductionVar, loop.step);

@@ -15,12 +15,61 @@
 
 namespace mlir::wami {
 
+/// Returns the number of bits above an integer of type `type` in the
+/// WebAssembly type that holds it. WebAssembly values hold narrow integers
+/// zero-extended.
+static unsigned getNumUpperBits(Type type, Type wasmType) {
+  auto intType = dyn_cast<IntegerType>(type);
+  return intType ? wasmType.getIntOrFloatBitWidth() - intType.getWidth() : 0;
+}
+
+/// Clears the bits of `value` that are not part of its source type `type`.
+static Value clearUpperBits(Value value, Type type, Location loc,
+                            ConversionPatternRewriter &rewriter) {
+  Type wasmType = value.getType();
+  unsigned numUpperBits = getNumUpperBits(type, wasmType);
+  if (numUpperBits == 0)
+    return value;
+  unsigned width = wasmType.getIntOrFloatBitWidth();
+  Value mask = wasmssa::ConstOp::create(
+      rewriter, loc,
+      rewriter.getIntegerAttr(
+          wasmType, APInt::getLowBitsSet(width, width - numUpperBits)));
+  return wasmssa::AndOp::create(rewriter, loc, wasmType, value, mask);
+}
+
+/// Copies the sign bit of `value`, which has the source type `type`, to the
+/// bits above it.
+static Value signExtend(Value value, Type type, Location loc,
+                        ConversionPatternRewriter &rewriter) {
+  Type wasmType = value.getType();
+  unsigned numUpperBits = getNumUpperBits(type, wasmType);
+  if (numUpperBits == 0)
+    return value;
+  Value shift = wasmssa::ConstOp::create(
+      rewriter, loc, rewriter.getIntegerAttr(wasmType, numUpperBits));
+  Value shifted = wasmssa::ShLOp::create(rewriter, loc, wasmType, value, shift);
+  return wasmssa::ShRSOp::create(rewriter, loc, wasmType, shifted, shift);
+}
+
 template <typename WasmCmpOp, typename ArithCmpOp>
 static LogicalResult replaceWithCmp(ArithCmpOp op,
                                     typename ArithCmpOp::Adaptor adaptor,
                                     ConversionPatternRewriter &rewriter) {
   rewriter.replaceOpWithNewOp<WasmCmpOp>(op, rewriter.getI32Type(),
                                          adaptor.getLhs(), adaptor.getRhs());
+  return success();
+}
+
+/// Replaces `op` with a comparison of its operands as signed integers.
+template <typename WasmCmpOp>
+static LogicalResult replaceWithSignedCmp(arith::CmpIOp op,
+                                          arith::CmpIOp::Adaptor adaptor,
+                                          ConversionPatternRewriter &rewriter) {
+  Type type = op.getLhs().getType();
+  Value lhs = signExtend(adaptor.getLhs(), type, op.getLoc(), rewriter);
+  Value rhs = signExtend(adaptor.getRhs(), type, op.getLoc(), rewriter);
+  rewriter.replaceOpWithNewOp<WasmCmpOp>(op, rewriter.getI32Type(), lhs, rhs);
   return success();
 }
 
@@ -46,7 +95,8 @@ struct BinaryOpLowering : public OpConversionPattern<SrcOp> {
   }
 };
 
-template <typename SrcOp, typename TgtOp>
+/// If `isSigned`, the integer operand or result is signed.
+template <typename SrcOp, typename TgtOp, bool isSigned = false>
 struct UnaryOpLowering : public OpConversionPattern<SrcOp> {
   using OpConversionPattern<SrcOp>::OpConversionPattern;
 
@@ -58,32 +108,66 @@ struct UnaryOpLowering : public OpConversionPattern<SrcOp> {
     if (!resultType)
       return rewriter.notifyMatchFailure(op, unsupportedResultType);
 
-    rewriter.replaceOpWithNewOp<TgtOp>(op, resultType,
-                                       adaptor.getOperands().front());
+    Location loc = op.getLoc();
+    Value input = adaptor.getOperands().front();
+    if (isSigned)
+      input = signExtend(input, op->getOperand(0).getType(), loc, rewriter);
+    Value result = TgtOp::create(rewriter, loc, resultType, input);
+    if (isSigned)
+      result = clearUpperBits(result, op.getType(), loc, rewriter);
+    rewriter.replaceOp(op, result);
     return success();
   }
 };
 
-using AddIOpLowering = BinaryOpLowering<arith::AddIOp, wasmssa::AddOp>;
+/// Lowers an integer operation whose result may not fit the source type. If
+/// `isSigned`, the operands are signed.
+template <typename SrcOp, typename TgtOp, bool isSigned = false>
+struct WrappingOpLowering : public OpConversionPattern<SrcOp> {
+  using OpConversionPattern<SrcOp>::OpConversionPattern;
+
+  LogicalResult
+  matchAndRewrite(SrcOp op, typename SrcOp::Adaptor adaptor,
+                  ConversionPatternRewriter &rewriter) const override {
+    Location loc = op.getLoc();
+    Type type = op.getType();
+    Value lhs = adaptor.getLhs();
+    Value rhs = adaptor.getRhs();
+    if (isSigned) {
+      lhs = signExtend(lhs, type, loc, rewriter);
+      // Shift amounts are unsigned.
+      if (!isa<arith::ShRSIOp>(op))
+        rhs = signExtend(rhs, type, loc, rewriter);
+    }
+    Value result = TgtOp::create(rewriter, loc, lhs.getType(), lhs, rhs);
+    rewriter.replaceOp(op, clearUpperBits(result, type, loc, rewriter));
+    return success();
+  }
+};
+
+using AddIOpLowering = WrappingOpLowering<arith::AddIOp, wasmssa::AddOp>;
 using AddFOpLowering = BinaryOpLowering<arith::AddFOp, wasmssa::AddOp>;
-using SubIOpLowering = BinaryOpLowering<arith::SubIOp, wasmssa::SubOp>;
+using SubIOpLowering = WrappingOpLowering<arith::SubIOp, wasmssa::SubOp>;
 using SubFOpLowering = BinaryOpLowering<arith::SubFOp, wasmssa::SubOp>;
-using MulIOpLowering = BinaryOpLowering<arith::MulIOp, wasmssa::MulOp>;
+using MulIOpLowering = WrappingOpLowering<arith::MulIOp, wasmssa::MulOp>;
 using MulFOpLowering = BinaryOpLowering<arith::MulFOp, wasmssa::MulOp>;
 
-using DivSIOpLowering = BinaryOpLowering<arith::DivSIOp, wasmssa::DivSIOp>;
+using DivSIOpLowering =
+    WrappingOpLowering<arith::DivSIOp, wasmssa::DivSIOp, /*isSigned=*/true>;
 using DivUIOpLowering = BinaryOpLowering<arith::DivUIOp, wasmssa::DivUIOp>;
 using DivFOpLowering = BinaryOpLowering<arith::DivFOp, wasmssa::DivOp>;
 
-using RemSIOpLowering = BinaryOpLowering<arith::RemSIOp, wasmssa::RemSIOp>;
+using RemSIOpLowering =
+    WrappingOpLowering<arith::RemSIOp, wasmssa::RemSIOp, /*isSigned=*/true>;
 using RemUIOpLowering = BinaryOpLowering<arith::RemUIOp, wasmssa::RemUIOp>;
 
 using AndIOpLowering = BinaryOpLowering<arith::AndIOp, wasmssa::AndOp>;
 using OrIOpLowering = BinaryOpLowering<arith::OrIOp, wasmssa::OrOp>;
 using XOrIOpLowering = BinaryOpLowering<arith::XOrIOp, wasmssa::XOrOp>;
 
-using ShLIOpLowering = BinaryOpLowering<arith::ShLIOp, wasmssa::ShLOp>;
-using ShRSIOpLowering = BinaryOpLowering<arith::ShRSIOp, wasmssa::ShRSOp>;
+using ShLIOpLowering = WrappingOpLowering<arith::ShLIOp, wasmssa::ShLOp>;
+using ShRSIOpLowering =
+    WrappingOpLowering<arith::ShRSIOp, wasmssa::ShRSOp, /*isSigned=*/true>;
 using ShRUIOpLowering = BinaryOpLowering<arith::ShRUIOp, wasmssa::ShRUOp>;
 
 // minimumf/maximumf - IEEE 754-2019 minimum/maximum (propagate NaN)
@@ -93,9 +177,11 @@ using MinimumFOpLowering = BinaryOpLowering<arith::MinimumFOp, wasmssa::MinOp>;
 using MaximumFOpLowering = BinaryOpLowering<arith::MaximumFOp, wasmssa::MaxOp>;
 
 using NegFOpLowering = UnaryOpLowering<arith::NegFOp, wasmssa::NegOp>;
-using SIToFPOpLowering = UnaryOpLowering<arith::SIToFPOp, wasmssa::ConvertSOp>;
+using SIToFPOpLowering =
+    UnaryOpLowering<arith::SIToFPOp, wasmssa::ConvertSOp, /*isSigned=*/true>;
 using UIToFPOpLowering = UnaryOpLowering<arith::UIToFPOp, wasmssa::ConvertUOp>;
-using FPToSIOpLowering = UnaryOpLowering<arith::FPToSIOp, TruncSOp>;
+using FPToSIOpLowering =
+    UnaryOpLowering<arith::FPToSIOp, TruncSOp, /*isSigned=*/true>;
 using FPToUIOpLowering = UnaryOpLowering<arith::FPToUIOp, TruncUOp>;
 
 // Integer min/max. WebAssembly has no integer min/max instruction, so lower
@@ -115,8 +201,15 @@ struct IntMinMaxOpLowering : public OpConversionPattern<ArithOp> {
     if (!resultType)
       return rewriter.notifyMatchFailure(op, unsupportedResultType);
 
-    Value lhsIsResult = WasmCmpOp::create(rewriter, op.getLoc(),
-                                          rewriter.getI32Type(), lhs, rhs);
+    Location loc = op.getLoc();
+    Value comparedLhs = lhs;
+    Value comparedRhs = rhs;
+    if (isa<arith::MaxSIOp, arith::MinSIOp>(op)) {
+      comparedLhs = signExtend(lhs, op.getType(), loc, rewriter);
+      comparedRhs = signExtend(rhs, op.getType(), loc, rewriter);
+    }
+    Value lhsIsResult = WasmCmpOp::create(rewriter, loc, rewriter.getI32Type(),
+                                          comparedLhs, comparedRhs);
     rewriter.replaceOpWithNewOp<SelectOp>(op, resultType, lhs, rhs,
                                           lhsIsResult);
     return success();
@@ -190,13 +283,6 @@ struct ConstantOpLowering : public OpConversionPattern<arith::ConstantOp> {
       if (op.getType().isIndex() && !intValue.isSignedIntN(width))
         return rewriter.notifyMatchFailure(
             op, "index constant exceeds 32-bit range");
-      // Signed ops would need the upper bits of the wider WebAssembly type to
-      // be sign-extended and unsigned ops zero-extended.
-      if (intValue.getBitWidth() < width && !op.getType().isInteger(1) &&
-          intValue.isNegative())
-        return rewriter.notifyMatchFailure(
-            op, "negative constant narrower than its WebAssembly type");
-      // WebAssembly represents true as 1, not as -1.
       value = IntegerAttr::get(resultType, intValue.zextOrTrunc(width));
     }
 
@@ -217,19 +303,19 @@ struct CmpIOpLowering : public OpConversionPattern<arith::CmpIOp> {
     case arith::CmpIPredicate::ne:
       return replaceWithCmp<wasmssa::NeOp>(op, adaptor, rewriter);
     case arith::CmpIPredicate::slt:
-      return replaceWithCmp<wasmssa::LtSIOp>(op, adaptor, rewriter);
+      return replaceWithSignedCmp<wasmssa::LtSIOp>(op, adaptor, rewriter);
     case arith::CmpIPredicate::ult:
       return replaceWithCmp<wasmssa::LtUIOp>(op, adaptor, rewriter);
     case arith::CmpIPredicate::sle:
-      return replaceWithCmp<wasmssa::LeSIOp>(op, adaptor, rewriter);
+      return replaceWithSignedCmp<wasmssa::LeSIOp>(op, adaptor, rewriter);
     case arith::CmpIPredicate::ule:
       return replaceWithCmp<wasmssa::LeUIOp>(op, adaptor, rewriter);
     case arith::CmpIPredicate::sgt:
-      return replaceWithCmp<wasmssa::GtSIOp>(op, adaptor, rewriter);
+      return replaceWithSignedCmp<wasmssa::GtSIOp>(op, adaptor, rewriter);
     case arith::CmpIPredicate::ugt:
       return replaceWithCmp<wasmssa::GtUIOp>(op, adaptor, rewriter);
     case arith::CmpIPredicate::sge:
-      return replaceWithCmp<wasmssa::GeSIOp>(op, adaptor, rewriter);
+      return replaceWithSignedCmp<wasmssa::GeSIOp>(op, adaptor, rewriter);
     case arith::CmpIPredicate::uge:
       return replaceWithCmp<wasmssa::GeUIOp>(op, adaptor, rewriter);
     default:
@@ -262,8 +348,8 @@ struct CmpFOpLowering : public OpConversionPattern<arith::CmpFOp> {
       // WebAssembly ne is true if an operand is NaN, lt and gt are false.
       Location loc = op.getLoc();
       Type i32Type = rewriter.getI32Type();
-      Value isLess = wasmssa::LtOp::create(
-          rewriter, loc, i32Type, adaptor.getLhs(), adaptor.getRhs());
+      Value isLess = wasmssa::LtOp::create(rewriter, loc, i32Type,
+                                           adaptor.getLhs(), adaptor.getRhs());
       Value isGreater = wasmssa::GtOp::create(
           rewriter, loc, i32Type, adaptor.getLhs(), adaptor.getRhs());
       rewriter.replaceOpWithNewOp<wasmssa::OrOp>(op, i32Type, isLess,
@@ -280,8 +366,8 @@ struct CmpFOpLowering : public OpConversionPattern<arith::CmpFOp> {
 enum class Widening { None, Signed, Unsigned };
 
 /// Lowers an integer cast whose operand and result are each i32 or i64 after
-/// type conversion: a cast between equal types forwards its operand, i32 to
-/// i64 extends according to `widening`, and i64 to i32 wraps if `allowWrap`.
+/// type conversion: i32 to i64 extends according to `widening`, and i64 to i32
+/// wraps if `allowWrap`.
 template <typename SrcOp, Widening widening, bool allowWrap,
           const char *unsupportedMessage>
 struct IntWidthCastOpLowering : public OpConversionPattern<SrcOp> {
@@ -290,26 +376,31 @@ struct IntWidthCastOpLowering : public OpConversionPattern<SrcOp> {
   LogicalResult
   matchAndRewrite(SrcOp op, typename SrcOp::Adaptor adaptor,
                   ConversionPatternRewriter &rewriter) const override {
-    Value in = adaptor.getIn();
-    Type srcType = in.getType();
-    Type dstType =
-        this->getTypeConverter()->convertType(op.getResult().getType());
+    Location loc = op.getLoc();
+    Value value = adaptor.getIn();
+    Type srcType = value.getType();
+    Type dstType = this->getTypeConverter()->convertType(op.getType());
 
     if (!dstType)
       return rewriter.notifyMatchFailure(op, unsupportedResultType);
 
+    if (widening == Widening::Signed)
+      value = signExtend(value, op.getIn().getType(), loc, rewriter);
+
     bool widens = srcType.isInteger(32) && dstType.isInteger(64);
     bool narrows = srcType.isInteger(64) && dstType.isInteger(32);
-    if (srcType == dstType)
-      rewriter.replaceOp(op, in);
-    else if (widens && widening == Widening::Signed)
-      rewriter.replaceOpWithNewOp<wasmssa::ExtendSI32Op>(op, dstType, in);
+    if (widens && widening == Widening::Signed)
+      value = wasmssa::ExtendSI32Op::create(rewriter, loc, dstType, value);
     else if (widens && widening == Widening::Unsigned)
-      rewriter.replaceOpWithNewOp<wasmssa::ExtendUI32Op>(op, dstType, in);
+      value = wasmssa::ExtendUI32Op::create(rewriter, loc, dstType, value);
     else if (narrows && allowWrap)
-      rewriter.replaceOpWithNewOp<wasmssa::WrapOp>(op, dstType, in);
-    else
+      value = wasmssa::WrapOp::create(rewriter, loc, dstType, value);
+    else if (srcType != dstType)
       return rewriter.notifyMatchFailure(op, unsupportedMessage);
+
+    if (!isa<arith::ExtUIOp>(op))
+      value = clearUpperBits(value, op.getType(), loc, rewriter);
+    rewriter.replaceOp(op, value);
     return success();
   }
 };
