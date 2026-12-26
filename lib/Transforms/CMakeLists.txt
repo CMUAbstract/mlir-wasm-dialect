@@ -25,4 +25,5 @@ add_mlir_library(
   MLIRMemRefDialect
   MLIRSCFDialect
   MLIRSCFUtils
-  MLIRPass)
+  MLIRPass
+  MLIRTransformUtils)

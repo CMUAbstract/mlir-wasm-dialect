@@ -153,3 +153,45 @@ func.func @if_with_results(%cond: i1, %x: i32) -> i32 {
   }
   return %res : i32
 }
+
+//===----------------------------------------------------------------------===//
+// Test 8: Negative — a division by an unknown value must stay guarded
+//===----------------------------------------------------------------------===//
+
+// CHECK-LABEL: func.func @guarded_division_stays
+// CHECK-NOT:     arith.divsi
+// CHECK:         scf.if
+// CHECK-NEXT:      arith.divsi
+func.func @guarded_division_stays(%nonzero: i1, %x: i32, %y: i32) -> i32 {
+  %res = scf.if %nonzero -> (i32) {
+    %q = arith.divsi %x, %y : i32
+    scf.yield %q : i32
+  } else {
+    scf.yield %x : i32
+  }
+  return %res : i32
+}
+
+//===----------------------------------------------------------------------===//
+// Test 9: Negative — nested region uses a value defined inside the region
+//===----------------------------------------------------------------------===//
+
+// CHECK-LABEL: func.func @nested_region_use_stays
+// CHECK:         scf.if
+// CHECK-NEXT:      %[[V:.*]] = func.call @produce()
+// CHECK-NEXT:      scf.if
+// CHECK-NEXT:        scf.yield %[[V]]
+func.func @nested_region_use_stays(%cond1: i1, %cond2: i1, %x: i32) -> i32 {
+  %res = scf.if %cond1 -> (i32) {
+    %v = func.call @produce() : () -> i32
+    %inner = scf.if %cond2 -> (i32) {
+      scf.yield %v : i32
+    } else {
+      scf.yield %x : i32
+    }
+    scf.yield %inner : i32
+  } else {
+    scf.yield %x : i32
+  }
+  return %res : i32
+}
