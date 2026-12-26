@@ -10,6 +10,7 @@
 #define LIB_TRANSFORMS_TRANSFORMUTILS_H
 
 #include "mlir/Dialect/Arith/IR/Arith.h"
+#include "mlir/IR/PatternMatch.h"
 
 #include "llvm/ADT/DenseSet.h"
 
@@ -60,6 +61,44 @@ SmallVector<OpT> collectOpsInReversePostOrder(Operation *root) {
   root->walk([&](OpT op) { ops.push_back(op); });
   std::reverse(ops.begin(), ops.end());
   return ops;
+}
+
+/// Carries the memory location of each candidate (a `loadOp`/`storeOp` pair in
+/// the body of `forOp`) in a new iter_arg starting at the matching entry of
+/// `initValues`. `storeAfterLoop(candidate, finalValue)` writes the value the
+/// loop leaves in the iter_arg back to memory.
+template <typename ForOpT, typename CandidatesT, typename StoreAfterLoopFnT>
+void carryInIterArgs(RewriterBase &rewriter, ForOpT forOp,
+                     CandidatesT &candidates, ArrayRef<Value> initValues,
+                     StoreAfterLoopFnT storeAfterLoop) {
+  unsigned numOrigIterArgs = forOp.getNumRegionIterArgs();
+  auto newYieldFn = [&](OpBuilder &, Location,
+                        ArrayRef<BlockArgument> accumulators) {
+    SmallVector<Value> yieldValues;
+    for (auto [c, accumulator] : llvm::zip_equal(candidates, accumulators)) {
+      rewriter.replaceAllUsesWith(c.loadOp.getResult(), accumulator);
+      // Read after the replacement: the stored value may be the load itself.
+      yieldValues.push_back(c.storeOp.getValueToStore());
+    }
+    return yieldValues;
+  };
+  auto result = forOp.replaceWithAdditionalYields(
+      rewriter, initValues, /*replaceInitOperandUsesInLoop=*/false, newYieldFn);
+  if (failed(result))
+    return;
+  auto newForOp = cast<ForOpT>(*result);
+
+  rewriter.setInsertionPointAfter(newForOp);
+  for (auto [i, c] : llvm::enumerate(candidates))
+    storeAfterLoop(c, newForOp.getResult(numOrigIterArgs + i));
+
+  // replaceWithAdditionalYields moved the body, candidate ops included, into
+  // the new loop.
+  for (auto &c : candidates)
+    rewriter.eraseOp(c.storeOp);
+  for (auto &c : candidates)
+    if (c.loadOp->use_empty())
+      rewriter.eraseOp(c.loadOp);
 }
 
 } // namespace mlir::transforms

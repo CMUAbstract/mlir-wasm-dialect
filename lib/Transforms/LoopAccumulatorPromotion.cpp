@@ -158,36 +158,12 @@ static void promoteLoop(IRRewriter &rewriter, scf::ForOp forOp) {
     initValues.push_back(init);
   }
 
-  unsigned numOrigIterArgs = forOp.getNumRegionIterArgs();
-  auto newYieldFn = [&](OpBuilder &, Location,
-                        ArrayRef<BlockArgument> accumulators) {
-    SmallVector<Value> yieldValues;
-    for (auto [c, accumulator] : llvm::zip_equal(candidates, accumulators)) {
-      rewriter.replaceAllUsesWith(c.loadOp.getResult(), accumulator);
-      // Read after the replacement: the stored value may be the load itself.
-      yieldValues.push_back(c.storeOp.getValueToStore());
-    }
-    return yieldValues;
-  };
-  auto result = forOp.replaceWithAdditionalYields(
-      rewriter, initValues, /*replaceInitOperandUsesInLoop=*/false, newYieldFn);
-  if (failed(result))
-    return;
-  auto newForOp = cast<scf::ForOp>(*result);
-
-  rewriter.setInsertionPointAfter(newForOp);
-  for (auto [i, c] : llvm::enumerate(candidates))
-    memref::StoreOp::create(rewriter, c.storeOp.getLoc(),
-                            newForOp.getResult(numOrigIterArgs + i),
-                            c.storeOp.getMemRef(), c.storeOp.getIndices());
-
-  // replaceWithAdditionalYields moved the body, candidate ops included, into
-  // the new loop.
-  for (auto &c : candidates)
-    rewriter.eraseOp(c.storeOp);
-  for (auto &c : candidates)
-    if (c.loadOp->use_empty())
-      rewriter.eraseOp(c.loadOp);
+  carryInIterArgs(rewriter, forOp, candidates, initValues,
+                  [&](Candidate c, Value finalValue) {
+                    memref::StoreOp::create(rewriter, c.storeOp.getLoc(),
+                                            finalValue, c.storeOp.getMemRef(),
+                                            c.storeOp.getIndices());
+                  });
 }
 
 namespace {
