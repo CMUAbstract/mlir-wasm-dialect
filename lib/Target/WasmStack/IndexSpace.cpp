@@ -185,8 +185,11 @@ void IndexSpace::buildSymbolTable(ModuleOp module) {
     symbol.dataSegment = segmentIndex;
     symbol.dataSize = data.getSizeInBytes();
     // For a global index relocation against a data symbol, the linker creates
-    // a global that holds the address it gave to the data.
-    symbolIndexMap[data.getBaseGlobal().value()] = symbols.size();
+    // a global that holds the address it gave to the data. Nothing then refers
+    // to the base global itself, whose name other objects may also use.
+    uint32_t &baseSymbolIndex = symbolIndexMap[data.getBaseGlobal().value()];
+    symbols[baseSymbolIndex].flags |= wasm::WASM_SYMBOL_BINDING_LOCAL;
+    baseSymbolIndex = symbols.size();
     symbols.push_back(std::move(symbol));
   }
 }
