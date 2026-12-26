@@ -195,3 +195,30 @@ func.func @nested_region_use_stays(%cond1: i1, %cond2: i1, %x: i32) -> i32 {
   }
   return %res : i32
 }
+
+//===----------------------------------------------------------------------===//
+// Test 10: Negative — a conversion that traps on NaN and out-of-range inputs in
+// WebAssembly must stay guarded, also when nested in a pure scf.if
+//===----------------------------------------------------------------------===//
+
+// CHECK-LABEL: func.func @guarded_truncation_stays
+// CHECK-NOT:     arith.fpto
+// CHECK:         scf.if %{{.*}} -> (i32, i32)
+// CHECK-NEXT:      arith.fptosi
+// CHECK-NEXT:      scf.if
+// CHECK-NEXT:        arith.fptoui
+func.func @guarded_truncation_stays(%in_range: i1, %cond: i1, %x: f64, %y: i32) -> (i32, i32) {
+  %res:2 = scf.if %in_range -> (i32, i32) {
+    %signed = arith.fptosi %x : f64 to i32
+    %inner = scf.if %cond -> (i32) {
+      %unsigned = arith.fptoui %x : f64 to i32
+      scf.yield %unsigned : i32
+    } else {
+      scf.yield %y : i32
+    }
+    scf.yield %signed, %inner : i32, i32
+  } else {
+    scf.yield %y, %y : i32, i32
+  }
+  return %res#0, %res#1 : i32, i32
+}

@@ -28,6 +28,7 @@
 
 #include "Transforms/TransformsPasses.h"
 
+#include "mlir/Dialect/Arith/IR/Arith.h"
 #include "mlir/Dialect/SCF/IR/SCF.h"
 #include "mlir/IR/BuiltinOps.h"
 #include "mlir/Interfaces/SideEffectInterfaces.h"
@@ -37,6 +38,19 @@ namespace mlir::transforms {
 
 #define GEN_PASS_DEF_HOISTFROMSCFIF
 #include "Transforms/TransformsPasses.h.inc"
+
+/// Whether `op` or an op nested in it lowers to a WebAssembly truncation, which
+/// traps on NaN and out-of-range inputs. MLIR deems these conversions pure
+/// because they give poison instead.
+static bool mayTrapInTruncation(Operation *op) {
+  return op
+      ->walk([](Operation *nested) {
+        return isa<arith::FPToSIOp, arith::FPToUIOp>(nested)
+                   ? WalkResult::interrupt()
+                   : WalkResult::advance();
+      })
+      .wasInterrupted();
+}
 
 namespace {
 struct HoistFromScfIf final : impl::HoistFromScfIfBase<HoistFromScfIf> {
@@ -57,7 +71,9 @@ struct HoistFromScfIf final : impl::HoistFromScfIfBase<HoistFromScfIf> {
           [](Value value, Region *region) {
             return !region->isAncestor(value.getParentRegion());
           },
-          [](Operation *op, Region *) { return isPure(op); },
+          [](Operation *op, Region *) {
+            return isPure(op) && !mayTrapInTruncation(op);
+          },
           [&](Operation *op, Region *) { op->moveBefore(ifOp); });
   }
 };

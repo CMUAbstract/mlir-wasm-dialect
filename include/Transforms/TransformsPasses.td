@@ -92,6 +92,8 @@ def HoistFromScfIf : Pass<"hoist-from-scf-if", "ModuleOp"> {
   let description = [{
     Moves pure (side-effect-free and speculatable) operations that use no value
     defined in the scf.if region to before the scf.if in the parent block.
+    Conversions from floating point to integers stay, because WebAssembly traps
+    on inputs that the scf.if may exclude.
     Processes bottom-up (innermost scf.if first) to handle nesting.
     Exposes redundant computations to subsequent CSE and LICM.
 
