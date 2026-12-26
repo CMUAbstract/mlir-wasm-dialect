@@ -37,6 +37,17 @@ if(MLIR_ENABLE_BINDINGS_PYTHON)
   mlir_configure_python_dev_packages()
 endif()
 
+option(WAMI_ENABLE_CIR "Build the ClangIR frontend (needs Clang with CIR)" OFF)
+if(WAMI_ENABLE_CIR)
+  find_package(Clang REQUIRED CONFIG)
+  message(STATUS "Using ClangConfig.cmake in: ${Clang_DIR}")
+  if(NOT TARGET MLIRCIR)
+    message(
+      FATAL_ERROR "WAMI_ENABLE_CIR needs a Clang built with CLANG_ENABLE_CIR")
+  endif()
+  include_directories(SYSTEM ${CLANG_INCLUDE_DIRS})
+endif()
+
 set(WASM_SOURCE_DIR ${PROJECT_SOURCE_DIR})
 set(WASM_BINARY_DIR ${PROJECT_BINARY_DIR})
 include_directories(${LLVM_INCLUDE_DIRS})
