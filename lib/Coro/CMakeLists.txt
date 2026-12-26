@@ -14,7 +14,6 @@ add_mlir_library(
   MLIRWAMIOpsIncGen
   LINK_LIBS
   PUBLIC
-  MLIRAsmParser
   MLIRIR
   MLIRArithDialect
   MLIRFuncDialect
