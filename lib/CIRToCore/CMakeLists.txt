@@ -35,6 +35,7 @@ add_mlir_library(
   Preparation/LabelAddresses.cpp
   Preparation/LanewiseOperations.cpp
   Preparation/LoopCarriedAggregates.cpp
+  Preparation/OverflowChecks.cpp
   ADDITIONAL_HEADER_DIRS
   ${PROJECT_SOURCE_DIR}/include/CIRToCore
   DEPENDS
