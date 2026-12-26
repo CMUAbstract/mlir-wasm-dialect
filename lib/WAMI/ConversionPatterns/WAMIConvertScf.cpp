@@ -61,7 +61,7 @@ moveBodyAndNormalizeYielded(Block *source, ArrayRef<Type> types, Location loc,
   SmallVector<Value> yielded(yieldOp.getOperands());
   for (Operation &bodyOp :
        llvm::make_early_inc_range(source->without_terminator()))
-    bodyOp.moveBefore(dest, dest->end());
+    rewriter.moveOpBefore(&bodyOp, dest, dest->end());
   rewriter.eraseOp(yieldOp);
   return normalizeOperandsToTypes(yielded, types, loc, rewriter);
 }
