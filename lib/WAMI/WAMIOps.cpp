@@ -337,7 +337,7 @@ LogicalResult ResumeThrowOp::verify() {
   return verifyResumeHandlers(*this, getHandlers(), "resume_throw handler");
 }
 
-LogicalResult BarrierOp::verify() {
+LogicalResult BarrierOp::verifyRegions() {
   auto yieldOp = dyn_cast<BarrierYieldOp>(getBody().front().getTerminator());
   if (!yieldOp)
     return emitOpError("barrier body must terminate with wami.barrier.yield");
