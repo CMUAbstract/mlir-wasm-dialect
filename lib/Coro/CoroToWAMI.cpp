@@ -16,6 +16,7 @@
 #include "mlir/IR/BuiltinOps.h"
 #include "mlir/IR/SymbolTable.h"
 
+#include "llvm/ADT/MapVector.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/StringMap.h"
 #include "llvm/ADT/Twine.h"
@@ -428,7 +429,7 @@ private:
   ModuleOp module;
   OpBuilder moduleBuilder;
   llvm::StringMap<wasmssa::FuncOp> implFuncs;
-  llvm::StringMap<KindRuntime> runtimeByKind;
+  llvm::MapVector<StringRef, KindRuntime> runtimeByKind;
   llvm::DenseMap<Operation *, unsigned> slotIndexBySpawn;
   int64_t nextHandleId = 1;
   /// Once a call failed to lower, the module is going to be discarded: later
