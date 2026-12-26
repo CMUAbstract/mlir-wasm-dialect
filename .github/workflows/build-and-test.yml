@@ -89,6 +89,13 @@ jobs:
     name: Build WAMI and run tests
     needs: build-llvm
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    env:
+      # The image lives in the ghcr.io/byeongjee namespace, which only this
+      # repository's GITHUB_TOKEN can write to.
+      PUBLISHES_TOOLCHAIN_IMAGE: ${{ github.event_name != 'pull_request' && github.repository == 'byeongjee/mlir-wasm-dialect' }}
     steps:
       - uses: actions/checkout@v6
 
@@ -130,28 +137,25 @@ jobs:
 
       # Package the freshly built tools into a small CI-only image for
       # downstream consumers (e.g. OCaMI's end-to-end tests). Only the static
-      # binaries and the node executor are shipped; pushed on main, not PRs.
+      # binaries and the node executor are shipped.
       - name: Stage toolchain image context
-        if: github.event_name != 'pull_request'
+        if: env.PUBLISHES_TOOLCHAIN_IMAGE == 'true'
         run: |
           mkdir -p ctx/build/bin ctx/toolchain
           cp build/bin/wasm-opt build/bin/wasm-emit ctx/build/bin/
           strip ctx/build/bin/wasm-opt ctx/build/bin/wasm-emit
           cp -r toolchain/node-executor ctx/toolchain/node-executor
 
-      # Pushes to the personal ghcr.io/byeongjee namespace, so it authenticates
-      # with a PAT (write:packages) stored as the GHCR_PAT secret rather than the
-      # repo's GITHUB_TOKEN, which only covers org-owned packages.
       - name: Log in to GHCR
-        if: github.event_name != 'pull_request'
+        if: env.PUBLISHES_TOOLCHAIN_IMAGE == 'true'
         uses: docker/login-action@v4
         with:
           registry: ghcr.io
-          username: byeongjee
-          password: ${{ secrets.GHCR_PAT }}
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
 
       - name: Build and push toolchain image
-        if: github.event_name != 'pull_request'
+        if: env.PUBLISHES_TOOLCHAIN_IMAGE == 'true'
         uses: docker/build-push-action@v7
         with:
           context: ctx
