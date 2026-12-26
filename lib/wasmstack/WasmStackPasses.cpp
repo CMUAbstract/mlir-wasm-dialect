@@ -291,7 +291,8 @@ LogicalResult ConvertToWasmStack::convertModule(mlir::ModuleOp module) {
     wasmstack::DataOp::create(
         builder, dataOp.getLoc(), FlatSymbolRefAttr::get(ctx, memorySym),
         builder.getI32IntegerAttr(dataOp.getOffset()),
-        builder.getStringAttr(StringRef(rawData.data(), rawData.size())));
+        builder.getStringAttr(StringRef(rawData.data(), rawData.size())),
+        dataOp.getBaseGlobalAttr());
     dataOp.erase();
   }
   return success();

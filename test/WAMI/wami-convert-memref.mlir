@@ -4,8 +4,8 @@
 // Test 1: Global Memory Declaration
 //===----------------------------------------------------------------------===//
 
-// CHECK-DAG: wami.data @arr_data = dense<[1, 2, 3, 4]> : tensor<4xi32> at 1024
-// CHECK-DAG: wasmssa.global @arr_base i32 mutable
+// CHECK-DAG: wami.data @arr_data = dense<[1, 2, 3, 4]> : tensor<4xi32> at 1024 base @arr_base
+// CHECK-DAG: wasmssa.global @arr_base i32 : {
 memref.global @arr : memref<4xi32> = dense<[1, 2, 3, 4]>
 
 //===----------------------------------------------------------------------===//

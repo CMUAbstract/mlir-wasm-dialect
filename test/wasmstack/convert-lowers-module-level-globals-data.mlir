@@ -6,9 +6,9 @@
 // CHECK-LABEL: module {
 // CHECK-NEXT:   wasmstack.module {
 // CHECK: wasmstack.memory @__linear_memory min = 1 export "memory"
-// CHECK: wasmstack.global @g_base : i32 mutable
+// CHECK: wasmstack.global @g_base : i32 {
 // CHECK: wasmstack.i32.const 1024
-// CHECK: wasmstack.data @__linear_memory offset = 1024
+// CHECK: wasmstack.data @__linear_memory offset = 1024 "*\00\00\00" base @g_base
 // CHECK-NOT: wami.
 // CHECK-NOT: wasmssa.
 

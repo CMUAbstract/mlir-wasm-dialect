@@ -84,6 +84,18 @@ LogicalResult GlobalOp::verify() {
   return success();
 }
 
+LogicalResult DataOp::verify() {
+  FlatSymbolRefAttr base = getBaseGlobalAttr();
+  if (!base)
+    return success();
+  auto global = SymbolTable::lookupNearestSymbolFrom<GlobalOp>(*this, base);
+  if (!global || !global.getType().isInteger(32) || global.getIsMutable() ||
+      global.getExportName())
+    return emitOpError("base ")
+           << base << " must be an immutable i32 global that is not exported";
+  return success();
+}
+
 LogicalResult RefNullOp::verify() {
   if (!isa<FuncRefType, ContRefType, ExternRefType>(getType()))
     return emitOpError("ref.null expects nullable reference type, got ")

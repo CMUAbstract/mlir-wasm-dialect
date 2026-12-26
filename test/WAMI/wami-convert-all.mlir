@@ -12,7 +12,7 @@
 //===----------------------------------------------------------------------===//
 
 // CHECK-DAG: wami.data @array_data = dense<[1, 2, 3, 4]> : tensor<4xi32> at 1024
-// CHECK-DAG: wasmssa.global @array_base i32 mutable
+// CHECK-DAG: wasmssa.global @array_base i32 : {
 memref.global @array : memref<4xi32> = dense<[1, 2, 3, 4]>
 
 // CHECK-LABEL: wasmssa.func @sum_array_loop
