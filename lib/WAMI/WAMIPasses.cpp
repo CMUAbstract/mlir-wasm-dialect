@@ -7,7 +7,7 @@
 //===----------------------------------------------------------------------===//
 //
 // This file implements passes for the WAMI dialect and conversion passes
-// to/from the upstream WasmSSA dialect.
+// to the upstream WasmSSA dialect.
 //
 //===----------------------------------------------------------------------===//
 
@@ -31,8 +31,6 @@
 #include "mlir/IR/PatternMatch.h"
 #include "mlir/Transforms/DialectConversion.h"
 
-#include "llvm/ADT/STLExtras.h"
-
 namespace mlir::wami {
 
 #define GEN_PASS_DEF_WAMICONVERTARITH
@@ -43,128 +41,90 @@ namespace mlir::wami {
 #define GEN_PASS_DEF_WAMICONVERTALL
 #include "WAMI/WAMIPasses.h.inc"
 
-/// Mark all source and target dialects as legal. Each split pass then
-/// overrides the dialect it converts as illegal. This ensures that ops
-/// from non-target dialects (which may be cloned or created by patterns)
-/// are accepted by the conversion framework.
-static void markAllDialectsLegal(ConversionTarget &target) {
-  target.addLegalDialect<wasmssa::WasmSSADialect>();
-  target.addLegalDialect<WAMIDialect>();
-  target.addLegalDialect<arith::ArithDialect>();
-  target.addLegalDialect<math::MathDialect>();
-  target.addLegalDialect<func::FuncDialect>();
-  target.addLegalDialect<scf::SCFDialect>();
-  target.addLegalDialect<memref::MemRefDialect>();
+using PopulatePatternsFn =
+    function_ref<void(TypeConverter &, RewritePatternSet &)>;
+
+/// Converts every op of \p SourceDialects in \p module with the patterns added
+/// by \p populatePatterns. All other source and target dialects stay legal, so
+/// that their ops (which may be cloned or created by patterns) are accepted by
+/// the conversion framework.
+template <typename... SourceDialects>
+static LogicalResult convertDialects(ModuleOp module,
+                                     PopulatePatternsFn populatePatterns) {
+  MLIRContext *context = module.getContext();
+  WAMITypeConverter typeConverter(context);
+
+  ConversionTarget target(*context);
+  target.addLegalDialect<wasmssa::WasmSSADialect, WAMIDialect,
+                         arith::ArithDialect, math::MathDialect,
+                         func::FuncDialect, scf::SCFDialect,
+                         memref::MemRefDialect>();
   target.addLegalOp<UnrealizedConversionCastOp>();
+  target.addIllegalDialect<SourceDialects...>();
+
+  RewritePatternSet patterns(context);
+  populatePatterns(typeConverter, patterns);
+  return applyPartialConversion(module, target, std::move(patterns));
 }
 
-//===----------------------------------------------------------------------===//
-// WAMIConvertArith Pass
-//===----------------------------------------------------------------------===//
+static LogicalResult reconcileAllUnrealizedCasts(ModuleOp module) {
+  SmallVector<UnrealizedConversionCastOp> castOps;
+  module->walk(
+      [&](UnrealizedConversionCastOp castOp) { castOps.push_back(castOp); });
+  SmallVector<UnrealizedConversionCastOp> remainingCasts;
+  reconcileUnrealizedCasts(castOps, &remainingCasts);
+  if (remainingCasts.empty())
+    return success();
+  return emitError(module.getLoc())
+         << remainingCasts.size()
+         << " unrealized conversion cast(s) could not be reconciled";
+}
+
+namespace {
 
 class WAMIConvertArith : public impl::WAMIConvertArithBase<WAMIConvertArith> {
 public:
   using impl::WAMIConvertArithBase<WAMIConvertArith>::WAMIConvertArithBase;
 
   void runOnOperation() final {
-    auto module = getOperation();
-    MLIRContext *context = module.getContext();
-    WAMITypeConverter typeConverter(context);
-    ConversionTarget target(*context);
-
-    markAllDialectsLegal(target);
-    target.addIllegalDialect<arith::ArithDialect>();
-
-    RewritePatternSet patterns(context);
-    populateWAMIConvertArithPatterns(typeConverter, patterns);
-
-    if (failed(applyPartialConversion(module, target, std::move(patterns)))) {
+    if (failed(convertDialects<arith::ArithDialect>(
+            getOperation(), populateWAMIConvertArithPatterns)))
       signalPassFailure();
-    }
   }
 };
-
-//===----------------------------------------------------------------------===//
-// WAMIConvertMath Pass
-//===----------------------------------------------------------------------===//
 
 class WAMIConvertMath : public impl::WAMIConvertMathBase<WAMIConvertMath> {
 public:
   using impl::WAMIConvertMathBase<WAMIConvertMath>::WAMIConvertMathBase;
 
   void runOnOperation() final {
-    auto module = getOperation();
-    MLIRContext *context = module.getContext();
-    WAMITypeConverter typeConverter(context);
-    ConversionTarget target(*context);
-
-    markAllDialectsLegal(target);
-    target.addIllegalDialect<math::MathDialect>();
-
-    RewritePatternSet patterns(context);
-    populateWAMIConvertMathPatterns(typeConverter, patterns);
-
-    if (failed(applyPartialConversion(module, target, std::move(patterns)))) {
+    if (failed(convertDialects<math::MathDialect>(
+            getOperation(), populateWAMIConvertMathPatterns)))
       signalPassFailure();
-    }
   }
 };
-
-//===----------------------------------------------------------------------===//
-// WAMIConvertFunc Pass
-//===----------------------------------------------------------------------===//
 
 class WAMIConvertFunc : public impl::WAMIConvertFuncBase<WAMIConvertFunc> {
 public:
   using impl::WAMIConvertFuncBase<WAMIConvertFunc>::WAMIConvertFuncBase;
 
   void runOnOperation() final {
-    auto module = getOperation();
-    MLIRContext *context = module.getContext();
-    WAMITypeConverter typeConverter(context);
-    ConversionTarget target(*context);
-
-    markAllDialectsLegal(target);
-    target.addIllegalDialect<func::FuncDialect>();
-
-    RewritePatternSet patterns(context);
-    populateWAMIConvertFuncPatterns(typeConverter, patterns);
-
-    if (failed(applyPartialConversion(module, target, std::move(patterns)))) {
+    if (failed(convertDialects<func::FuncDialect>(
+            getOperation(), populateWAMIConvertFuncPatterns)))
       signalPassFailure();
-    }
   }
 };
-
-//===----------------------------------------------------------------------===//
-// WAMIConvertScf Pass
-//===----------------------------------------------------------------------===//
 
 class WAMIConvertScf : public impl::WAMIConvertScfBase<WAMIConvertScf> {
 public:
   using impl::WAMIConvertScfBase<WAMIConvertScf>::WAMIConvertScfBase;
 
   void runOnOperation() final {
-    auto module = getOperation();
-    MLIRContext *context = module.getContext();
-    WAMITypeConverter typeConverter(context);
-    ConversionTarget target(*context);
-
-    markAllDialectsLegal(target);
-    target.addIllegalDialect<scf::SCFDialect>();
-
-    RewritePatternSet patterns(context);
-    populateWAMIConvertScfPatterns(typeConverter, patterns);
-
-    if (failed(applyPartialConversion(module, target, std::move(patterns)))) {
+    if (failed(convertDialects<scf::SCFDialect>(
+            getOperation(), populateWAMIConvertScfPatterns)))
       signalPassFailure();
-    }
   }
 };
-
-//===----------------------------------------------------------------------===//
-// WAMIConvertMemref Pass
-//===----------------------------------------------------------------------===//
 
 class WAMIConvertMemref
     : public impl::WAMIConvertMemrefBase<WAMIConvertMemref> {
@@ -172,85 +132,43 @@ public:
   using impl::WAMIConvertMemrefBase<WAMIConvertMemref>::WAMIConvertMemrefBase;
 
   void runOnOperation() final {
-    auto module = getOperation();
-    MLIRContext *context = module.getContext();
-    WAMITypeConverter typeConverter(context);
-    ConversionTarget target(*context);
-
-    // Analyze module to assign base addresses to globals
+    ModuleOp module = getOperation();
     WAMIBaseAddressAnalysis baseAddressAnalysis(module);
-
-    markAllDialectsLegal(target);
-    target.addIllegalDialect<memref::MemRefDialect>();
-
-    RewritePatternSet patterns(context);
-    populateWAMIConvertMemrefPatterns(typeConverter, patterns,
-                                      baseAddressAnalysis);
-
-    if (failed(applyPartialConversion(module, target, std::move(patterns)))) {
+    if (failed(convertDialects<memref::MemRefDialect>(
+            module,
+            [&](TypeConverter &typeConverter, RewritePatternSet &patterns) {
+              populateWAMIConvertMemrefPatterns(typeConverter, patterns,
+                                                baseAddressAnalysis);
+            })))
       signalPassFailure();
-    }
   }
 };
-
-//===----------------------------------------------------------------------===//
-// WAMIConvertAll Pass
-//===----------------------------------------------------------------------===//
 
 class WAMIConvertAll : public impl::WAMIConvertAllBase<WAMIConvertAll> {
 public:
   using impl::WAMIConvertAllBase<WAMIConvertAll>::WAMIConvertAllBase;
 
   void runOnOperation() final {
-    auto module = getOperation();
-    MLIRContext *context = module.getContext();
-    WAMITypeConverter typeConverter(context);
-    ConversionTarget target(*context);
-
-    // Analyze module to assign base addresses to globals
+    ModuleOp module = getOperation();
     WAMIBaseAddressAnalysis baseAddressAnalysis(module);
-
-    // WasmSSA and WAMI dialect operations are legal
-    target.addLegalDialect<wasmssa::WasmSSADialect>();
-    target.addLegalDialect<WAMIDialect>();
-
-    // All source dialects are illegal (we want to convert them)
-    target.addIllegalDialect<arith::ArithDialect>();
-    target.addIllegalDialect<math::MathDialect>();
-    target.addIllegalDialect<func::FuncDialect>();
-    target.addIllegalDialect<scf::SCFDialect>();
-    target.addIllegalDialect<memref::MemRefDialect>();
-
-    // Allow unrealized conversion casts for type mismatches
-    target.addLegalOp<UnrealizedConversionCastOp>();
-
-    // Collect all conversion patterns
-    RewritePatternSet patterns(context);
-    populateWAMIConvertArithPatterns(typeConverter, patterns);
-    populateWAMIConvertMathPatterns(typeConverter, patterns);
-    populateWAMIConvertFuncPatterns(typeConverter, patterns);
-    populateWAMIConvertScfPatterns(typeConverter, patterns);
-    populateWAMIConvertMemrefPatterns(typeConverter, patterns,
-                                      baseAddressAnalysis);
-
-    if (failed(applyPartialConversion(module, target, std::move(patterns)))) {
+    auto populateAllPatterns = [&](TypeConverter &typeConverter,
+                                   RewritePatternSet &patterns) {
+      populateWAMIConvertArithPatterns(typeConverter, patterns);
+      populateWAMIConvertMathPatterns(typeConverter, patterns);
+      populateWAMIConvertFuncPatterns(typeConverter, patterns);
+      populateWAMIConvertScfPatterns(typeConverter, patterns);
+      populateWAMIConvertMemrefPatterns(typeConverter, patterns,
+                                        baseAddressAnalysis);
+    };
+    if (failed(convertDialects<arith::ArithDialect, math::MathDialect,
+                               func::FuncDialect, scf::SCFDialect,
+                               memref::MemRefDialect>(module,
+                                                      populateAllPatterns)) ||
+        failed(reconcileAllUnrealizedCasts(module)))
       signalPassFailure();
-      return;
-    }
-
-    // Reconcile unrealized conversion casts left over from type conversion.
-    SmallVector<UnrealizedConversionCastOp> castOps;
-    module->walk(
-        [&](UnrealizedConversionCastOp castOp) { castOps.push_back(castOp); });
-    SmallVector<UnrealizedConversionCastOp> remainingCasts;
-    reconcileUnrealizedCasts(castOps, &remainingCasts);
-    if (!remainingCasts.empty()) {
-      emitError(module.getLoc())
-          << remainingCasts.size()
-          << " unrealized conversion cast(s) could not be reconciled";
-      signalPassFailure();
-    }
   }
 };
+
+} // namespace
 
 } // namespace mlir::wami
