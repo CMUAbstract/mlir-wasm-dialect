@@ -211,4 +211,17 @@ def ScfIndexSwitchToIf : Pass<"scf-index-switch-to-if", "ModuleOp"> {
   let dependentDialects = ["arith::ArithDialect", "scf::SCFDialect"];
 }
 
+def EraseUnreachableBlocks : Pass<"erase-unreachable-blocks"> {
+  let summary = "Erase blocks that are unreachable from their region's entry";
+  let description = [{
+    Erases every block that no path from the entry block of its region
+    reaches, in all regions nested under the operation the pass runs on,
+    whatever dialect the enclosing operations belong to. Unreachable cycles
+    and unreachable blocks that use values of reachable blocks are handled.
+
+    lift-cf-to-scf rejects unreachable blocks, and dialect conversions never
+    visit them, so this pass runs before both.
+  }];
+}
+
 #endif // TRANSFORMS_PASSES
