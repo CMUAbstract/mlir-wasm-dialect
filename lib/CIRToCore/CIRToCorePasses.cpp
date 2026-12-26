@@ -39,6 +39,7 @@ static void populateCIRToCorePatterns(ConversionContext &context,
   populateCIRConvertGlobalsPatterns(context, patterns);
   populateCIRConvertMemoryPatterns(context, patterns);
   populateCIRConvertVarArgsPatterns(context, patterns);
+  populateCIRConvertComplexPatterns(context, patterns);
 }
 
 /// The conversion driver never visits unreachable blocks, which would leave

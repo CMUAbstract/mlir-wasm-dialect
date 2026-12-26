@@ -43,6 +43,19 @@ cir.func @integer_wider_than_128_bits(%p: !cir.ptr<!s129i>) {
 
 // -----
 
+module attributes {dlti.dl_spec = #dlti.dl_spec<!cir.ptr<!cir.void> = #cir.ptr_spec<size = 32, abi = 32, preferred = 32, index = 32>>} {
+cir.func @ordered_complex_comparison(%p: !cir.ptr<!cir.complex<!cir.float>>) -> !cir.bool {
+  %0 = cir.load %p : !cir.ptr<!cir.complex<!cir.float>>, !cir.complex<!cir.float>
+// expected-error@+3 {{convert-cir-to-core: unsupported 'cir.cmp' on '!cir.complex<!cir.float>'}}
+// expected-error@+2 {{convert-cir-to-core: unsupported ordered comparison of '!cir.complex<!cir.float>'}}
+// expected-error@+1 {{failed to legalize operation 'cir.cmp'}}
+  %1 = cir.cmp lt %0, %0 : !cir.complex<!cir.float>
+  cir.return %1 : !cir.bool
+}
+}
+
+// -----
+
 !u8i = !cir.int<u, 8>
 module attributes {dlti.dl_spec = #dlti.dl_spec<!cir.ptr<!cir.void> = #cir.ptr_spec<size = 32, abi = 32, preferred = 32, index = 32>>} {
 cir.func @operation_without_a_pattern() -> !cir.ptr<!u8i> {

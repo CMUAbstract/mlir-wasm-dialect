@@ -19,6 +19,8 @@ void populateCIRConvertCallsPatterns(ConversionContext &context,
                                      RewritePatternSet &patterns);
 void populateCIRConvertCastsPatterns(ConversionContext &context,
                                      RewritePatternSet &patterns);
+void populateCIRConvertComplexPatterns(ConversionContext &context,
+                                       RewritePatternSet &patterns);
 void populateCIRConvertConstantsPatterns(ConversionContext &context,
                                          RewritePatternSet &patterns);
 void populateCIRConvertControlFlowPatterns(ConversionContext &context,
