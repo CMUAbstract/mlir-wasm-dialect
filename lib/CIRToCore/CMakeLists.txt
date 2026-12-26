@@ -1,0 +1,24 @@
+add_mlir_library(
+  MLIRCIRToCore
+  CIRToCoreTypeConverter.cpp
+  Diagnostics.cpp
+  ABI/CIRLayout.cpp
+  ABI/RecordABI.cpp
+  ABI/WasmABI.cpp
+  ADDITIONAL_HEADER_DIRS
+  ${PROJECT_SOURCE_DIR}/include/CIRToCore
+  DEPENDS
+  MLIRWAMIOpsIncGen
+  MLIRWAMIAttrsIncGen
+  LINK_LIBS
+  PUBLIC
+  MLIRIR
+  MLIRArithDialect
+  MLIRControlFlowDialect
+  MLIRFuncDialect
+  MLIRMathDialect
+  MLIRUBDialect
+  MLIRPass
+  MLIRTransformUtils
+  MLIRWAMI
+  MLIRCIR)
