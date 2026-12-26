@@ -250,6 +250,76 @@ def LegalizeIntWidths : Pass<"legalize-int-widths", "ModuleOp"> {
   ];
 }
 
+def ExpandWideInts : Pass<"expand-wide-ints", "ModuleOp"> {
+  let summary = "Expand integers of 65 to 128 bits into two i64 values";
+  let description = [{
+    Replaces every SSA value of an integer type iN with 64 < N <= 128 by two
+    i64 values (lo, hi) in little-endian word order. For N < 128 the bits of
+    `hi` above bit N - 64 are always zero. Integer types wider than 128 bits
+    are an error.
+
+    Handles function parameters (each becomes two i64 parameters lo, hi, which
+    is the wasm32 C ABI for __int128), func.call and wami.call_indirect
+    arguments, scf region results and block arguments, wami.scalar_load /
+    wami.scalar_store (two i64 accesses at +0 and +8), ub.poison, and the
+    arith / math integer operations. Function results of a wide type are an
+    error: the C ABI returns them through memory.
+
+    Multiplication, division, remainder, shifts by a non-constant amount and
+    conversions from/to floating point call the compiler-rt builtins
+    (__multi3, __divti3, __udivti3, __modti3, __umodti3, __ashlti3, __lshrti3,
+    __ashrti3, __float[un]ti{sf,df,tf}, __fix[uns]{sf,df,tf}ti). Their
+    declarations are added to the module on first use; results are returned
+    through a 16-byte wami.alloca temporary.
+
+    Requires structured control flow: run after lift-cf-to-scf. Works before
+    or after expand-f128.
+  }];
+  let dependentDialects = [
+    "arith::ArithDialect",
+    "func::FuncDialect",
+    "math::MathDialect",
+    "scf::SCFDialect",
+    "wami::WAMIDialect"
+  ];
+}
+
+def ExpandF128 : Pass<"expand-f128", "ModuleOp"> {
+  let summary = "Expand f128 values into two i64 values and soft-float calls";
+  let description = [{
+    Replaces every f128 SSA value by the two i64 words (lo, hi) of its IEEE
+    binary128 bit pattern; the sign and exponent are in `hi`.
+
+    Handles function parameters (two i64 parameters lo, hi, the wasm32 C ABI
+    for long double), func.call and wami.call_indirect arguments, scf region
+    results and block arguments, wami.scalar_load / wami.scalar_store, ub.poison
+    and arith.select. Function results of type f128 are an error: the C ABI
+    returns them through memory.
+
+    Negation, absolute value, copysign and the NaN / infinity classification
+    are expanded inline. Arithmetic, comparisons and conversions call the
+    compiler-rt soft-float builtins (__addtf3, __eqtf2, __extenddftf2,
+    __fixtfsi, ...) and the remaining math operations call the long double
+    functions of the C library (sqrtl, fmal, ...). Declarations are added to
+    the module on first use; f128 results are returned through a 16-byte
+    wami.alloca temporary.
+
+    Conversions and bitcasts between f128 and integers wider than 64 bits
+    leave i128 operations behind for expand-wide-ints.
+
+    Requires structured control flow: run after lift-cf-to-scf. Works before
+    or after expand-wide-ints; running it first avoids round trips through
+    memory for i128 <-> f128 conversions.
+  }];
+  let dependentDialects = [
+    "arith::ArithDialect",
+    "func::FuncDialect",
+    "math::MathDialect",
+    "scf::SCFDialect",
+    "wami::WAMIDialect"
+  ];
+}
+
 def EraseUnreachableBlocks : Pass<"erase-unreachable-blocks"> {
   let summary = "Erase blocks that are unreachable from their region's entry";
   let description = [{
