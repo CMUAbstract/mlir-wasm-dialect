@@ -25,10 +25,6 @@ using namespace mlir::wami;
 
 #include "WAMI/WAMIDialect.cpp.inc"
 
-//===----------------------------------------------------------------------===//
-// WAMI dialect
-//===----------------------------------------------------------------------===//
-
 void WAMIDialect::initialize() {
   addAttributes<
 #define GET_ATTRDEF_LIST

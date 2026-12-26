@@ -7,7 +7,7 @@
 //===----------------------------------------------------------------------===//
 //
 // This file defines passes for the WAMI dialect and conversion passes
-// to/from the upstream WasmSSA dialect.
+// to the upstream WasmSSA dialect.
 //
 //===----------------------------------------------------------------------===//
 
