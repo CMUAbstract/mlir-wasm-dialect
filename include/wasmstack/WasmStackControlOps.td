@@ -175,6 +175,17 @@ def WasmStack_CallIndirectOp : WasmStack_Op<"call_indirect"> {
   );
 
   let assemblyFormat = "$table `:` $callee_type attr-dict";
+
+  let extraClassDeclaration = [{
+    ::llvm::SmallVector<::mlir::Type> getStackInputTypes() {
+      auto inputs = llvm::to_vector(getCalleeType().getInputs());
+      inputs.push_back(::mlir::IntegerType::get(getContext(), 32));
+      return inputs;
+    }
+    ::llvm::SmallVector<::mlir::Type> getStackOutputTypes() {
+      return llvm::to_vector(getCalleeType().getResults());
+    }
+  }];
 }
 
 #endif // WASMSTACK_CONTROL_OPS
