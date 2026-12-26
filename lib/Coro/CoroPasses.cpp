@@ -1078,8 +1078,18 @@ struct CoroLLVMRuntimeDecls {
   LLVM::LLVMFuncOp coroDestroyFn;
 };
 
+/// Field indices of a coroutine's runtime object:
+/// {magic: i64, done: i1, frame: ptr, spawn args..., resume args...,
+/// payloads...}.
+enum RuntimeField : unsigned {
+  MagicField,
+  DoneField,
+  FrameField,
+  SpawnArgsBase
+};
+
 struct CoroLLVMKindInfo {
-  std::string kind;
+  StringRef kind;
   LLVM::LLVMFuncOp spawnDecl;
   LLVM::LLVMFuncOp resumeDecl;
   LLVM::LLVMFuncOp isDoneDecl;
@@ -1092,21 +1102,17 @@ struct CoroLLVMKindInfo {
   SmallVector<Type> payloadTypes;
   Type implPayloadPackedType;
   Type yieldResumePackedType;
+
   LLVM::LLVMStructType runtimeType;
-
-  unsigned magicField = 0;
-  unsigned doneField = 1;
-  unsigned frameField = 2;
-  unsigned spawnBase = 3;
-  unsigned resumeBase = 3;
-  unsigned payloadBase = 3;
+  unsigned resumeArgsBase = SpawnArgsBase;
+  unsigned payloadsBase = SpawnArgsBase;
   uint64_t magic = 0;
-  bool hasYield = false;
 
-  std::string spawnHelperSym;
-  std::string resumeHelperSym;
-  std::string isDoneHelperSym;
-  std::string cancelHelperSym;
+  /// Returns the symbol of the helper implementing `coro.<intrinsicName>.*`.
+  std::string getHelperSymbol(StringRef intrinsicName) const {
+    return ("coro.rt.llvm." + intrinsicName + "." + sanitizeSymbolPiece(kind))
+        .str();
+  }
 };
 
 static Value createLLVMConstI1(OpBuilder &b, Location loc, bool value) {
@@ -1129,29 +1135,50 @@ static Value createLLVMNullPtr(OpBuilder &b, Location loc) {
                               LLVM::LLVMPointerType::get(b.getContext()));
 }
 
-static Value createRuntimeFieldPtr(OpBuilder &b, Location loc, Value rtPtr,
-                                   LLVM::LLVMStructType runtimeTy,
-                                   unsigned fieldIndex) {
-  auto ptrTy = LLVM::LLVMPointerType::get(b.getContext());
-  return LLVM::GEPOp::create(
-      b, loc, ptrTy, runtimeTy, rtPtr,
-      ArrayRef<LLVM::GEPArg>{0, static_cast<int32_t>(fieldIndex)});
-}
+/// Accesses the fields of the runtime object of `info`'s kind behind `ptr`.
+struct RuntimeObjectRef {
+  Value ptr;
+  const CoroLLVMKindInfo &info;
 
-static Value loadRuntimeField(OpBuilder &b, Location loc, Value rtPtr,
-                              LLVM::LLVMStructType runtimeTy, Type fieldTy,
-                              unsigned fieldIndex) {
-  Value fieldPtr = createRuntimeFieldPtr(b, loc, rtPtr, runtimeTy, fieldIndex);
-  return LLVM::LoadOp::create(b, loc, fieldTy, fieldPtr);
-}
+  Value createFieldPtr(OpBuilder &b, Location loc, unsigned field) const {
+    return LLVM::GEPOp::create(
+        b, loc, LLVM::LLVMPointerType::get(b.getContext()), info.runtimeType,
+        ptr, ArrayRef<LLVM::GEPArg>{0, static_cast<int32_t>(field)});
+  }
 
-static void storeRuntimeField(OpBuilder &b, Location loc, Value rtPtr,
-                              LLVM::LLVMStructType runtimeTy, unsigned fieldIdx,
-                              Value value) {
-  Value fieldPtr = createRuntimeFieldPtr(b, loc, rtPtr, runtimeTy, fieldIdx);
-  LLVM::StoreOp::create(b, loc, value, fieldPtr);
-}
+  Value load(OpBuilder &b, Location loc, unsigned field, Type type) const {
+    return LLVM::LoadOp::create(b, loc, type, createFieldPtr(b, loc, field));
+  }
 
+  void store(OpBuilder &b, Location loc, unsigned field, Value value) const {
+    LLVM::StoreOp::create(b, loc, value, createFieldPtr(b, loc, field));
+  }
+
+  SmallVector<Value> loadFields(OpBuilder &b, Location loc, unsigned base,
+                                ArrayRef<Type> types) const {
+    SmallVector<Value> values;
+    for (auto [idx, type] : llvm::enumerate(types))
+      values.push_back(load(b, loc, base + idx, type));
+    return values;
+  }
+
+  void storeFields(OpBuilder &b, Location loc, unsigned base,
+                   ValueRange values) const {
+    for (auto [idx, value] : llvm::enumerate(values))
+      store(b, loc, base + idx, value);
+  }
+
+  void storeDone(OpBuilder &b, Location loc, bool done) const {
+    store(b, loc, DoneField, createLLVMConstI1(b, loc, done));
+  }
+
+  void clearFrame(OpBuilder &b, Location loc) const {
+    store(b, loc, FrameField, createLLVMNullPtr(b, loc));
+  }
+};
+
+/// Returns the single LLVM type that carries `values` across a call: void, the
+/// value type itself, or a literal struct.
 static Type getPackedLLVMTypeForValues(MLIRContext *ctx,
                                        ArrayRef<Type> values) {
   if (values.empty())
@@ -1177,42 +1204,22 @@ static Value packLLVMValues(OpBuilder &b, Location loc, Type packedType,
 static SmallVector<Value> unpackLLVMValues(OpBuilder &b, Location loc,
                                            Value packed,
                                            ArrayRef<Type> unpackedTypes) {
-  SmallVector<Value> out;
   if (unpackedTypes.empty())
-    return out;
-  if (unpackedTypes.size() == 1) {
-    out.push_back(packed);
-    return out;
-  }
-  out.reserve(unpackedTypes.size());
+    return {};
+  if (unpackedTypes.size() == 1)
+    return {packed};
+  SmallVector<Value> unpacked;
   for (auto [idx, ty] : llvm::enumerate(unpackedTypes))
-    out.push_back(LLVM::ExtractValueOp::create(b, loc, ty, packed, idx));
-  return out;
+    unpacked.push_back(LLVM::ExtractValueOp::create(b, loc, ty, packed, idx));
+  return unpacked;
 }
 
-static Value buildResumeTupleValue(OpBuilder &b, Location loc, Type tupleTy,
-                                   Value handle, Value done,
-                                   ArrayRef<Value> payloads) {
-  auto structTy = dyn_cast<LLVM::LLVMStructType>(tupleTy);
-  if (!structTy)
-    return Value();
-
-  Value tuple = LLVM::UndefOp::create(b, loc, tupleTy);
-  tuple =
-      LLVM::InsertValueOp::create(b, loc, tuple, handle, ArrayRef<int64_t>{0});
-  tuple =
-      LLVM::InsertValueOp::create(b, loc, tuple, done, ArrayRef<int64_t>{1});
-  for (auto [idx, payload] : llvm::enumerate(payloads))
-    tuple = LLVM::InsertValueOp::create(
-        b, loc, tuple, payload,
-        ArrayRef<int64_t>{static_cast<int64_t>(idx) + 2});
-  return tuple;
-}
+enum class LLVMDeclKind { External, PrivateHelper };
 
 static FailureOr<LLVM::LLVMFuncOp>
 ensureLLVMFunctionDecl(ModuleOp module, Operation *diagOp, StringRef symName,
                        LLVM::LLVMFunctionType type, OpBuilder &moduleBuilder,
-                       bool isExternal, bool makePrivate = false) {
+                       LLVMDeclKind declKind) {
   if (auto existing = module.lookupSymbol<LLVM::LLVMFuncOp>(symName)) {
     if (existing.getFunctionType() != type)
       return diagOp->emitError("symbol @")
@@ -1222,9 +1229,9 @@ ensureLLVMFunctionDecl(ModuleOp module, Operation *diagOp, StringRef symName,
 
   auto fn =
       LLVM::LLVMFuncOp::create(moduleBuilder, diagOp->getLoc(), symName, type);
-  if (isExternal)
+  if (declKind == LLVMDeclKind::External)
     fn.setLinkage(LLVM::Linkage::External);
-  if (makePrivate)
+  else
     fn.setPrivate();
   return fn;
 }
@@ -1233,130 +1240,704 @@ static FailureOr<CoroLLVMRuntimeDecls>
 ensureCoroLLVMRuntimeDecls(ModuleOp module, Operation *diagOp,
                            OpBuilder &moduleBuilder) {
   MLIRContext *ctx = module.getContext();
+  Location loc = diagOp->getLoc();
   auto ptrTy = LLVM::LLVMPointerType::get(ctx);
   auto i32Ty = IntegerType::get(ctx, 32);
   auto voidTy = LLVM::LLVMVoidType::get(ctx);
+  auto voidOfPtrTy = LLVM::LLVMFunctionType::get(voidTy, {ptrTy});
+  auto ensureDecl = [&](StringRef symName, LLVM::LLVMFunctionType type,
+                        LLVMDeclKind declKind) {
+    return ensureLLVMFunctionDecl(module, diagOp, symName, type, moduleBuilder,
+                                  declKind);
+  };
 
-  CoroLLVMRuntimeDecls decls;
-
-  auto mallocTy = LLVM::LLVMFunctionType::get(ptrTy, {i32Ty}, false);
-  auto freeTy = LLVM::LLVMFunctionType::get(voidTy, {ptrTy}, false);
-  auto trapTy = LLVM::LLVMFunctionType::get(voidTy, {}, false);
-  auto coroSizeTy = LLVM::LLVMFunctionType::get(i32Ty, {}, false);
-  auto coroResumeTy = LLVM::LLVMFunctionType::get(voidTy, {ptrTy}, false);
-  auto coroDestroyTy = LLVM::LLVMFunctionType::get(voidTy, {ptrTy}, false);
-
-  auto mallocFn = ensureLLVMFunctionDecl(
-      module, diagOp, "coro.rt.llvm.alloc", mallocTy, moduleBuilder,
-      /*isExternal=*/false, /*makePrivate=*/true);
-  auto freeFn = ensureLLVMFunctionDecl(
-      module, diagOp, "coro.rt.llvm.free", freeTy, moduleBuilder,
-      /*isExternal=*/false, /*makePrivate=*/true);
-  auto trapFn =
-      ensureLLVMFunctionDecl(module, diagOp, "llvm.trap", trapTy, moduleBuilder,
-                             /*isExternal=*/true);
-  auto coroSizeFn = ensureLLVMFunctionDecl(module, diagOp, "llvm.coro.size.i32",
-                                           coroSizeTy, moduleBuilder,
-                                           /*isExternal=*/true);
-  auto coroResumeFn = ensureLLVMFunctionDecl(module, diagOp, "llvm.coro.resume",
-                                             coroResumeTy, moduleBuilder,
-                                             /*isExternal=*/true);
-  auto coroDestroyFn = ensureLLVMFunctionDecl(
-      module, diagOp, "llvm.coro.destroy", coroDestroyTy, moduleBuilder,
-      /*isExternal=*/true);
-
+  auto mallocFn = ensureDecl("coro.rt.llvm.alloc",
+                             LLVM::LLVMFunctionType::get(ptrTy, {i32Ty}),
+                             LLVMDeclKind::PrivateHelper);
+  auto freeFn =
+      ensureDecl("coro.rt.llvm.free", voidOfPtrTy, LLVMDeclKind::PrivateHelper);
+  auto trapFn = ensureDecl("llvm.trap", LLVM::LLVMFunctionType::get(voidTy, {}),
+                           LLVMDeclKind::External);
+  auto coroSizeFn =
+      ensureDecl("llvm.coro.size.i32", LLVM::LLVMFunctionType::get(i32Ty, {}),
+                 LLVMDeclKind::External);
+  auto coroResumeFn =
+      ensureDecl("llvm.coro.resume", voidOfPtrTy, LLVMDeclKind::External);
+  auto coroDestroyFn =
+      ensureDecl("llvm.coro.destroy", voidOfPtrTy, LLVMDeclKind::External);
   if (failed(mallocFn) || failed(freeFn) || failed(trapFn) ||
       failed(coroSizeFn) || failed(coroResumeFn) || failed(coroDestroyFn))
     return failure();
 
   // Internal bump allocator state used to avoid host malloc/free imports.
-  constexpr const char *heapGlobalSym = "coro.rt.llvm.heap_ptr";
-  LLVM::GlobalOp heapGlobal =
-      module.lookupSymbol<LLVM::GlobalOp>(heapGlobalSym);
+  constexpr StringLiteral heapGlobalSym = "coro.rt.llvm.heap_ptr";
+  constexpr int32_t initialHeapPointer = 70000;
+  auto heapGlobal = module.lookupSymbol<LLVM::GlobalOp>(heapGlobalSym);
   if (!heapGlobal) {
     heapGlobal = LLVM::GlobalOp::create(
-        moduleBuilder, diagOp->getLoc(), i32Ty,
-        /*isConstant=*/false, LLVM::Linkage::Internal, heapGlobalSym,
-        moduleBuilder.getI32IntegerAttr(70000), /*alignment=*/0,
+        moduleBuilder, loc, i32Ty, /*isConstant=*/false,
+        LLVM::Linkage::Internal, heapGlobalSym,
+        moduleBuilder.getI32IntegerAttr(initialHeapPointer), /*alignment=*/0,
         /*addrSpace=*/0);
   } else if (heapGlobal.getGlobalType() != i32Ty || heapGlobal.getConstant()) {
-    diagOp->emitError("existing @")
-        << heapGlobalSym << " has incompatible type/constness";
-    return failure();
+    return diagOp->emitError("existing @")
+           << heapGlobalSym << " has incompatible type/constness";
   }
 
-  if ((*mallocFn).empty()) {
-    OpBuilder allocBuilder(ctx);
-    Block *entry = (*mallocFn).addEntryBlock(allocBuilder);
-    allocBuilder.setInsertionPointToStart(entry);
-    Value heapAddr = LLVM::AddressOfOp::create(allocBuilder, diagOp->getLoc(),
-                                               ptrTy, heapGlobal.getSymName());
-    Value cur =
-        LLVM::LoadOp::create(allocBuilder, diagOp->getLoc(), i32Ty, heapAddr);
-    Value c7 = createLLVMConstI32(allocBuilder, diagOp->getLoc(), 7);
-    Value cNeg8 = createLLVMConstI32(allocBuilder, diagOp->getLoc(), -8);
-    Value curAligned = LLVM::AndOp::create(
-        allocBuilder, diagOp->getLoc(),
-        LLVM::AddOp::create(allocBuilder, diagOp->getLoc(), cur, c7), cNeg8);
-    Value size = entry->getArgument(0);
-    Value sizeAligned = LLVM::AndOp::create(
-        allocBuilder, diagOp->getLoc(),
-        LLVM::AddOp::create(allocBuilder, diagOp->getLoc(), size, c7), cNeg8);
-    Value next = LLVM::AddOp::create(allocBuilder, diagOp->getLoc(), curAligned,
-                                     sizeAligned);
-    LLVM::StoreOp::create(allocBuilder, diagOp->getLoc(), next, heapAddr);
-    Value ptr = LLVM::IntToPtrOp::create(allocBuilder, diagOp->getLoc(), ptrTy,
-                                         curAligned);
-    LLVM::ReturnOp::create(allocBuilder, diagOp->getLoc(), ptr);
+  if (mallocFn->empty()) {
+    OpBuilder b(ctx);
+    Block *entry = mallocFn->addEntryBlock(b);
+    b.setInsertionPointToStart(entry);
+    Value heapAddr =
+        LLVM::AddressOfOp::create(b, loc, ptrTy, heapGlobal.getSymName());
+    Value cur = LLVM::LoadOp::create(b, loc, i32Ty, heapAddr);
+    Value c7 = createLLVMConstI32(b, loc, 7);
+    Value cNeg8 = createLLVMConstI32(b, loc, -8);
+    auto alignUpTo8 = [&](Value value) -> Value {
+      return LLVM::AndOp::create(b, loc, LLVM::AddOp::create(b, loc, value, c7),
+                                 cNeg8);
+    };
+    Value curAligned = alignUpTo8(cur);
+    Value sizeAligned = alignUpTo8(entry->getArgument(0));
+    Value next = LLVM::AddOp::create(b, loc, curAligned, sizeAligned);
+    LLVM::StoreOp::create(b, loc, next, heapAddr);
+    Value ptr = LLVM::IntToPtrOp::create(b, loc, ptrTy, curAligned);
+    LLVM::ReturnOp::create(b, loc, ptr);
   }
 
-  if ((*freeFn).empty()) {
-    OpBuilder freeBuilder(ctx);
-    Block *entry = (*freeFn).addEntryBlock(freeBuilder);
-    freeBuilder.setInsertionPointToStart(entry);
-    LLVM::ReturnOp::create(freeBuilder, diagOp->getLoc(), ValueRange());
+  if (freeFn->empty()) {
+    OpBuilder b(ctx);
+    Block *entry = freeFn->addEntryBlock(b);
+    b.setInsertionPointToStart(entry);
+    LLVM::ReturnOp::create(b, loc, ValueRange());
   }
 
-  decls.mallocFn = *mallocFn;
-  decls.freeFn = *freeFn;
-  decls.trapFn = *trapFn;
-  decls.coroSizeFn = *coroSizeFn;
-  decls.coroResumeFn = *coroResumeFn;
-  decls.coroDestroyFn = *coroDestroyFn;
-  return decls;
+  return CoroLLVMRuntimeDecls{*mallocFn,   *freeFn,       *trapFn,
+                              *coroSizeFn, *coroResumeFn, *coroDestroyFn};
+}
+
+static void appendTrapBlock(Block *trapBlock, const CoroLLVMRuntimeDecls &decls,
+                            Location loc) {
+  OpBuilder b = OpBuilder::atBlockBegin(trapBlock);
+  LLVM::CallOp::create(b, loc, decls.trapFn, ValueRange());
+  LLVM::UnreachableOp::create(b, loc);
+}
+
+struct ValidatedHandle {
+  RuntimeObjectRef rt;
+  Value nullPtr;
+};
+
+/// Emits the prologue shared by the handle-taking helpers: `entry` converts the
+/// handle argument to a runtime object pointer and traps if it is null, then
+/// `checkMagicBlock` branches to `validBlock` if the object's magic matches the
+/// kind and traps otherwise.
+static ValidatedHandle emitHandleValidation(Block *entry, Block *trapBlock,
+                                            Block *checkMagicBlock,
+                                            Block *validBlock, Location loc,
+                                            const CoroLLVMKindInfo &info) {
+  OpBuilder b = OpBuilder::atBlockBegin(entry);
+  RuntimeObjectRef rt{LLVM::IntToPtrOp::create(
+                          b, loc, LLVM::LLVMPointerType::get(b.getContext()),
+                          entry->getArgument(0)),
+                      info};
+  Value nullPtr = createLLVMNullPtr(b, loc);
+  Value isNull =
+      LLVM::ICmpOp::create(b, loc, LLVM::ICmpPredicate::eq, rt.ptr, nullPtr);
+  LLVM::CondBrOp::create(b, loc, isNull, trapBlock, checkMagicBlock);
+
+  b.setInsertionPointToStart(checkMagicBlock);
+  Value magic = rt.load(b, loc, MagicField, b.getI64Type());
+  Value magicOk = LLVM::ICmpOp::create(b, loc, LLVM::ICmpPredicate::eq, magic,
+                                       createLLVMConstU64(b, loc, info.magic));
+  LLVM::CondBrOp::create(b, loc, magicOk, validBlock, trapBlock);
+  return {rt, nullPtr};
+}
+
+static void buildSpawnHelperBody(LLVM::LLVMFuncOp helper,
+                                 const CoroLLVMKindInfo &info,
+                                 const CoroLLVMRuntimeDecls &decls) {
+  OpBuilder b(helper.getContext());
+  Location loc = helper.getLoc();
+  Block *entry = helper.addEntryBlock(b);
+  b.setInsertionPointToStart(entry);
+
+  Value nullPtr = createLLVMNullPtr(b, loc);
+  Value sizePtr =
+      LLVM::GEPOp::create(b, loc, nullPtr.getType(), info.runtimeType, nullPtr,
+                          ArrayRef<LLVM::GEPArg>{1});
+  Value sizeI32 = LLVM::PtrToIntOp::create(b, loc, b.getI32Type(), sizePtr);
+  RuntimeObjectRef rt{
+      LLVM::CallOp::create(b, loc, decls.mallocFn, sizeI32).getResult(), info};
+  rt.store(b, loc, MagicField, createLLVMConstU64(b, loc, info.magic));
+  rt.storeDone(b, loc, false);
+  rt.clearFrame(b, loc);
+  rt.storeFields(b, loc, SpawnArgsBase, entry->getArguments());
+
+  Value handle = LLVM::PtrToIntOp::create(b, loc, b.getI64Type(), rt.ptr);
+  LLVM::ReturnOp::create(b, loc, handle);
+}
+
+static void buildResumeHelperBody(LLVM::LLVMFuncOp helper,
+                                  const CoroLLVMKindInfo &info,
+                                  const CoroLLVMRuntimeDecls &decls) {
+  OpBuilder b(helper.getContext());
+  Location loc = helper.getLoc();
+  Region &body = helper.getBody();
+  Block *entry = helper.addEntryBlock(b);
+  Block *trapBlock = &body.emplaceBlock();
+  Block *checkMagicBlock = &body.emplaceBlock();
+  Block *runBlock = &body.emplaceBlock();
+  Block *startBlock = &body.emplaceBlock();
+  Block *firstStartBlock = &body.emplaceBlock();
+  Block *resumeExistingBlock = &body.emplaceBlock();
+  Block *collectBlock = &body.emplaceBlock();
+  Block *doneFastBlock = &body.emplaceBlock();
+
+  Value handle = entry->getArgument(0);
+  auto resumeArgs = entry->getArguments().drop_front();
+  auto ptrTy = LLVM::LLVMPointerType::get(helper.getContext());
+  ValidatedHandle validated = emitHandleValidation(
+      entry, trapBlock, checkMagicBlock, runBlock, loc, info);
+  const RuntimeObjectRef &rt = validated.rt;
+  auto emitReturnPayloads = [&](Value done) {
+    SmallVector<Value> resumeResults{handle, done};
+    llvm::append_range(resumeResults, rt.loadFields(b, loc, info.payloadsBase,
+                                                    info.payloadTypes));
+    LLVM::ReturnOp::create(
+        b, loc,
+        packLLVMValues(b, loc, helper.getFunctionType().getReturnType(),
+                       resumeResults));
+  };
+
+  b.setInsertionPointToStart(runBlock);
+  Value doneBeforeResume = rt.load(b, loc, DoneField, b.getI1Type());
+  LLVM::CondBrOp::create(b, loc, doneBeforeResume, doneFastBlock, startBlock);
+
+  b.setInsertionPointToStart(doneFastBlock);
+  emitReturnPayloads(doneBeforeResume);
+
+  b.setInsertionPointToStart(startBlock);
+  rt.storeFields(b, loc, info.resumeArgsBase, resumeArgs);
+  Value frame = rt.load(b, loc, FrameField, ptrTy);
+  Value isFirstStart = LLVM::ICmpOp::create(b, loc, LLVM::ICmpPredicate::eq,
+                                            frame, validated.nullPtr);
+  LLVM::CondBrOp::create(b, loc, isFirstStart, firstStartBlock,
+                         resumeExistingBlock);
+
+  b.setInsertionPointToStart(firstStartBlock);
+  SmallVector<Value> implArgs =
+      rt.loadFields(b, loc, SpawnArgsBase, info.spawnArgTypes);
+  llvm::append_range(implArgs, resumeArgs);
+  implArgs.push_back(rt.ptr);
+  LLVM::CallOp::create(b, loc, TypeRange{info.implPayloadPackedType},
+                       SymbolRefAttr::get(info.implFunc), implArgs);
+  LLVM::BrOp::create(b, loc, collectBlock);
+
+  b.setInsertionPointToStart(resumeExistingBlock);
+  LLVM::CallOp::create(b, loc, decls.coroResumeFn,
+                       rt.load(b, loc, FrameField, ptrTy));
+  LLVM::BrOp::create(b, loc, collectBlock);
+
+  b.setInsertionPointToStart(collectBlock);
+  emitReturnPayloads(rt.load(b, loc, DoneField, b.getI1Type()));
+
+  appendTrapBlock(trapBlock, decls, loc);
+}
+
+static void buildIsDoneHelperBody(LLVM::LLVMFuncOp helper,
+                                  const CoroLLVMKindInfo &info,
+                                  const CoroLLVMRuntimeDecls &decls) {
+  OpBuilder b(helper.getContext());
+  Location loc = helper.getLoc();
+  Region &body = helper.getBody();
+  Block *entry = helper.addEntryBlock(b);
+  Block *trapBlock = &body.emplaceBlock();
+  Block *checkMagicBlock = &body.emplaceBlock();
+  Block *retBlock = &body.emplaceBlock();
+
+  RuntimeObjectRef rt = emitHandleValidation(entry, trapBlock, checkMagicBlock,
+                                             retBlock, loc, info)
+                            .rt;
+  b.setInsertionPointToStart(retBlock);
+  LLVM::ReturnOp::create(b, loc, rt.load(b, loc, DoneField, b.getI1Type()));
+
+  appendTrapBlock(trapBlock, decls, loc);
+}
+
+static void buildCancelHelperBody(LLVM::LLVMFuncOp helper,
+                                  const CoroLLVMKindInfo &info,
+                                  const CoroLLVMRuntimeDecls &decls) {
+  OpBuilder b(helper.getContext());
+  Location loc = helper.getLoc();
+  Region &body = helper.getBody();
+  Block *entry = helper.addEntryBlock(b);
+  Block *trapBlock = &body.emplaceBlock();
+  Block *checkMagicBlock = &body.emplaceBlock();
+  Block *freeBlock = &body.emplaceBlock();
+  Block *retBlock = &body.emplaceBlock();
+  Block *destroyBlock = &body.emplaceBlock();
+
+  auto [rt, nullPtr] = emitHandleValidation(entry, trapBlock, checkMagicBlock,
+                                            freeBlock, loc, info);
+
+  b.setInsertionPointToStart(freeBlock);
+  Value frame = rt.load(b, loc, FrameField,
+                        LLVM::LLVMPointerType::get(helper.getContext()));
+  Value neverStarted =
+      LLVM::ICmpOp::create(b, loc, LLVM::ICmpPredicate::eq, frame, nullPtr);
+  LLVM::CondBrOp::create(b, loc, neverStarted, retBlock, destroyBlock);
+
+  b.setInsertionPointToStart(destroyBlock);
+  LLVM::CallOp::create(b, loc, decls.coroDestroyFn, frame);
+  LLVM::BrOp::create(b, loc, retBlock);
+
+  b.setInsertionPointToStart(retBlock);
+  LLVM::CallOp::create(b, loc, decls.freeFn, rt.ptr);
+  LLVM::ReturnOp::create(b, loc, ValueRange());
+
+  appendTrapBlock(trapBlock, decls, loc);
 }
 
 static LogicalResult
-decodeResumeSignature(Operation *diagOp, LLVM::LLVMFuncOp resumeDecl,
+decodeResumeSignature(LLVM::LLVMFuncOp resumeDecl,
                       SmallVectorImpl<Type> &resumeArgTypes,
                       SmallVectorImpl<Type> &payloadTypes) {
   LLVM::LLVMFunctionType ty = resumeDecl.getFunctionType();
   ArrayRef<Type> params = ty.getParams();
   if (params.empty() || !params.front().isInteger(64))
-    return diagOp->emitError(
+    return resumeDecl.emitError(
         "coro.resume.* must have leading i64 handle parameter");
   resumeArgTypes.assign(params.begin() + 1, params.end());
 
   auto retStruct = dyn_cast<LLVM::LLVMStructType>(ty.getReturnType());
   if (!retStruct || retStruct.getBody().size() < 2)
-    return diagOp->emitError(
+    return resumeDecl.emitError(
         "coro.resume.* must return LLVM struct (i64, i1, payload...)");
 
   ArrayRef<Type> elems = retStruct.getBody();
   if (!elems[0].isInteger(64) || !elems[1].isInteger(1))
-    return diagOp->emitError(
+    return resumeDecl.emitError(
         "coro.resume.* result struct must start with (i64, i1)");
 
   payloadTypes.assign(elems.begin() + 2, elems.end());
   return success();
 }
 
-static void appendTrapBlock(LLVM::LLVMFuncOp helperFunc, Block *trapBlock,
-                            const CoroLLVMRuntimeDecls &decls, Location loc) {
-  OpBuilder tb = OpBuilder::atBlockBegin(trapBlock);
-  LLVM::CallOp::create(tb, loc, TypeRange(), SymbolRefAttr::get(decls.trapFn),
-                       ValueRange());
-  LLVM::UnreachableOp::create(tb, loc);
+static bool hasFuncDialectCoroSymbols(ModuleOp module) {
+  return llvm::any_of(module.getOps<func::FuncOp>(), [](func::FuncOp f) {
+    return isCoroIntrinsicSymbol(f.getSymName()) ||
+           getCoroImplKind(f.getSymName());
+  });
+}
+
+static llvm::StringMap<CoroLLVMKindInfo> collectKindInfos(ModuleOp module) {
+  llvm::StringMap<CoroLLVMKindInfo> infosByKind;
+  auto getInfo = [&](StringRef kind) -> CoroLLVMKindInfo & {
+    auto it = infosByKind.try_emplace(kind).first;
+    it->second.kind = it->first();
+    return it->second;
+  };
+  for (LLVM::LLVMFuncOp fn : module.getOps<LLVM::LLVMFuncOp>()) {
+    if (auto kind = getCoroImplKind(fn.getSymName())) {
+      getInfo(*kind).implFunc = fn;
+      continue;
+    }
+    auto intrinsic = parseCoroIntrinsicName(fn.getSymName());
+    if (!intrinsic)
+      continue;
+    CoroLLVMKindInfo &info = getInfo(intrinsic->kind);
+    switch (intrinsic->op) {
+    case CoroIntrinsicOp::Spawn:
+      info.spawnDecl = fn;
+      break;
+    case CoroIntrinsicOp::Resume:
+      info.resumeDecl = fn;
+      break;
+    case CoroIntrinsicOp::Yield:
+      info.yieldDecl = fn;
+      break;
+    case CoroIntrinsicOp::IsDone:
+      info.isDoneDecl = fn;
+      break;
+    case CoroIntrinsicOp::Cancel:
+      info.cancelDecl = fn;
+      break;
+    }
+  }
+  return infosByKind;
+}
+
+static LogicalResult validateKindAndComputeLayout(ModuleOp module,
+                                                  CoroLLVMKindInfo &info) {
+  MLIRContext *ctx = module.getContext();
+  if (!info.spawnDecl || !info.resumeDecl || !info.implFunc)
+    return module.emitError(
+               "coro-to-llvm requires @coro.spawn.<kind>, "
+               "@coro.resume.<kind>, and @coro.impl.<kind> for kind '")
+           << info.kind << "'";
+
+  LLVM::LLVMFunctionType spawnTy = info.spawnDecl.getFunctionType();
+  if (!spawnTy.getReturnType().isInteger(64))
+    return info.spawnDecl.emitError("coro.spawn.* must return i64");
+  llvm::append_range(info.spawnArgTypes, spawnTy.getParams());
+
+  if (failed(decodeResumeSignature(info.resumeDecl, info.resumeArgTypes,
+                                   info.payloadTypes)))
+    return failure();
+
+  LLVM::LLVMFunctionType implTy = info.implFunc.getFunctionType();
+  info.implPayloadPackedType = implTy.getReturnType();
+  info.yieldResumePackedType =
+      getPackedLLVMTypeForValues(ctx, info.resumeArgTypes);
+  if (getPackedLLVMTypeForValues(ctx, info.payloadTypes) !=
+      info.implPayloadPackedType)
+    return info.implFunc.emitError("impl return type does not match payload "
+                                   "type packing for kind '")
+           << info.kind << "'";
+  if (!llvm::equal(
+          implTy.getParams(),
+          llvm::concat<const Type>(info.spawnArgTypes, info.resumeArgTypes)))
+    return info.implFunc.emitError(
+               "impl parameter types must equal spawn args + "
+               "resume args for kind '")
+           << info.kind << "'";
+
+  if (info.yieldDecl) {
+    LLVM::LLVMFunctionType yieldTy = info.yieldDecl.getFunctionType();
+    if (!llvm::equal(yieldTy.getParams(), info.payloadTypes))
+      return info.yieldDecl.emitError(
+          "coro.yield.* operand types must match payload types");
+    if (yieldTy.getReturnType() != info.yieldResumePackedType)
+      return info.yieldDecl.emitError("coro.yield.* result type must match "
+                                      "packed resume argument type");
+  }
+
+  SmallVector<Type> fields{IntegerType::get(ctx, 64), IntegerType::get(ctx, 1),
+                           LLVM::LLVMPointerType::get(ctx)};
+  assert(fields.size() == SpawnArgsBase &&
+         "fixed runtime fields must match RuntimeField");
+  llvm::append_range(fields, info.spawnArgTypes);
+  info.resumeArgsBase = fields.size();
+  llvm::append_range(fields, info.resumeArgTypes);
+  info.payloadsBase = fields.size();
+  llvm::append_range(fields, info.payloadTypes);
+  info.runtimeType = LLVM::LLVMStructType::getLiteral(ctx, fields);
+
+  info.magic = static_cast<uint64_t>(llvm::hash_value(info.kind.str()));
+  if (info.magic == 0)
+    info.magic = 1;
+  return success();
+}
+
+/// Rewrites `coro.impl.<kind>` into a presplit LLVM coroutine that publishes
+/// its payloads and completion through a trailing runtime object argument.
+class ImplCoroutineRewriter {
+public:
+  ImplCoroutineRewriter(const CoroLLVMKindInfo &info,
+                        const CoroLLVMRuntimeDecls &decls, Value rtArg)
+      : info(info), decls(decls), implFn(info.implFunc), rt{rtArg, info} {}
+
+  void emitCoroPrologueAndSuspendBlock();
+  void lowerYield(LLVM::CallOp yieldCall);
+  LogicalResult lowerImplReturn(LLVM::ReturnOp retOp);
+
+private:
+  /// Non-suspending impls complete immediately and never own a coro frame.
+  bool hasCoroFrame() const { return static_cast<bool>(coroHdl); }
+  void emitCoroSuspendSwitch(OpBuilder &b, Location loc, Value saveToken,
+                             bool isFinal, Block *onResume, Block *onDestroy);
+  void emitFrameCleanupBlock(Block *cleanupBlock, bool markDone);
+
+  const CoroLLVMKindInfo &info;
+  const CoroLLVMRuntimeDecls &decls;
+  LLVM::LLVMFuncOp implFn;
+  RuntimeObjectRef rt;
+  Value coroId;
+  Value coroHdl;
+  Block *commonSuspendBlock = nullptr;
+};
+
+void ImplCoroutineRewriter::emitCoroPrologueAndSuspendBlock() {
+  MLIRContext *ctx = implFn.getContext();
+  Location loc = implFn.getLoc();
+  auto ptrTy = LLVM::LLVMPointerType::get(ctx);
+  implFn->setAttr(
+      "passthrough",
+      ArrayAttr::get(ctx, {StringAttr::get(ctx, "presplitcoroutine")}));
+
+  OpBuilder eb = OpBuilder::atBlockBegin(&implFn.getBody().front());
+  Value zeroI32 = createLLVMConstI32(eb, loc, 0);
+  Value nullPtr = createLLVMNullPtr(eb, loc);
+  coroId = LLVM::CoroIdOp::create(eb, loc, TokenType::get(ctx), zeroI32,
+                                  nullPtr, nullPtr, nullPtr);
+  Value frameSize =
+      LLVM::CallOp::create(eb, loc, decls.coroSizeFn, ValueRange()).getResult();
+  Value frameMem =
+      LLVM::CallOp::create(eb, loc, decls.mallocFn, frameSize).getResult();
+  coroHdl = LLVM::CoroBeginOp::create(eb, loc, ptrTy, coroId, frameMem);
+  rt.store(eb, loc, FrameField, coroHdl);
+
+  // Use a single suspend-return block per coroutine impl so LLVM sees
+  // exactly one fallthrough coro.end in the function.
+  commonSuspendBlock = &implFn.getBody().emplaceBlock();
+  OpBuilder sb = OpBuilder::atBlockBegin(commonSuspendBlock);
+  Value noneToken = LLVM::NoneTokenOp::create(sb, loc);
+  Value unwind = createLLVMConstI1(sb, loc, false);
+  LLVM::CoroEndOp::create(sb, loc, LLVM::LLVMVoidType::get(ctx), coroHdl,
+                          unwind, noneToken);
+  SmallVector<Value> rets;
+  if (!isa<LLVM::LLVMVoidType>(info.implPayloadPackedType))
+    rets.push_back(LLVM::UndefOp::create(sb, loc, info.implPayloadPackedType));
+  LLVM::ReturnOp::create(sb, loc, rets);
+}
+
+/// Suspends at `b` and dispatches on the outcome: `onResume` when resumed,
+/// `onDestroy` when destroyed, the common suspend block otherwise.
+void ImplCoroutineRewriter::emitCoroSuspendSwitch(OpBuilder &b, Location loc,
+                                                  Value saveToken, bool isFinal,
+                                                  Block *onResume,
+                                                  Block *onDestroy) {
+  Value isFinalFlag = createLLVMConstI1(b, loc, isFinal);
+  Value suspendCode = LLVM::CoroSuspendOp::create(b, loc, b.getI8Type(),
+                                                  saveToken, isFinalFlag);
+  Value suspendCodeI32 =
+      LLVM::SExtOp::create(b, loc, b.getI32Type(), suspendCode);
+  SmallVector<int32_t, 2> caseVals = {0, 1};
+  SmallVector<Block *, 2> caseDests = {onResume, onDestroy};
+  LLVM::SwitchOp::create(
+      b, loc, suspendCodeI32, /*defaultDestination=*/commonSuspendBlock,
+      /*defaultOperands=*/ValueRange(), /*caseValues=*/caseVals,
+      /*caseDestinations=*/caseDests,
+      /*caseOperands=*/ArrayRef<ValueRange>({ValueRange(), ValueRange()}),
+      /*branchWeights=*/ArrayRef<int32_t>());
+}
+
+void ImplCoroutineRewriter::emitFrameCleanupBlock(Block *cleanupBlock,
+                                                  bool markDone) {
+  Location loc = implFn.getLoc();
+  OpBuilder b = OpBuilder::atBlockBegin(cleanupBlock);
+  Value frameMem = LLVM::CoroFreeOp::create(
+      b, loc, LLVM::LLVMPointerType::get(b.getContext()), coroId, coroHdl);
+  LLVM::CallOp::create(b, loc, decls.freeFn, frameMem);
+  rt.clearFrame(b, loc);
+  if (markDone)
+    rt.storeDone(b, loc, true);
+  LLVM::BrOp::create(b, loc, commonSuspendBlock);
+}
+
+void ImplCoroutineRewriter::lowerYield(LLVM::CallOp yieldCall) {
+  Location yieldLoc = yieldCall.getLoc();
+  Location implLoc = implFn.getLoc();
+  Block *contBlock =
+      yieldCall->getBlock()->splitBlock(std::next(Block::iterator(yieldCall)));
+  if (yieldCall.getNumResults() == 1) {
+    Value resumedValue =
+        contBlock->addArgument(yieldCall.getResult().getType(), yieldLoc);
+    yieldCall.getResult().replaceAllUsesWith(resumedValue);
+  }
+  Block *resumeBlock = &implFn.getBody().emplaceBlock();
+  Block *cleanupBlock = &implFn.getBody().emplaceBlock();
+
+  OpBuilder pb(yieldCall);
+  rt.storeFields(pb, yieldLoc, info.payloadsBase, yieldCall.getOperands());
+  rt.storeDone(pb, yieldLoc, false);
+  Value saveToken = LLVM::CoroSaveOp::create(
+      pb, yieldLoc, TokenType::get(pb.getContext()), coroHdl);
+  emitCoroSuspendSwitch(pb, yieldLoc, saveToken, /*isFinal=*/false, resumeBlock,
+                        cleanupBlock);
+  yieldCall.erase();
+
+  OpBuilder rb = OpBuilder::atBlockBegin(resumeBlock);
+  SmallVector<Value> resumeValues =
+      rt.loadFields(rb, implLoc, info.resumeArgsBase, info.resumeArgTypes);
+  SmallVector<Value> contArgs;
+  if (Value packed =
+          packLLVMValues(rb, implLoc, info.yieldResumePackedType, resumeValues))
+    contArgs.push_back(packed);
+  LLVM::BrOp::create(rb, implLoc, contArgs, contBlock);
+
+  emitFrameCleanupBlock(cleanupBlock, /*markDone=*/true);
+}
+
+LogicalResult ImplCoroutineRewriter::lowerImplReturn(LLVM::ReturnOp retOp) {
+  Location loc = retOp.getLoc();
+  OpBuilder b(retOp);
+  if (!info.payloadTypes.empty()) {
+    if (retOp.getNumOperands() != 1)
+      return retOp.emitError("impl return must carry packed payload value");
+    rt.storeFields(
+        b, loc, info.payloadsBase,
+        unpackLLVMValues(b, loc, retOp.getOperand(0), info.payloadTypes));
+  }
+  rt.storeDone(b, loc, true);
+  if (!hasCoroFrame()) {
+    rt.clearFrame(b, loc);
+    return success();
+  }
+
+  // For suspending coroutines, lower source-level return to LLVM final
+  // suspend form. A direct return from a resumed coroutine is not valid
+  // and gets lowered to unreachable by coro-split.
+  Block *trapBlock = &implFn.getBody().emplaceBlock();
+  Block *cleanupBlock = &implFn.getBody().emplaceBlock();
+  Value noneToken = LLVM::NoneTokenOp::create(b, loc);
+  emitCoroSuspendSwitch(b, loc, noneToken, /*isFinal=*/true, trapBlock,
+                        cleanupBlock);
+  retOp.erase();
+  appendTrapBlock(trapBlock, decls, implFn.getLoc());
+  emitFrameCleanupBlock(cleanupBlock, /*markDone=*/false);
+  return success();
+}
+
+/// Collects the coro.yield calls in `implFn`, reporting every yield of another
+/// kind.
+static LogicalResult collectYieldCalls(LLVM::LLVMFuncOp implFn, StringRef kind,
+                                       SmallVectorImpl<LLVM::CallOp> &yields) {
+  bool allYieldsMatchKind = true;
+  implFn.walk([&](LLVM::CallOp callOp) {
+    auto intrinsic = getCalledCoroIntrinsic(callOp);
+    if (!intrinsic || intrinsic->op != CoroIntrinsicOp::Yield)
+      return;
+    if (intrinsic->kind != kind) {
+      callOp.emitError("yield kind does not match impl kind");
+      allYieldsMatchKind = false;
+      return;
+    }
+    yields.push_back(callOp);
+  });
+  return success(allYieldsMatchKind);
+}
+
+static LogicalResult rewriteImplAsCoroutine(const CoroLLVMKindInfo &info,
+                                            const CoroLLVMRuntimeDecls &decls) {
+  LLVM::LLVMFuncOp implFn = info.implFunc;
+  if (!implFn.use_empty())
+    return implFn.emitError("direct calls to @coro.impl.* are not supported in "
+                            "coro-to-llvm; use coro intrinsics only");
+  if (implFn.empty())
+    return implFn.emitError("coro implementation must have a body");
+
+  auto ptrTy = LLVM::LLVMPointerType::get(implFn.getContext());
+  LLVM::LLVMFunctionType oldTy = implFn.getFunctionType();
+  SmallVector<Type> newParams(oldTy.getParams());
+  newParams.push_back(ptrTy);
+  implFn.setFunctionType(LLVM::LLVMFunctionType::get(
+      oldTy.getReturnType(), newParams, oldTy.isVarArg()));
+  Value rtArg = implFn.getBody().front().addArgument(ptrTy, implFn.getLoc());
+
+  SmallVector<LLVM::ReturnOp> originalReturns;
+  implFn.walk([&](LLVM::ReturnOp retOp) { originalReturns.push_back(retOp); });
+  SmallVector<LLVM::CallOp> yields;
+  if (failed(collectYieldCalls(implFn, info.kind, yields)))
+    return failure();
+
+  ImplCoroutineRewriter rewriter(info, decls, rtArg);
+  if (!yields.empty())
+    rewriter.emitCoroPrologueAndSuspendBlock();
+  for (LLVM::CallOp yieldCall : yields)
+    rewriter.lowerYield(yieldCall);
+  for (LLVM::ReturnOp retOp : originalReturns) {
+    if (failed(rewriter.lowerImplReturn(retOp)))
+      return failure();
+  }
+  return success();
+}
+
+/// Ensures the `coro.rt.llvm.<intrinsic>.<kind>` helper of every intrinsic
+/// declared for the kind and builds the bodies of those not yet defined.
+static LogicalResult buildKindHelpers(ModuleOp module,
+                                      const CoroLLVMKindInfo &info,
+                                      const CoroLLVMRuntimeDecls &decls,
+                                      OpBuilder &moduleBuilder) {
+  auto ensureHelper = [&](LLVM::LLVMFuncOp decl, StringRef intrinsicName) {
+    return ensureLLVMFunctionDecl(
+        module, decl, info.getHelperSymbol(intrinsicName),
+        decl.getFunctionType(), moduleBuilder, LLVMDeclKind::PrivateHelper);
+  };
+  auto spawnHelper = ensureHelper(info.spawnDecl, "spawn");
+  auto resumeHelper = ensureHelper(info.resumeDecl, "resume");
+  if (failed(spawnHelper) || failed(resumeHelper))
+    return failure();
+  LLVM::LLVMFuncOp isDoneHelper;
+  if (info.isDoneDecl) {
+    auto helper = ensureHelper(info.isDoneDecl, "is_done");
+    if (failed(helper))
+      return failure();
+    isDoneHelper = *helper;
+  }
+  LLVM::LLVMFuncOp cancelHelper;
+  if (info.cancelDecl) {
+    auto helper = ensureHelper(info.cancelDecl, "cancel");
+    if (failed(helper))
+      return failure();
+    cancelHelper = *helper;
+  }
+
+  if (spawnHelper->empty())
+    buildSpawnHelperBody(*spawnHelper, info, decls);
+  if (resumeHelper->empty())
+    buildResumeHelperBody(*resumeHelper, info, decls);
+  if (isDoneHelper && isDoneHelper.empty())
+    buildIsDoneHelperBody(isDoneHelper, info, decls);
+  if (cancelHelper && cancelHelper.empty())
+    buildCancelHelperBody(cancelHelper, info, decls);
+  return success();
+}
+
+static void redirectIntrinsicCallsToHelpers(
+    ModuleOp module, const llvm::StringMap<CoroLLVMKindInfo> &infosByKind) {
+  SmallVector<LLVM::CallOp> calls;
+  module.walk([&](LLVM::CallOp callOp) { calls.push_back(callOp); });
+  for (LLVM::CallOp callOp : calls) {
+    auto intrinsic = getCalledCoroIntrinsic(callOp);
+    if (!intrinsic)
+      continue;
+    auto it = infosByKind.find(intrinsic->kind);
+    if (it == infosByKind.end())
+      continue;
+    const CoroLLVMKindInfo &info = it->second;
+
+    StringRef helperIntrinsicName;
+    switch (intrinsic->op) {
+    case CoroIntrinsicOp::Spawn:
+      helperIntrinsicName = "spawn";
+      break;
+    case CoroIntrinsicOp::Resume:
+      helperIntrinsicName = "resume";
+      break;
+    case CoroIntrinsicOp::IsDone:
+      if (!info.isDoneDecl)
+        continue;
+      helperIntrinsicName = "is_done";
+      break;
+    case CoroIntrinsicOp::Cancel:
+      if (!info.cancelDecl)
+        continue;
+      helperIntrinsicName = "cancel";
+      break;
+    case CoroIntrinsicOp::Yield:
+      continue;
+    }
+
+    OpBuilder b(callOp);
+    auto helperCall = LLVM::CallOp::create(
+        b, callOp.getLoc(), callOp.getResultTypes(),
+        SymbolRefAttr::get(module.getContext(),
+                           info.getHelperSymbol(helperIntrinsicName)),
+        callOp.getOperands());
+    if (callOp.getNumResults() == 1)
+      callOp.getResult().replaceAllUsesWith(helperCall.getResult());
+    callOp.erase();
+  }
+}
+
+static void eraseUnusedIntrinsicDecls(ModuleOp module) {
+  for (LLVM::LLVMFuncOp fn :
+       llvm::make_early_inc_range(module.getOps<LLVM::LLVMFuncOp>())) {
+    if (isCoroIntrinsicSymbol(fn.getSymName()) && fn.use_empty())
+      fn.erase();
+  }
 }
 
 class CoroToLLVM : public impl::CoroToLLVMBase<CoroToLLVM> {
@@ -1365,19 +1946,8 @@ public:
 
   void runOnOperation() final {
     ModuleOp module = getOperation();
-    MLIRContext *ctx = module.getContext();
-    auto ptrTy = LLVM::LLVMPointerType::get(ctx);
-
     if (module.getOps<LLVM::LLVMFuncOp>().empty()) {
-      bool hasFuncCoro = false;
-      for (func::FuncOp f : module.getOps<func::FuncOp>()) {
-        if (isCoroIntrinsicSymbol(f.getSymName()) ||
-            getCoroImplKind(f.getSymName())) {
-          hasFuncCoro = true;
-          break;
-        }
-      }
-      if (hasFuncCoro) {
+      if (hasFuncDialectCoroSymbols(module)) {
         module.emitError(
             "coro-to-llvm expects LLVM dialect input; run standard "
             "func/cf/scf/arithmetic-to-LLVM lowering first");
@@ -1386,815 +1956,36 @@ public:
       return;
     }
 
-    llvm::StringMap<CoroLLVMKindInfo> infosByKind;
-    for (LLVM::LLVMFuncOp fn : module.getOps<LLVM::LLVMFuncOp>()) {
-      StringRef sym = fn.getSymName();
-      if (auto kind = getCoroImplKind(sym)) {
-        CoroLLVMKindInfo &info = infosByKind[*kind];
-        info.kind = kind->str();
-        info.implFunc = fn;
-        continue;
-      }
-
-      auto intrinsic = parseCoroIntrinsicName(sym);
-      if (!intrinsic)
-        continue;
-      CoroLLVMKindInfo &info = infosByKind[intrinsic->kind];
-      info.kind = intrinsic->kind;
-      switch (intrinsic->op) {
-      case CoroIntrinsicOp::Spawn:
-        info.spawnDecl = fn;
-        break;
-      case CoroIntrinsicOp::Resume:
-        info.resumeDecl = fn;
-        break;
-      case CoroIntrinsicOp::Yield:
-        info.yieldDecl = fn;
-        break;
-      case CoroIntrinsicOp::IsDone:
-        info.isDoneDecl = fn;
-        break;
-      case CoroIntrinsicOp::Cancel:
-        info.cancelDecl = fn;
-        break;
-      }
-    }
-
+    llvm::StringMap<CoroLLVMKindInfo> infosByKind = collectKindInfos(module);
     if (infosByKind.empty())
       return;
 
-    OpBuilder moduleBuilder(ctx);
+    OpBuilder moduleBuilder(module.getContext());
     moduleBuilder.setInsertionPointToStart(module.getBody());
-
     FailureOr<CoroLLVMRuntimeDecls> runtimeDecls =
         ensureCoroLLVMRuntimeDecls(module, module, moduleBuilder);
-    if (failed(runtimeDecls)) {
-      signalPassFailure();
-      return;
-    }
+    if (failed(runtimeDecls))
+      return signalPassFailure();
 
     SmallVector<CoroLLVMKindInfo *> orderedKinds;
-    orderedKinds.reserve(infosByKind.size());
-    for (auto &it : infosByKind)
-      orderedKinds.push_back(&it.second);
-
+    for (auto &entry : infosByKind)
+      orderedKinds.push_back(&entry.second);
     llvm::sort(orderedKinds,
                [](const CoroLLVMKindInfo *a, const CoroLLVMKindInfo *b) {
                  return a->kind < b->kind;
                });
 
-    bool passFailed = false;
     for (CoroLLVMKindInfo *info : orderedKinds) {
-      if (!info->spawnDecl || !info->resumeDecl || !info->implFunc) {
-        module.emitError(
-            "coro-to-llvm requires @coro.spawn.<kind>, "
-            "@coro.resume.<kind>, and @coro.impl.<kind> for kind '")
-            << info->kind << "'";
-        passFailed = true;
-        break;
-      }
-
-      LLVM::LLVMFunctionType spawnTy = info->spawnDecl.getFunctionType();
-      if (!spawnTy.getReturnType().isInteger(64)) {
-        info->spawnDecl.emitError("coro.spawn.* must return i64");
-        passFailed = true;
-        break;
-      }
-      info->spawnArgTypes.assign(spawnTy.getParams().begin(),
-                                 spawnTy.getParams().end());
-
-      if (failed(decodeResumeSignature(info->resumeDecl, info->resumeDecl,
-                                       info->resumeArgTypes,
-                                       info->payloadTypes))) {
-        passFailed = true;
-        break;
-      }
-
-      info->implPayloadPackedType =
-          info->implFunc.getFunctionType().getReturnType();
-      info->yieldResumePackedType =
-          getPackedLLVMTypeForValues(ctx, info->resumeArgTypes);
-
-      Type expectedImplReturn =
-          getPackedLLVMTypeForValues(ctx, info->payloadTypes);
-      if (expectedImplReturn != info->implPayloadPackedType) {
-        info->implFunc.emitError(
-            "impl return type does not match payload type packing for kind '")
-            << info->kind << "'";
-        passFailed = true;
-        break;
-      }
-
-      LLVM::LLVMFunctionType implTy = info->implFunc.getFunctionType();
-      SmallVector<Type> expectedImplParams;
-      expectedImplParams.append(info->spawnArgTypes.begin(),
-                                info->spawnArgTypes.end());
-      expectedImplParams.append(info->resumeArgTypes.begin(),
-                                info->resumeArgTypes.end());
-      if (!llvm::equal(implTy.getParams(), expectedImplParams)) {
-        info->implFunc.emitError("impl parameter types must equal spawn args + "
-                                 "resume args for kind '")
-            << info->kind << "'";
-        passFailed = true;
-        break;
-      }
-
-      if (info->yieldDecl) {
-        LLVM::LLVMFunctionType yieldTy = info->yieldDecl.getFunctionType();
-        ArrayRef<Type> yieldParams = yieldTy.getParams();
-        if (!llvm::equal(yieldParams, info->payloadTypes)) {
-          info->yieldDecl.emitError(
-              "coro.yield.* operand types must match payload types");
-          passFailed = true;
-          break;
-        }
-        if (yieldTy.getReturnType() != info->yieldResumePackedType) {
-          info->yieldDecl.emitError("coro.yield.* result type must match "
-                                    "packed resume argument type");
-          passFailed = true;
-          break;
-        }
-      }
-
-      // Runtime object layout:
-      // [0]=magic(i64), [1]=done(i1), [2]=frame(ptr),
-      // [spawn args...], [resume args...], [payload...]
-      SmallVector<Type> fields;
-      fields.push_back(IntegerType::get(ctx, 64));
-      fields.push_back(IntegerType::get(ctx, 1));
-      fields.push_back(ptrTy);
-      info->spawnBase = fields.size();
-      fields.append(info->spawnArgTypes.begin(), info->spawnArgTypes.end());
-      info->resumeBase = fields.size();
-      fields.append(info->resumeArgTypes.begin(), info->resumeArgTypes.end());
-      info->payloadBase = fields.size();
-      fields.append(info->payloadTypes.begin(), info->payloadTypes.end());
-      info->runtimeType = LLVM::LLVMStructType::getLiteral(ctx, fields);
-
-      info->magic = static_cast<uint64_t>(llvm::hash_value(info->kind));
-      if (info->magic == 0)
-        info->magic = 1;
-
-      std::string k = sanitizeSymbolPiece(info->kind);
-      info->spawnHelperSym = ("coro.rt.llvm.spawn." + k);
-      info->resumeHelperSym = ("coro.rt.llvm.resume." + k);
-      info->isDoneHelperSym = ("coro.rt.llvm.is_done." + k);
-      info->cancelHelperSym = ("coro.rt.llvm.cancel." + k);
+      if (failed(validateKindAndComputeLayout(module, *info)))
+        return signalPassFailure();
     }
-
-    if (passFailed) {
-      signalPassFailure();
-      return;
-    }
-
-    // 1) Rebuild implementation functions with runtime pointer argument and
-    //    lower yield calls to llvm.coro suspend/resume logic.
     for (CoroLLVMKindInfo *info : orderedKinds) {
-      LLVM::LLVMFuncOp implFn = info->implFunc;
-      if (!implFn.use_empty()) {
-        implFn.emitError("direct calls to @coro.impl.* are not supported in "
-                         "coro-to-llvm; use coro intrinsics only");
-        passFailed = true;
-        break;
-      }
-
-      if (implFn.empty()) {
-        implFn.emitError("coro implementation must have a body");
-        passFailed = true;
-        break;
-      }
-
-      LLVM::LLVMFunctionType oldTy = implFn.getFunctionType();
-      SmallVector<Type> newParams(oldTy.getParams().begin(),
-                                  oldTy.getParams().end());
-      newParams.push_back(ptrTy);
-      auto newTy = LLVM::LLVMFunctionType::get(oldTy.getReturnType(), newParams,
-                                               oldTy.isVarArg());
-      implFn.setFunctionType(newTy);
-      Block &entry = implFn.getBody().front();
-      BlockArgument rtArg = entry.addArgument(ptrTy, implFn.getLoc());
-      SmallVector<LLVM::ReturnOp> originalReturns;
-      implFn.walk(
-          [&](LLVM::ReturnOp retOp) { originalReturns.push_back(retOp); });
-
-      SmallVector<LLVM::CallOp> yields;
-      implFn.walk([&](LLVM::CallOp callOp) {
-        auto intrinsic = getCalledCoroIntrinsic(callOp);
-        if (!intrinsic || intrinsic->op != CoroIntrinsicOp::Yield)
-          return;
-        if (intrinsic->kind != info->kind) {
-          callOp.emitError("yield kind does not match impl kind");
-          passFailed = true;
-          return;
-        }
-        yields.push_back(callOp);
-      });
-      if (passFailed)
-        break;
-
-      info->hasYield = !yields.empty();
-
-      Value coroId;
-      Value coroHdl;
-      Block *commonSuspendBlock = nullptr;
-      if (info->hasYield) {
-        implFn->setAttr(
-            "passthrough",
-            ArrayAttr::get(ctx, {StringAttr::get(ctx, "presplitcoroutine")}));
-
-        OpBuilder eb = OpBuilder::atBlockBegin(&entry);
-        Value zeroI32 = createLLVMConstI32(eb, implFn.getLoc(), 0);
-        Value nullPtr = createLLVMNullPtr(eb, implFn.getLoc());
-        coroId =
-            LLVM::CoroIdOp::create(eb, implFn.getLoc(), TokenType::get(ctx),
-                                   zeroI32, nullPtr, nullPtr, nullPtr)
-                .getRes();
-        Value frameSizeI32 =
-            LLVM::CallOp::create(
-                eb, implFn.getLoc(), TypeRange{eb.getI32Type()},
-                SymbolRefAttr::get(runtimeDecls->coroSizeFn), ValueRange())
-                .getResult();
-        Value frameMem =
-            LLVM::CallOp::create(eb, implFn.getLoc(), TypeRange{ptrTy},
-                                 SymbolRefAttr::get(runtimeDecls->mallocFn),
-                                 frameSizeI32)
-                .getResult();
-        coroHdl = LLVM::CoroBeginOp::create(eb, implFn.getLoc(), ptrTy, coroId,
-                                            frameMem)
-                      .getRes();
-        storeRuntimeField(eb, implFn.getLoc(), rtArg, info->runtimeType,
-                          info->frameField, coroHdl);
-
-        // Use a single suspend-return block per coroutine impl so LLVM sees
-        // exactly one fallthrough coro.end in the function.
-        Region &r = implFn.getBody();
-        commonSuspendBlock = new Block();
-        r.push_back(commonSuspendBlock);
-        OpBuilder sb = OpBuilder::atBlockBegin(commonSuspendBlock);
-        Value noneToken = LLVM::NoneTokenOp::create(sb, implFn.getLoc());
-        Value unwind = createLLVMConstI1(sb, implFn.getLoc(), false);
-        LLVM::CoroEndOp::create(sb, implFn.getLoc(),
-                                LLVM::LLVMVoidType::get(ctx), coroHdl, unwind,
-                                noneToken);
-        SmallVector<Value> rets;
-        if (!isa<LLVM::LLVMVoidType>(info->implPayloadPackedType))
-          rets.push_back(LLVM::UndefOp::create(sb, implFn.getLoc(),
-                                               info->implPayloadPackedType));
-        LLVM::ReturnOp::create(sb, implFn.getLoc(), rets);
-      }
-
-      // Rewrite each yield to real suspend/resume machinery.
-      for (LLVM::CallOp yieldCall : yields) {
-        if (!yieldCall || !yieldCall->getBlock())
-          continue;
-
-        Block *preBlock = yieldCall->getBlock();
-        auto nextIt = std::next(Block::iterator(yieldCall));
-        Block *contBlock = preBlock->splitBlock(nextIt);
-
-        // Thread resumed value into continuation block.
-        if (yieldCall.getNumResults() == 1)
-          contBlock->addArgument(yieldCall.getResult().getType(),
-                                 yieldCall.getLoc());
-
-        if (yieldCall.getNumResults() == 1) {
-          Value oldRes = yieldCall.getResult();
-          Value contArg = contBlock->getArgument(0);
-          oldRes.replaceAllUsesWith(contArg);
-        }
-
-        // Create resume/cleanup blocks.
-        Region &r = implFn.getBody();
-        Block *resumeBlock = new Block();
-        Block *cleanupBlock = new Block();
-        r.push_back(resumeBlock);
-        r.push_back(cleanupBlock);
-
-        OpBuilder pb(yieldCall);
-        for (auto [idx, payload] : llvm::enumerate(yieldCall.getOperands())) {
-          storeRuntimeField(pb, yieldCall.getLoc(), rtArg, info->runtimeType,
-                            info->payloadBase + idx, payload);
-        }
-        storeRuntimeField(pb, yieldCall.getLoc(), rtArg, info->runtimeType,
-                          info->doneField,
-                          createLLVMConstI1(pb, yieldCall.getLoc(), false));
-
-        Value saveTok = LLVM::CoroSaveOp::create(pb, yieldCall.getLoc(),
-                                                 TokenType::get(ctx), coroHdl)
-                            .getRes();
-        Value isFinal = createLLVMConstI1(pb, yieldCall.getLoc(), false);
-        Value suspendCode =
-            LLVM::CoroSuspendOp::create(pb, yieldCall.getLoc(), pb.getI8Type(),
-                                        saveTok, isFinal)
-                .getRes();
-        Value suspendCodeI32 = LLVM::SExtOp::create(
-            pb, yieldCall.getLoc(), pb.getI32Type(), suspendCode);
-
-        SmallVector<int32_t, 2> caseVals = {0, 1};
-        SmallVector<Block *, 2> caseDests = {resumeBlock, cleanupBlock};
-        LLVM::SwitchOp::create(
-            pb, yieldCall.getLoc(), suspendCodeI32,
-            /*defaultDestination=*/commonSuspendBlock,
-            /*defaultOperands=*/ValueRange(),
-            /*caseValues=*/caseVals,
-            /*caseDestinations=*/caseDests,
-            /*caseOperands=*/ArrayRef<ValueRange>({ValueRange(), ValueRange()}),
-            /*branchWeights=*/ArrayRef<int32_t>());
-        yieldCall.erase();
-
-        // Resume block: load resume args and continue.
-        OpBuilder rb = OpBuilder::atBlockBegin(resumeBlock);
-        SmallVector<Value> resumeValues;
-        for (auto [idx, ty] : llvm::enumerate(info->resumeArgTypes)) {
-          resumeValues.push_back(loadRuntimeField(rb, implFn.getLoc(), rtArg,
-                                                  info->runtimeType, ty,
-                                                  info->resumeBase + idx));
-        }
-        SmallVector<Value> brArgs;
-        if (!resumeValues.empty()) {
-          Value packed = packLLVMValues(
-              rb, implFn.getLoc(), info->yieldResumePackedType, resumeValues);
-          brArgs.push_back(packed);
-        }
-        LLVM::BrOp::create(rb, implFn.getLoc(), brArgs, contBlock);
-
-        // Cleanup block: free frame (destroy path), set state, then go suspend.
-        OpBuilder cb = OpBuilder::atBlockBegin(cleanupBlock);
-        Value frameMem = LLVM::CoroFreeOp::create(cb, implFn.getLoc(), ptrTy,
-                                                  coroId, coroHdl)
-                             .getRes();
-        LLVM::CallOp::create(cb, implFn.getLoc(), TypeRange(),
-                             SymbolRefAttr::get(runtimeDecls->freeFn),
-                             frameMem);
-        storeRuntimeField(cb, implFn.getLoc(), rtArg, info->runtimeType,
-                          info->frameField,
-                          createLLVMNullPtr(cb, implFn.getLoc()));
-        storeRuntimeField(cb, implFn.getLoc(), rtArg, info->runtimeType,
-                          info->doneField,
-                          createLLVMConstI1(cb, implFn.getLoc(), true));
-        LLVM::BrOp::create(cb, implFn.getLoc(), ValueRange(),
-                           commonSuspendBlock);
-      }
-
-      // Rewrite original returns to publish done/payload.
-      for (LLVM::ReturnOp retOp : originalReturns) {
-        if (!retOp || !retOp->getBlock())
-          continue;
-
-        OpBuilder rb(retOp);
-        SmallVector<Value> payloadValues;
-        if (!info->payloadTypes.empty()) {
-          if (retOp.getNumOperands() != 1) {
-            retOp.emitError("impl return must carry packed payload value");
-            passFailed = true;
-            break;
-          }
-          payloadValues = unpackLLVMValues(
-              rb, retOp.getLoc(), retOp.getOperand(0), info->payloadTypes);
-        }
-        for (auto [idx, payload] : llvm::enumerate(payloadValues)) {
-          storeRuntimeField(rb, retOp.getLoc(), rtArg, info->runtimeType,
-                            info->payloadBase + idx, payload);
-        }
-        storeRuntimeField(rb, retOp.getLoc(), rtArg, info->runtimeType,
-                          info->doneField,
-                          createLLVMConstI1(rb, retOp.getLoc(), true));
-        if (!info->hasYield) {
-          // Non-suspending impls complete immediately and never own a coro
-          // frame.
-          storeRuntimeField(rb, retOp.getLoc(), rtArg, info->runtimeType,
-                            info->frameField,
-                            createLLVMNullPtr(rb, retOp.getLoc()));
-          continue;
-        }
-
-        // For suspending coroutines, lower source-level return to LLVM final
-        // suspend form. A direct return from a resumed coroutine is not valid
-        // and gets lowered to unreachable by coro-split.
-        Region &r = implFn.getBody();
-        Block *trapBlock = new Block();
-        Block *cleanupBlock = new Block();
-        r.push_back(trapBlock);
-        r.push_back(cleanupBlock);
-
-        Value noneToken = LLVM::NoneTokenOp::create(rb, retOp.getLoc());
-        Value isFinal = createLLVMConstI1(rb, retOp.getLoc(), true);
-        Value suspendCode =
-            LLVM::CoroSuspendOp::create(rb, retOp.getLoc(), rb.getI8Type(),
-                                        noneToken, isFinal)
-                .getRes();
-        Value suspendCodeI32 = LLVM::SExtOp::create(
-            rb, retOp.getLoc(), rb.getI32Type(), suspendCode);
-        SmallVector<int32_t, 2> caseVals = {0, 1};
-        SmallVector<Block *, 2> caseDests = {trapBlock, cleanupBlock};
-        LLVM::SwitchOp::create(
-            rb, retOp.getLoc(), suspendCodeI32,
-            /*defaultDestination=*/commonSuspendBlock,
-            /*defaultOperands=*/ValueRange(),
-            /*caseValues=*/caseVals,
-            /*caseDestinations=*/caseDests,
-            /*caseOperands=*/ArrayRef<ValueRange>({ValueRange(), ValueRange()}),
-            /*branchWeights=*/ArrayRef<int32_t>());
-        retOp.erase();
-
-        appendTrapBlock(implFn, trapBlock, *runtimeDecls, implFn.getLoc());
-
-        OpBuilder cb = OpBuilder::atBlockBegin(cleanupBlock);
-        Value frameMem = LLVM::CoroFreeOp::create(cb, implFn.getLoc(), ptrTy,
-                                                  coroId, coroHdl)
-                             .getRes();
-        LLVM::CallOp::create(cb, implFn.getLoc(), TypeRange(),
-                             SymbolRefAttr::get(runtimeDecls->freeFn),
-                             frameMem);
-        storeRuntimeField(cb, implFn.getLoc(), rtArg, info->runtimeType,
-                          info->frameField,
-                          createLLVMNullPtr(cb, implFn.getLoc()));
-        LLVM::BrOp::create(cb, implFn.getLoc(), ValueRange(),
-                           commonSuspendBlock);
-      }
-      if (passFailed)
-        break;
-
-      // Create per-kind runtime helper functions.
-      auto spawnHelperTy = info->spawnDecl.getFunctionType();
-      auto resumeHelperTy = info->resumeDecl.getFunctionType();
-      auto doneHelperTy = info->isDoneDecl ? info->isDoneDecl.getFunctionType()
-                                           : LLVM::LLVMFunctionType();
-      auto cancelHelperTy = info->cancelDecl
-                                ? info->cancelDecl.getFunctionType()
-                                : LLVM::LLVMFunctionType();
-
-      auto spawnHelper = ensureLLVMFunctionDecl(
-          module, info->spawnDecl, info->spawnHelperSym, spawnHelperTy,
-          moduleBuilder, /*isExternal=*/false, /*makePrivate=*/true);
-      auto resumeHelper = ensureLLVMFunctionDecl(
-          module, info->resumeDecl, info->resumeHelperSym, resumeHelperTy,
-          moduleBuilder, /*isExternal=*/false, /*makePrivate=*/true);
-      if (failed(spawnHelper) || failed(resumeHelper)) {
-        passFailed = true;
-        break;
-      }
-
-      std::optional<LLVM::LLVMFuncOp> doneHelper;
-      std::optional<LLVM::LLVMFuncOp> cancelHelper;
-      if (info->isDoneDecl) {
-        FailureOr<LLVM::LLVMFuncOp> helper = ensureLLVMFunctionDecl(
-            module, info->isDoneDecl, info->isDoneHelperSym, doneHelperTy,
-            moduleBuilder, /*isExternal=*/false, /*makePrivate=*/true);
-        if (failed(helper)) {
-          passFailed = true;
-          break;
-        }
-        doneHelper = *helper;
-      }
-      if (info->cancelDecl) {
-        FailureOr<LLVM::LLVMFuncOp> helper = ensureLLVMFunctionDecl(
-            module, info->cancelDecl, info->cancelHelperSym, cancelHelperTy,
-            moduleBuilder, /*isExternal=*/false, /*makePrivate=*/true);
-        if (failed(helper)) {
-          passFailed = true;
-          break;
-        }
-        cancelHelper = *helper;
-      }
-
-      // Build spawn helper body.
-      if (spawnHelper->empty()) {
-        OpBuilder sb(ctx);
-        Block *entryBlock = spawnHelper->addEntryBlock(sb);
-        sb.setInsertionPointToStart(entryBlock);
-
-        Value nullPtr = createLLVMNullPtr(sb, spawnHelper->getLoc());
-        Value sizePtr = LLVM::GEPOp::create(sb, spawnHelper->getLoc(), ptrTy,
-                                            info->runtimeType, nullPtr,
-                                            ArrayRef<LLVM::GEPArg>{1});
-        Value sizeI32 = LLVM::PtrToIntOp::create(sb, spawnHelper->getLoc(),
-                                                 sb.getI32Type(), sizePtr);
-        Value rtPtr = LLVM::CallOp::create(
-                          sb, spawnHelper->getLoc(), TypeRange{ptrTy},
-                          SymbolRefAttr::get(runtimeDecls->mallocFn), sizeI32)
-                          .getResult();
-
-        storeRuntimeField(
-            sb, spawnHelper->getLoc(), rtPtr, info->runtimeType,
-            info->magicField,
-            createLLVMConstU64(sb, spawnHelper->getLoc(), info->magic));
-        storeRuntimeField(sb, spawnHelper->getLoc(), rtPtr, info->runtimeType,
-                          info->doneField,
-                          createLLVMConstI1(sb, spawnHelper->getLoc(), false));
-        storeRuntimeField(sb, spawnHelper->getLoc(), rtPtr, info->runtimeType,
-                          info->frameField,
-                          createLLVMNullPtr(sb, spawnHelper->getLoc()));
-
-        for (auto [idx, arg] : llvm::enumerate(entryBlock->getArguments())) {
-          storeRuntimeField(sb, spawnHelper->getLoc(), rtPtr, info->runtimeType,
-                            info->spawnBase + idx, arg);
-        }
-
-        Value handle = LLVM::PtrToIntOp::create(sb, spawnHelper->getLoc(),
-                                                sb.getI64Type(), rtPtr);
-        LLVM::ReturnOp::create(sb, spawnHelper->getLoc(), handle);
-      }
-
-      // Build resume helper body.
-      if (resumeHelper->empty()) {
-        OpBuilder rb(ctx);
-        Block *entryBlock = resumeHelper->addEntryBlock(rb);
-        Region &r = resumeHelper->getBody();
-        auto *trapBlock = new Block();
-        auto *checkDoneBlock = new Block();
-        auto *runBlock = new Block();
-        auto *startBlock = new Block();
-        auto *firstStartBlock = new Block();
-        auto *resumeExistingBlock = new Block();
-        auto *collectBlock = new Block();
-        r.push_back(trapBlock);
-        r.push_back(checkDoneBlock);
-        r.push_back(runBlock);
-        r.push_back(startBlock);
-        r.push_back(firstStartBlock);
-        r.push_back(resumeExistingBlock);
-        r.push_back(collectBlock);
-
-        // entry: decode handle + validate magic
-        rb.setInsertionPointToStart(entryBlock);
-        Value handle = entryBlock->getArgument(0);
-        Value rtPtr =
-            LLVM::IntToPtrOp::create(rb, resumeHelper->getLoc(), ptrTy, handle);
-        Value nullPtr = createLLVMNullPtr(rb, resumeHelper->getLoc());
-        Value isNull =
-            LLVM::ICmpOp::create(rb, resumeHelper->getLoc(),
-                                 LLVM::ICmpPredicate::eq, rtPtr, nullPtr);
-        LLVM::CondBrOp::create(rb, resumeHelper->getLoc(), isNull, trapBlock,
-                               ValueRange(), checkDoneBlock, ValueRange());
-
-        // check magic / done
-        OpBuilder cb = OpBuilder::atBlockBegin(checkDoneBlock);
-        Value magic = loadRuntimeField(cb, resumeHelper->getLoc(), rtPtr,
-                                       info->runtimeType, cb.getI64Type(),
-                                       info->magicField);
-        Value magicOk = LLVM::ICmpOp::create(
-            cb, resumeHelper->getLoc(), LLVM::ICmpPredicate::eq, magic,
-            createLLVMConstU64(cb, resumeHelper->getLoc(), info->magic));
-        LLVM::CondBrOp::create(cb, resumeHelper->getLoc(), magicOk, runBlock,
-                               ValueRange(), trapBlock, ValueRange());
-
-        OpBuilder runb = OpBuilder::atBlockBegin(runBlock);
-        Value doneNow = loadRuntimeField(runb, resumeHelper->getLoc(), rtPtr,
-                                         info->runtimeType, runb.getI1Type(),
-                                         info->doneField);
-        Block *doneFastBlock = new Block();
-        r.push_back(doneFastBlock);
-        LLVM::CondBrOp::create(runb, resumeHelper->getLoc(), doneNow,
-                               doneFastBlock, ValueRange(), startBlock,
-                               ValueRange());
-
-        // done fast path: return current payload, done=true
-        OpBuilder doneb = OpBuilder::atBlockBegin(doneFastBlock);
-        SmallVector<Value> donePayloads;
-        for (auto [idx, ty] : llvm::enumerate(info->payloadTypes)) {
-          donePayloads.push_back(loadRuntimeField(doneb, resumeHelper->getLoc(),
-                                                  rtPtr, info->runtimeType, ty,
-                                                  info->payloadBase + idx));
-        }
-        Value doneTuple = buildResumeTupleValue(doneb, resumeHelper->getLoc(),
-                                                resumeHelperTy.getReturnType(),
-                                                handle, doneNow, donePayloads);
-        LLVM::ReturnOp::create(doneb, resumeHelper->getLoc(), doneTuple);
-
-        // start block: store new resume args, dispatch first-start vs resume.
-        OpBuilder startb = OpBuilder::atBlockBegin(startBlock);
-        for (unsigned i = 0; i < info->resumeArgTypes.size(); ++i) {
-          Value arg = entryBlock->getArgument(i + 1);
-          storeRuntimeField(startb, resumeHelper->getLoc(), rtPtr,
-                            info->runtimeType, info->resumeBase + i, arg);
-        }
-        Value frame =
-            loadRuntimeField(startb, resumeHelper->getLoc(), rtPtr,
-                             info->runtimeType, ptrTy, info->frameField);
-        Value frameNull =
-            LLVM::ICmpOp::create(startb, resumeHelper->getLoc(),
-                                 LLVM::ICmpPredicate::eq, frame, nullPtr);
-        LLVM::CondBrOp::create(startb, resumeHelper->getLoc(), frameNull,
-                               firstStartBlock, ValueRange(),
-                               resumeExistingBlock, ValueRange());
-
-        // first start path
-        OpBuilder firstb = OpBuilder::atBlockBegin(firstStartBlock);
-        SmallVector<Value> callArgs;
-        callArgs.reserve(info->spawnArgTypes.size() +
-                         info->resumeArgTypes.size() + 1);
-        for (auto [idx, ty] : llvm::enumerate(info->spawnArgTypes)) {
-          callArgs.push_back(loadRuntimeField(firstb, resumeHelper->getLoc(),
-                                              rtPtr, info->runtimeType, ty,
-                                              info->spawnBase + idx));
-        }
-        for (unsigned i = 0; i < info->resumeArgTypes.size(); ++i)
-          callArgs.push_back(entryBlock->getArgument(i + 1));
-        callArgs.push_back(rtPtr);
-        LLVM::CallOp::create(firstb, resumeHelper->getLoc(),
-                             TypeRange{info->implPayloadPackedType},
-                             SymbolRefAttr::get(info->implFunc), callArgs);
-        LLVM::BrOp::create(firstb, resumeHelper->getLoc(), ValueRange(),
-                           collectBlock);
-
-        // resume-existing path (frame != null)
-        OpBuilder rib = OpBuilder::atBlockBegin(resumeExistingBlock);
-        Value frameForResume =
-            loadRuntimeField(rib, resumeHelper->getLoc(), rtPtr,
-                             info->runtimeType, ptrTy, info->frameField);
-        LLVM::CallOp::create(rib, resumeHelper->getLoc(), TypeRange(),
-                             SymbolRefAttr::get(runtimeDecls->coroResumeFn),
-                             frameForResume);
-        LLVM::BrOp::create(rib, resumeHelper->getLoc(), ValueRange(),
-                           collectBlock);
-
-        OpBuilder collb = OpBuilder::atBlockBegin(collectBlock);
-        Value doneFinal = loadRuntimeField(collb, resumeHelper->getLoc(), rtPtr,
-                                           info->runtimeType, collb.getI1Type(),
-                                           info->doneField);
-        SmallVector<Value> payloadVals;
-        for (auto [idx, ty] : llvm::enumerate(info->payloadTypes)) {
-          payloadVals.push_back(loadRuntimeField(collb, resumeHelper->getLoc(),
-                                                 rtPtr, info->runtimeType, ty,
-                                                 info->payloadBase + idx));
-        }
-        Value tuple = buildResumeTupleValue(collb, resumeHelper->getLoc(),
-                                            resumeHelperTy.getReturnType(),
-                                            handle, doneFinal, payloadVals);
-        LLVM::ReturnOp::create(collb, resumeHelper->getLoc(), tuple);
-
-        appendTrapBlock(*resumeHelper, trapBlock, *runtimeDecls,
-                        resumeHelper->getLoc());
-      }
-
-      // Build is_done helper body.
-      if (doneHelper && doneHelper->empty()) {
-        OpBuilder db(ctx);
-        Block *entryBlock = doneHelper->addEntryBlock(db);
-        Region &r = doneHelper->getBody();
-        auto *trapBlock = new Block();
-        auto *okBlock = new Block();
-        r.push_back(trapBlock);
-        r.push_back(okBlock);
-
-        db.setInsertionPointToStart(entryBlock);
-        Value handle = entryBlock->getArgument(0);
-        Value rtPtr =
-            LLVM::IntToPtrOp::create(db, doneHelper->getLoc(), ptrTy, handle);
-        Value nullPtr = createLLVMNullPtr(db, doneHelper->getLoc());
-        Value isNull = LLVM::ICmpOp::create(
-            db, doneHelper->getLoc(), LLVM::ICmpPredicate::eq, rtPtr, nullPtr);
-        LLVM::CondBrOp::create(db, doneHelper->getLoc(), isNull, trapBlock,
-                               ValueRange(), okBlock, ValueRange());
-
-        OpBuilder okb = OpBuilder::atBlockBegin(okBlock);
-        Value magic = loadRuntimeField(okb, doneHelper->getLoc(), rtPtr,
-                                       info->runtimeType, okb.getI64Type(),
-                                       info->magicField);
-        Value magicOk = LLVM::ICmpOp::create(
-            okb, doneHelper->getLoc(), LLVM::ICmpPredicate::eq, magic,
-            createLLVMConstU64(okb, doneHelper->getLoc(), info->magic));
-        Block *retBlock = new Block();
-        r.push_back(retBlock);
-        LLVM::CondBrOp::create(okb, doneHelper->getLoc(), magicOk, retBlock,
-                               ValueRange(), trapBlock, ValueRange());
-
-        OpBuilder retb = OpBuilder::atBlockBegin(retBlock);
-        Value done = loadRuntimeField(retb, doneHelper->getLoc(), rtPtr,
-                                      info->runtimeType, retb.getI1Type(),
-                                      info->doneField);
-        LLVM::ReturnOp::create(retb, doneHelper->getLoc(), done);
-
-        appendTrapBlock(*doneHelper, trapBlock, *runtimeDecls,
-                        doneHelper->getLoc());
-      }
-
-      // Build cancel helper body.
-      if (cancelHelper && cancelHelper->empty()) {
-        OpBuilder cb(ctx);
-        Block *entryBlock = cancelHelper->addEntryBlock(cb);
-        Region &r = cancelHelper->getBody();
-        auto *trapBlock = new Block();
-        auto *okBlock = new Block();
-        auto *freeBlock = new Block();
-        auto *retBlock = new Block();
-        r.push_back(trapBlock);
-        r.push_back(okBlock);
-        r.push_back(freeBlock);
-        r.push_back(retBlock);
-
-        cb.setInsertionPointToStart(entryBlock);
-        Value handle = entryBlock->getArgument(0);
-        Value rtPtr =
-            LLVM::IntToPtrOp::create(cb, cancelHelper->getLoc(), ptrTy, handle);
-        Value nullPtr = createLLVMNullPtr(cb, cancelHelper->getLoc());
-        Value isNull =
-            LLVM::ICmpOp::create(cb, cancelHelper->getLoc(),
-                                 LLVM::ICmpPredicate::eq, rtPtr, nullPtr);
-        LLVM::CondBrOp::create(cb, cancelHelper->getLoc(), isNull, trapBlock,
-                               ValueRange(), okBlock, ValueRange());
-
-        OpBuilder okb = OpBuilder::atBlockBegin(okBlock);
-        Value magic = loadRuntimeField(okb, cancelHelper->getLoc(), rtPtr,
-                                       info->runtimeType, okb.getI64Type(),
-                                       info->magicField);
-        Value magicOk = LLVM::ICmpOp::create(
-            okb, cancelHelper->getLoc(), LLVM::ICmpPredicate::eq, magic,
-            createLLVMConstU64(okb, cancelHelper->getLoc(), info->magic));
-        LLVM::CondBrOp::create(okb, cancelHelper->getLoc(), magicOk, freeBlock,
-                               ValueRange(), trapBlock, ValueRange());
-
-        OpBuilder freeb = OpBuilder::atBlockBegin(freeBlock);
-        Value frame =
-            loadRuntimeField(freeb, cancelHelper->getLoc(), rtPtr,
-                             info->runtimeType, ptrTy, info->frameField);
-        Value frameNull =
-            LLVM::ICmpOp::create(freeb, cancelHelper->getLoc(),
-                                 LLVM::ICmpPredicate::eq, frame, nullPtr);
-        Block *destroyBlock = new Block();
-        r.push_back(destroyBlock);
-        LLVM::CondBrOp::create(freeb, cancelHelper->getLoc(), frameNull,
-                               retBlock, ValueRange(), destroyBlock,
-                               ValueRange());
-
-        OpBuilder destrb = OpBuilder::atBlockBegin(destroyBlock);
-        LLVM::CallOp::create(destrb, cancelHelper->getLoc(), TypeRange(),
-                             SymbolRefAttr::get(runtimeDecls->coroDestroyFn),
-                             frame);
-        LLVM::BrOp::create(destrb, cancelHelper->getLoc(), ValueRange(),
-                           retBlock);
-
-        OpBuilder retb = OpBuilder::atBlockBegin(retBlock);
-        LLVM::CallOp::create(retb, cancelHelper->getLoc(), TypeRange(),
-                             SymbolRefAttr::get(runtimeDecls->freeFn), rtPtr);
-        LLVM::ReturnOp::create(retb, cancelHelper->getLoc(), ValueRange());
-
-        appendTrapBlock(*cancelHelper, trapBlock, *runtimeDecls,
-                        cancelHelper->getLoc());
-      }
+      if (failed(rewriteImplAsCoroutine(*info, *runtimeDecls)) ||
+          failed(buildKindHelpers(module, *info, *runtimeDecls, moduleBuilder)))
+        return signalPassFailure();
     }
-
-    if (passFailed) {
-      signalPassFailure();
-      return;
-    }
-
-    // 2) Rewrite intrinsic callsites to helper functions.
-    SmallVector<LLVM::CallOp> calls;
-    module.walk([&](LLVM::CallOp callOp) { calls.push_back(callOp); });
-    for (LLVM::CallOp callOp : calls) {
-      if (!callOp || !callOp->getBlock())
-        continue;
-      auto intrinsic = getCalledCoroIntrinsic(callOp);
-      if (!intrinsic)
-        continue;
-      auto it = infosByKind.find(intrinsic->kind);
-      if (it == infosByKind.end())
-        continue;
-      CoroLLVMKindInfo &info = it->second;
-
-      StringRef helperSym;
-      switch (intrinsic->op) {
-      case CoroIntrinsicOp::Spawn:
-        helperSym = info.spawnHelperSym;
-        break;
-      case CoroIntrinsicOp::Resume:
-        helperSym = info.resumeHelperSym;
-        break;
-      case CoroIntrinsicOp::IsDone:
-        if (!info.isDoneDecl)
-          continue;
-        helperSym = info.isDoneHelperSym;
-        break;
-      case CoroIntrinsicOp::Cancel:
-        if (!info.cancelDecl)
-          continue;
-        helperSym = info.cancelHelperSym;
-        break;
-      case CoroIntrinsicOp::Yield:
-        continue;
-      }
-
-      OpBuilder b(callOp);
-      auto repl = LLVM::CallOp::create(
-          b, callOp.getLoc(), callOp.getResultTypes(),
-          SymbolRefAttr::get(ctx, helperSym), callOp.getOperands());
-      if (callOp.getNumResults() == 1)
-        callOp.getResult().replaceAllUsesWith(repl.getResult());
-      callOp.erase();
-    }
-
-    // 3) Drop now-unused coro intrinsic declarations.
-    SmallVector<LLVM::LLVMFuncOp> eraseDecls;
-    for (LLVM::LLVMFuncOp fn : module.getOps<LLVM::LLVMFuncOp>()) {
-      if (!isCoroIntrinsicSymbol(fn.getSymName()))
-        continue;
-      if (fn.use_empty())
-        eraseDecls.push_back(fn);
-    }
-    for (LLVM::LLVMFuncOp fn : eraseDecls)
-      fn.erase();
+    redirectIntrinsicCallsToHelpers(module, infosByKind);
+    eraseUnusedIntrinsicDecls(module);
   }
 };
 
