@@ -100,10 +100,8 @@ private:
   /// Emit a WasmSSA if operation
   void emitIf(wasmssa::IfOp ifOp);
 
-  /// Emit a WasmSSA branch_if operation
-  void emitBranchIf(wasmssa::BranchIfOp branchIfOp);
-
-  /// Handle a terminator operation and return the next block to process.
+  /// Emits `terminator` and returns the next block of the linearized path, or
+  /// nullptr when the path ends.
   Block *emitTerminatorAndGetNext(Operation *terminator, bool isInLoop);
 
   /// Emit a comparison operation (2 inputs, 1 i32 output)

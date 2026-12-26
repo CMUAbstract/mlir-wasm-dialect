@@ -529,36 +529,6 @@ void WasmStackEmitter::emitOperation(Operation *op) {
       return;
     }
     materializeResult(loc, dst);
-  }
-  // Control flow
-  else if (auto returnOp = dyn_cast<wasmssa::ReturnOp>(op)) {
-    // Emit return operands to ensure they're on the stack
-    // (TreeWalker usually handles this, but we emit explicitly for
-    // robustness)
-    for (Value operand : returnOp.getOperands()) {
-      emitOperandIfNeeded(operand);
-      if (failed)
-        return;
-    }
-    ReturnOp::create(builder, loc);
-  } else if (auto blockOp = dyn_cast<wasmssa::BlockOp>(op)) {
-    emitBlock(blockOp);
-  } else if (auto loopOp = dyn_cast<wasmssa::LoopOp>(op)) {
-    emitLoop(loopOp);
-  } else if (auto ifOp = dyn_cast<wasmssa::IfOp>(op)) {
-    emitIf(ifOp);
-  } else if (auto branchIfOp = dyn_cast<wasmssa::BranchIfOp>(op)) {
-    emitBranchIf(branchIfOp);
-  } else if (auto blockReturnOp = dyn_cast<wasmssa::BlockReturnOp>(op)) {
-    // Block return: emit the operands that will be the block's result
-    // These values must be on the stack when control exits the block
-    for (Value input : blockReturnOp.getInputs()) {
-      emitOperandIfNeeded(input);
-      if (failed)
-        return;
-    }
-    // No explicit wasmstack instruction needed - values are now on stack
-    // and control flows to the block's end
   } else {
     fail(op, "unhandled operation in stackification emitter");
   }
@@ -912,24 +882,6 @@ void WasmStackEmitter::emitIf(wasmssa::IfOp ifOp) {
                /*requireEntryBlock=*/false);
 }
 
-void WasmStackEmitter::emitBranchIf(wasmssa::BranchIfOp branchIfOp) {
-  Location loc = branchIfOp.getLoc();
-
-  // Emit the condition to the stack
-  emitOperandIfNeeded(branchIfOp.getCondition());
-  if (failed)
-    return;
-
-  // Resolve the exit level to the actual enclosing block/loop label
-  unsigned exitLevel = branchIfOp.getExitLevel();
-  std::string label =
-      getLabelForExitLevel(exitLevel, branchIfOp.getOperation());
-  if (failed)
-    return;
-
-  BrIfOp::create(builder, loc, builder.getAttr<FlatSymbolRefAttr>(label));
-}
-
 Block *WasmStackEmitter::emitTerminatorAndGetNext(Operation *terminator,
                                                   bool isInLoop) {
   Location loc = terminator->getLoc();
@@ -1014,7 +966,7 @@ Block *WasmStackEmitter::emitTerminatorAndGetNext(Operation *terminator,
     }
     // Else: values on stack, control flows to block end naturally
 
-    return nullptr; // Stop processing this CFG path
+    return nullptr;
   }
 
   // Handle function return
@@ -1026,10 +978,9 @@ Block *WasmStackEmitter::emitTerminatorAndGetNext(Operation *terminator,
         return nullptr;
     }
     ReturnOp::create(builder, loc);
-    return nullptr; // Stop processing - function ends
+    return nullptr;
   }
 
-  // For other terminators, just return nullptr
   return nullptr;
 }
 
@@ -1675,92 +1626,5 @@ void WasmStackEmitter::emitCall(wasmssa::FuncCallOp callOp) {
     materializeResult(loc, result);
   }
 }
-
-// Explicit template instantiations for all binary operations
-template void WasmStackEmitter::emitBinaryOp<AddOp>(Operation *, Value, Value,
-                                                    Value);
-template void WasmStackEmitter::emitBinaryOp<SubOp>(Operation *, Value, Value,
-                                                    Value);
-template void WasmStackEmitter::emitBinaryOp<MulOp>(Operation *, Value, Value,
-                                                    Value);
-template void WasmStackEmitter::emitBinaryOp<FDivOp>(Operation *, Value, Value,
-                                                     Value);
-template void WasmStackEmitter::emitBinaryOp<DivSOp>(Operation *, Value, Value,
-                                                     Value);
-template void WasmStackEmitter::emitBinaryOp<DivUOp>(Operation *, Value, Value,
-                                                     Value);
-template void WasmStackEmitter::emitBinaryOp<RemSOp>(Operation *, Value, Value,
-                                                     Value);
-template void WasmStackEmitter::emitBinaryOp<RemUOp>(Operation *, Value, Value,
-                                                     Value);
-template void WasmStackEmitter::emitBinaryOp<AndOp>(Operation *, Value, Value,
-                                                    Value);
-template void WasmStackEmitter::emitBinaryOp<OrOp>(Operation *, Value, Value,
-                                                   Value);
-template void WasmStackEmitter::emitBinaryOp<XorOp>(Operation *, Value, Value,
-                                                    Value);
-template void WasmStackEmitter::emitBinaryOp<ShlOp>(Operation *, Value, Value,
-                                                    Value);
-template void WasmStackEmitter::emitBinaryOp<ShrSOp>(Operation *, Value, Value,
-                                                     Value);
-template void WasmStackEmitter::emitBinaryOp<ShrUOp>(Operation *, Value, Value,
-                                                     Value);
-template void WasmStackEmitter::emitBinaryOp<RotlOp>(Operation *, Value, Value,
-                                                     Value);
-template void WasmStackEmitter::emitBinaryOp<RotrOp>(Operation *, Value, Value,
-                                                     Value);
-template void WasmStackEmitter::emitBinaryOp<FMinOp>(Operation *, Value, Value,
-                                                     Value);
-template void WasmStackEmitter::emitBinaryOp<FMaxOp>(Operation *, Value, Value,
-                                                     Value);
-template void WasmStackEmitter::emitBinaryOp<FCopysignOp>(Operation *, Value,
-                                                          Value, Value);
-
-// Explicit template instantiations for comparison operations
-template void WasmStackEmitter::emitCompareOp<EqOp>(Operation *, Value, Value,
-                                                    Value);
-template void WasmStackEmitter::emitCompareOp<NeOp>(Operation *, Value, Value,
-                                                    Value);
-template void WasmStackEmitter::emitCompareOp<LtSOp>(Operation *, Value, Value,
-                                                     Value);
-template void WasmStackEmitter::emitCompareOp<LtUOp>(Operation *, Value, Value,
-                                                     Value);
-template void WasmStackEmitter::emitCompareOp<LeSOp>(Operation *, Value, Value,
-                                                     Value);
-template void WasmStackEmitter::emitCompareOp<LeUOp>(Operation *, Value, Value,
-                                                     Value);
-template void WasmStackEmitter::emitCompareOp<GtSOp>(Operation *, Value, Value,
-                                                     Value);
-template void WasmStackEmitter::emitCompareOp<GtUOp>(Operation *, Value, Value,
-                                                     Value);
-template void WasmStackEmitter::emitCompareOp<GeSOp>(Operation *, Value, Value,
-                                                     Value);
-template void WasmStackEmitter::emitCompareOp<GeUOp>(Operation *, Value, Value,
-                                                     Value);
-template void WasmStackEmitter::emitCompareOp<FLtOp>(Operation *, Value, Value,
-                                                     Value);
-template void WasmStackEmitter::emitCompareOp<FLeOp>(Operation *, Value, Value,
-                                                     Value);
-template void WasmStackEmitter::emitCompareOp<FGtOp>(Operation *, Value, Value,
-                                                     Value);
-template void WasmStackEmitter::emitCompareOp<FGeOp>(Operation *, Value, Value,
-                                                     Value);
-
-// Explicit template instantiations for test operations
-template void WasmStackEmitter::emitTestOp<EqzOp>(Operation *, Value, Value);
-
-// Explicit template instantiations for unary operations
-template void WasmStackEmitter::emitUnaryOp<ClzOp>(Operation *, Value, Value);
-template void WasmStackEmitter::emitUnaryOp<CtzOp>(Operation *, Value, Value);
-template void WasmStackEmitter::emitUnaryOp<PopcntOp>(Operation *, Value,
-                                                      Value);
-template void WasmStackEmitter::emitUnaryOp<FAbsOp>(Operation *, Value, Value);
-template void WasmStackEmitter::emitUnaryOp<FNegOp>(Operation *, Value, Value);
-template void WasmStackEmitter::emitUnaryOp<FSqrtOp>(Operation *, Value, Value);
-template void WasmStackEmitter::emitUnaryOp<FCeilOp>(Operation *, Value, Value);
-template void WasmStackEmitter::emitUnaryOp<FFloorOp>(Operation *, Value,
-                                                      Value);
-template void WasmStackEmitter::emitUnaryOp<FTruncOp>(Operation *, Value,
-                                                      Value);
 
 } // namespace mlir::wasmstack
