@@ -65,6 +65,8 @@ enum : uint8_t { ElemKindFuncRef = 0x00 };
 
 enum : uint8_t { DataSegmentActiveMemory0 = 0x00 };
 
+constexpr uint64_t pageSize = 65536;
+
 enum : uint8_t { DefaultMemoryIndex = 0x00, DefaultTableIndex = 0x00 };
 
 // Prefix of an entry in the "target_features" section
@@ -303,7 +305,8 @@ enum : uint8_t {
   RefNull = 0xD0,
   RefFunc = 0xD2,
 
-  // The saturating truncations are sub-opcodes that follow MiscPrefix.
+  // The saturating truncations and the bulk memory instructions are
+  // sub-opcodes that follow MiscPrefix.
   MiscPrefix = 0xFC,
   I32TruncSatF32S = 0x00,
   I32TruncSatF32U = 0x01,
@@ -313,6 +316,8 @@ enum : uint8_t {
   I64TruncSatF32U = 0x05,
   I64TruncSatF64S = 0x06,
   I64TruncSatF64U = 0x07,
+  MemoryCopy = 0x0A,
+  MemoryFill = 0x0B,
 
   ContNew = 0xE0,
   ContBind = 0xE1,
@@ -325,6 +330,9 @@ enum : uint8_t {
 enum class RelocType : uint8_t {
   R_WASM_FUNCTION_INDEX_LEB = 0,
   R_WASM_TABLE_INDEX_SLEB = 1,
+  R_WASM_TABLE_INDEX_I32 = 2,
+  R_WASM_MEMORY_ADDR_SLEB = 4,
+  R_WASM_MEMORY_ADDR_I32 = 5,
   R_WASM_TYPE_INDEX_LEB = 6,
   R_WASM_GLOBAL_INDEX_LEB = 7,
   R_WASM_TAG_INDEX_LEB = 10,
@@ -341,11 +349,17 @@ enum class SymtabKind : uint8_t {
 
 enum : uint32_t {
   WASM_SYMBOL_UNDEFINED = 0x10,
+  WASM_SYMBOL_BINDING_WEAK = 0x01,
   WASM_SYMBOL_BINDING_LOCAL = 0x02,
   WASM_SYMBOL_VISIBILITY_HIDDEN = 0x04,
   WASM_SYMBOL_EXPORTED = 0x20,
   WASM_SYMBOL_EXPLICIT_NAME = 0x40,
+  WASM_SYMBOL_NO_STRIP = 0x80,
 };
+
+enum : uint8_t { NameSubsectionFunctions = 0x01 };
+
+enum : uint32_t { WASM_SEGMENT_FLAG_RETAIN = 0x04 };
 
 enum class LinkingSubsection : uint8_t {
   WASM_SEGMENT_INFO = 5,

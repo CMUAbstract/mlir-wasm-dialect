@@ -19,8 +19,16 @@ using namespace mlir::wasmstack;
 
 #include "wasmstack/WasmStackInterfaces.cpp.inc"
 
+static void parseOptionalUnitKeyword(OpAsmParser &parser,
+                                     OperationState &result, StringRef keyword,
+                                     StringAttr attrName) {
+  if (succeeded(parser.parseOptionalKeyword(keyword)))
+    result.addAttribute(attrName, parser.getBuilder().getUnitAttr());
+}
+
 ParseResult FuncOp::parse(OpAsmParser &parser, OperationState &result) {
-  // Parse: @name : (argTypes) -> (resultTypes) [export("name")] { body }
+  // Parse: @name : (argTypes) -> (resultTypes) [local] [weak] [retain]
+  //        [export("name")] [init_priority(N)] { body }
   StringAttr nameAttr;
   if (parser.parseSymbolName(nameAttr, SymbolTable::getSymbolAttrName(),
                              result.attributes))
@@ -33,12 +41,28 @@ ParseResult FuncOp::parse(OpAsmParser &parser, OperationState &result) {
   result.addAttribute(FuncOp::getFuncTypeAttrName(result.name),
                       TypeAttr::get(fnType));
 
+  parseOptionalUnitKeyword(parser, result, "local",
+                           getLocalAttrName(result.name));
+  parseOptionalUnitKeyword(parser, result, "weak",
+                           getWeakAttrName(result.name));
+  parseOptionalUnitKeyword(parser, result, "retain",
+                           getRetainAttrName(result.name));
+
   if (succeeded(parser.parseOptionalKeyword("export"))) {
     StringAttr exportName;
     if (parser.parseLParen() || parser.parseAttribute(exportName) ||
         parser.parseRParen())
       return failure();
     result.addAttribute(getExportNameAttrName(result.name), exportName);
+  }
+
+  if (succeeded(parser.parseOptionalKeyword("init_priority"))) {
+    int32_t priority;
+    if (parser.parseLParen() || parser.parseInteger(priority) ||
+        parser.parseRParen())
+      return failure();
+    result.addAttribute(getInitPriorityAttrName(result.name),
+                        parser.getBuilder().getI32IntegerAttr(priority));
   }
 
   if (parser.parseOptionalAttrDictWithKeyword(result.attributes))
@@ -58,22 +82,59 @@ void FuncOp::print(OpAsmPrinter &p) {
   p.printSymbolName(getSymName());
   p << " : " << getFuncType();
 
+  if (getLocal())
+    p << " local";
+  if (getWeak())
+    p << " weak";
+  if (getRetain())
+    p << " retain";
   if (auto exportName = getExportNameAttr())
     p << " export(" << exportName << ")";
+  if (IntegerAttr priority = getInitPriorityAttr())
+    p << " init_priority(" << priority.getInt() << ")";
 
   p.printOptionalAttrDictWithKeyword(
       (*this)->getAttrs(),
-      {getFuncTypeAttrName(), getSymNameAttrName(), getExportNameAttrName()});
+      {getFuncTypeAttrName(), getSymNameAttrName(), getExportNameAttrName(),
+       getLocalAttrName(), getWeakAttrName(), getRetainAttrName(),
+       getInitPriorityAttrName()});
 
   p << ' ';
   p.printRegion(getBody(), /*printEntryBlockArgs=*/false,
                 /*printBlockTerminators=*/true);
 }
 
-static bool isWasmValueOrRefType(Type type) {
+LogicalResult FuncOp::verify() {
+  if (getLocal() && getWeak())
+    return emitOpError("cannot be both local and weak");
+  if (getLocal() && getExportName())
+    return emitOpError("a local function cannot be exported");
+
+  if (IntegerAttr priority = getInitPriorityAttr()) {
+    if (getFuncType().getNumInputs() != 0 || getFuncType().getNumResults() != 0)
+      return emitOpError("an init function must have type () -> ()");
+    if (priority.getInt() < 0)
+      return emitOpError("init_priority must not be negative");
+  }
+  return success();
+}
+
+static bool isWasmNumberType(Type type) {
   return type.isSignlessInteger(32) || type.isSignlessInteger(64) ||
-         isa<Float32Type, Float64Type, FuncRefType, ContRefType,
-             ContRefNonNullType, ExternRefType>(type);
+         isa<Float32Type, Float64Type>(type);
+}
+
+static bool isWasmValueOrRefType(Type type) {
+  return isWasmNumberType(type) ||
+         isa<FuncRefType, ContRefType, ContRefNonNullType, ExternRefType>(type);
+}
+
+LogicalResult GlobalImportOp::verify() {
+  if (!isWasmNumberType(getType()))
+    return emitOpError("imported global type must be i32, i64, f32 or f64, "
+                       "but got ")
+           << getType();
+  return success();
 }
 
 LogicalResult GlobalOp::verify() {

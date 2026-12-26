@@ -20,14 +20,18 @@ struct RelocationEntry {
   wasm::RelocType type;
   uint32_t offset; // within the contents of the relocated section
   uint32_t index;  // symbol index, or type index for R_WASM_TYPE_INDEX_LEB
+  int32_t addend = 0;
+
+  bool hasAddend() const {
+    return type == wasm::RelocType::R_WASM_MEMORY_ADDR_SLEB ||
+           type == wasm::RelocType::R_WASM_MEMORY_ADDR_I32;
+  }
 };
 
 class RelocationTracker {
 public:
-  void addCodeRelocation(wasm::RelocType type, uint32_t offset,
-                         uint32_t index) {
-    codeRelocs.push_back({type, offset, index});
-  }
+  void addCodeRelocation(RelocationEntry reloc) { codeRelocs.push_back(reloc); }
+  void addDataRelocation(RelocationEntry reloc) { dataRelocs.push_back(reloc); }
 
   /// Code relocations are recorded relative to their function body. Once the
   /// position of the body in the code section is known, this moves the
@@ -38,9 +42,11 @@ public:
   }
 
   ArrayRef<RelocationEntry> getCodeRelocations() const { return codeRelocs; }
+  ArrayRef<RelocationEntry> getDataRelocations() const { return dataRelocs; }
 
 private:
   SmallVector<RelocationEntry> codeRelocs;
+  SmallVector<RelocationEntry> dataRelocs;
 };
 
 } // namespace mlir::wasmstack

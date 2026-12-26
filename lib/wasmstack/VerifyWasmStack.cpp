@@ -133,12 +133,13 @@ resolveContSig(Operation *op, FlatSymbolRefAttr ref, const Twine &context) {
 
 static FailureOr<FunctionType>
 resolveTagSig(Operation *op, FlatSymbolRefAttr ref, const Twine &context) {
-  auto tag = SymbolTable::lookupNearestSymbolFrom<TagOp>(op, ref);
-  if (!tag) {
-    op->emitError(context) << ": unknown wasmstack.tag symbol " << ref;
-    return failure();
-  }
-  return tag.getType();
+  Operation *tag = SymbolTable::lookupNearestSymbolFrom(op, ref);
+  if (auto definition = dyn_cast_if_present<TagOp>(tag))
+    return definition.getType();
+  if (auto import = dyn_cast_if_present<TagImportOp>(tag))
+    return import.getType();
+  op->emitError(context) << ": unknown wasmstack.tag symbol " << ref;
+  return failure();
 }
 
 LogicalResult StackVerifier::popValue(Type expected) {
