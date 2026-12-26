@@ -11,7 +11,7 @@ from typing import Literal
 from . import pipelines, toolchain
 from .env import ProjectEnv
 from .errors import ConfigError
-from .runner import Output, run
+from .runner import Arg, Output, run
 
 logger = logging.getLogger(__name__)
 
@@ -72,17 +72,34 @@ def build_project(env: ProjectEnv) -> None:
     )
 
 
+def project_passes_command(
+    env: ProjectEnv, passes: tuple[str, ...], source: Path, result: Path
+) -> list[Arg]:
+    return [
+        toolchain.project_tool(env, "wasm-opt"),
+        f"--pass-pipeline={pipelines.builtin_module(passes)}",
+        source,
+        "-o",
+        result,
+    ]
+
+
+def emit_object_command(env: ProjectEnv, wasmstack_mlir: Path, obj: Path) -> list[Arg]:
+    return [
+        toolchain.project_tool(env, "wasm-emit"),
+        wasmstack_mlir,
+        "--mlir-to-wasm",
+        "--relocatable",
+        "-o",
+        obj,
+    ]
+
+
 def _run_project_passes(
     env: ProjectEnv, passes: tuple[str, ...], source: Path, result: Path
 ) -> None:
     run(
-        [
-            toolchain.project_tool(env, "wasm-opt"),
-            f"--pass-pipeline={pipelines.builtin_module(passes)}",
-            source,
-            "-o",
-            result,
-        ],
+        project_passes_command(env, passes, source, result),
         step_name="wasm-opt (MLIR passes)",
     )
 
@@ -138,17 +155,7 @@ def _compile_wami(
     _run_project_passes(env, pipelines.WAMI_TO_WASMSTACK, input_mlir, wasmstack_mlir)
 
     logger.info("Emitting relocatable object from %s...", wasmstack_mlir)
-    run(
-        [
-            toolchain.project_tool(env, "wasm-emit"),
-            wasmstack_mlir,
-            "--mlir-to-wasm",
-            "--relocatable",
-            "-o",
-            obj,
-        ],
-        step_name="wasm-emit",
-    )
+    run(emit_object_command(env, wasmstack_mlir, obj), step_name="wasm-emit")
     _wasm2wat(obj, obj_wat)
     _link_with_libc(env, obj, linked_wasm)
     _wasm2wat(linked_wasm, linked_wat)

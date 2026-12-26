@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 from click.testing import CliRunner
 from wami import cli
+from wami.cc import CcOptions
 from wami.compile import Pipeline
 from wami.devices import Execution
 from wami.errors import ConfigError, ToolNotFoundError
@@ -239,3 +240,76 @@ class TestReproduce:
 
         assert result.exit_code == 2
         assert "--benchmark-filter" in result.output
+
+
+@pytest.fixture
+def c_source(tmp_path: Path) -> Path:
+    path = tmp_path / "prog.c"
+    path.write_text("")
+    return path
+
+
+@pytest.fixture
+def c_compiled(monkeypatch) -> list[CcOptions]:
+    calls: list[CcOptions] = []
+
+    def fake_compile_c_or_raise(env, opts: CcOptions) -> Path:
+        calls.append(opts)
+        return opts.output
+
+    monkeypatch.setattr(cli, "compile_c_or_raise", fake_compile_c_or_raise)
+    return calls
+
+
+class TestCc:
+    def test_defaults_compile_unoptimized_without_extra_libraries(
+        self, c_source, c_compiled
+    ):
+        result = invoke("cc", c_source, "-o", "out/prog.wasm", "--frontend=llvm")
+
+        assert result.exit_code == 0, result.output
+        assert c_compiled == [
+            CcOptions(
+                sources=(c_source,),
+                output=Path("out/prog.wasm"),
+                frontend="llvm",
+                cflags=("-O0",),
+            )
+        ]
+
+    def test_several_sources_flags_and_libraries(self, c_source, c_compiled, tmp_path):
+        second = tmp_path / "lib.c"
+        second.write_text("")
+        invoke(
+            "cc", c_source, second, "-o", "p.wasm", "--frontend", "cir",
+            "--cflags", "-O0 -w -DX=1", "-l", "setjmp", "-l", "wasi-emulated-mman",
+            "--stage-timeout", "5",
+        )  # fmt: skip
+
+        assert c_compiled == [
+            CcOptions(
+                sources=(c_source, second),
+                output=Path("p.wasm"),
+                frontend="cir",
+                cflags=("-O0", "-w", "-DX=1"),
+                libraries=("setjmp", "wasi-emulated-mman"),
+                stage_timeout=5.0,
+            )
+        ]
+
+    @pytest.mark.parametrize(
+        "args",
+        [
+            ["-o", "p.wasm", "--frontend=llvm"],
+            ["{c}", "--frontend=llvm"],
+            ["{c}", "-o", "p.wasm"],
+            ["{c}", "-o", "p.wasm", "--frontend=gcc"],
+            ["missing.c", "-o", "p.wasm", "--frontend=llvm"],
+            ["{c}", "-o", "p.wasm", "--frontend=llvm", "--stage-timeout=0"],
+        ],
+    )
+    def test_usage_errors(self, c_source, c_compiled, args):
+        result = invoke("cc", *(arg.format(c=c_source) for arg in args))
+
+        assert result.exit_code == 2
+        assert c_compiled == []

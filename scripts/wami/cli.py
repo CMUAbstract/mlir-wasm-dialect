@@ -12,6 +12,14 @@ from typing import Any, cast
 import click
 
 from .aot import compile_aot
+from .cc import (
+    DEFAULT_CFLAGS,
+    DEFAULT_STAGE_TIMEOUT_SECONDS,
+    FRONTENDS,
+    CcOptions,
+    Frontend,
+    compile_c_or_raise,
+)
 from .compile import COMPILERS, Compiler, Pipeline, compile_mlir
 from .coro import CORO_MODES, CoroMode, CoroRunOptions, coro_run
 from .devices import DEVICES, Execution
@@ -67,6 +75,15 @@ class _Regex(click.ParamType):
 
 
 _existing_file = click.Path(exists=True, dir_okay=False, path_type=Path)
+
+_frontend_option = click.option(
+    "--frontend",
+    type=click.Choice(FRONTENDS),
+    required=True,
+    help="llvm: WASI SDK clang and the LLVM backend. "
+    "cir: ClangIR (clang from WAMI_CIR_CLANG, LLVM_BIN_DIR or the LLVM "
+    "behind MLIR_DIR) and the WAMI backend.",
+)
 
 
 def _add_options(*options):
@@ -383,5 +400,63 @@ def reproduce_cmd(
             warmup=warmup,
             jobs=jobs,
             benchmark_filter=benchmark_filter,
+        ),
+    )
+
+
+@main.command("cc")
+@click.argument("sources", nargs=-1, required=True, type=_existing_file)
+@click.option(
+    "-o",
+    "--output",
+    type=click.Path(dir_okay=False, path_type=Path),
+    required=True,
+    help="Output WASI command module; intermediates are written next to it.",
+)
+@_frontend_option
+@click.option(
+    "--cflags",
+    type=_ShellWords(),
+    default=shlex.join(DEFAULT_CFLAGS),
+    show_default=True,
+    help="Flags for the compiler frontend.",
+)
+@click.option(
+    "-l",
+    "--library",
+    "libraries",
+    multiple=True,
+    help="Sysroot library to link before libc, e.g. -l wasi-emulated-signal.",
+)
+@click.option(
+    "--stage-timeout",
+    type=click.FloatRange(min=0, min_open=True),
+    default=DEFAULT_STAGE_TIMEOUT_SECONDS,
+    show_default=True,
+    help="Seconds each tool may run.",
+)
+@click.pass_obj
+def cc_cmd(
+    env: ProjectEnv,
+    sources: tuple[Path, ...],
+    output: Path,
+    frontend: str,
+    cflags: tuple[str, ...],
+    libraries: tuple[str, ...],
+    stage_timeout: float,
+) -> None:
+    """Compile C SOURCES to a WASI command module.
+
+    Needs WASI_SDK_PATH for the sysroot, libc, compiler-rt and wasm-ld.
+    """
+    compile_c_or_raise(
+        env,
+        CcOptions(
+            sources=sources,
+            output=output,
+            frontend=cast(Frontend, frontend),
+            cflags=cflags,
+            libraries=libraries,
+            stage_timeout=stage_timeout,
         ),
     )

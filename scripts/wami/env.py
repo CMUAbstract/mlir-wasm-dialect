@@ -27,6 +27,7 @@ class ProjectEnv:
     wasm_ld_bin: Path | None
     zephyrproject: Path | None
     has_wizard_engine: bool
+    cir_clang: Path | None = None
 
     @classmethod
     def from_environ(cls) -> ProjectEnv:
@@ -41,6 +42,7 @@ class ProjectEnv:
                 os.environ.get("WIZARD_ENGINE_DIR")
                 or os.environ.get("WIZARD_WIZENG_BIN")
             ),
+            cir_clang=_path_from_environ("WAMI_CIR_CLANG"),
         )
 
     @property
