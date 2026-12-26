@@ -31,31 +31,12 @@
 #include "mlir/Dialect/SCF/IR/SCF.h"
 #include "mlir/IR/BuiltinOps.h"
 #include "mlir/Interfaces/SideEffectInterfaces.h"
+#include "mlir/Transforms/LoopInvariantCodeMotionUtils.h"
 
 namespace mlir::transforms {
 
 #define GEN_PASS_DEF_HOISTFROMSCFIF
 #include "Transforms/TransformsPasses.h.inc"
-
-/// Hoist pure operations with externally-defined operands out of a region.
-///
-/// Operations are processed in forward order. When an early op (e.g.
-/// arith.constant) is hoisted, it leaves the region. Subsequent ops that
-/// depended on it (e.g. arith.muli) then see their operand as external,
-/// making them hoistable too. The chain unravels in a single forward scan.
-static void hoistFromRegion(Region &region, Operation *insertBefore) {
-  if (region.empty())
-    return;
-
-  for (Operation &op :
-       llvm::make_early_inc_range(region.front().without_terminator())) {
-    if (isMemoryEffectFree(&op) &&
-        llvm::all_of(op.getOperands(), [&](Value operand) {
-          return !region.isAncestor(operand.getParentRegion());
-        }))
-      op.moveBefore(insertBefore);
-  }
-}
 
 namespace {
 struct HoistFromScfIf final : impl::HoistFromScfIfBase<HoistFromScfIf> {
@@ -68,10 +49,16 @@ struct HoistFromScfIf final : impl::HoistFromScfIfBase<HoistFromScfIf> {
     SmallVector<scf::IfOp> ifOps;
     getOperation()->walk([&](scf::IfOp ifOp) { ifOps.push_back(ifOp); });
 
-    for (scf::IfOp ifOp : ifOps) {
-      hoistFromRegion(ifOp.getThenRegion(), ifOp);
-      hoistFromRegion(ifOp.getElseRegion(), ifOp);
-    }
+    // The scan of a region is not specific to loops. Purity includes
+    // speculatability, which a division by an unknown value lacks.
+    for (scf::IfOp ifOp : ifOps)
+      moveLoopInvariantCode(
+          {&ifOp.getThenRegion(), &ifOp.getElseRegion()},
+          [](Value value, Region *region) {
+            return !region->isAncestor(value.getParentRegion());
+          },
+          [](Operation *op, Region *) { return isPure(op); },
+          [&](Operation *op, Region *) { op->moveBefore(ifOp); });
   }
 };
 } // namespace

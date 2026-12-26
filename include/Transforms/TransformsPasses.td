@@ -84,8 +84,8 @@ def SimplifyRemainder : Pass<"simplify-remainder", "ModuleOp"> {
 def HoistFromScfIf : Pass<"hoist-from-scf-if", "ModuleOp"> {
   let summary = "Hoist pure operations out of scf.if regions";
   let description = [{
-    Moves pure (side-effect-free) operations whose operands are all defined
-    outside the scf.if region to before the scf.if in the parent block.
+    Moves pure (side-effect-free and speculatable) operations that use no value
+    defined in the scf.if region to before the scf.if in the parent block.
     Processes bottom-up (innermost scf.if first) to handle nesting.
     Exposes redundant computations to subsequent CSE and LICM.
 
