@@ -179,24 +179,24 @@ struct ConstantOpLowering : public OpConversionPattern<arith::ConstantOp> {
   LogicalResult
   matchAndRewrite(arith::ConstantOp op, OpAdaptor adaptor,
                   ConversionPatternRewriter &rewriter) const override {
-    Attribute value = adaptor.getValue();
-    auto i32Type = IntegerType::get(op.getContext(), 32);
+    Type resultType = getTypeConverter()->convertType(op.getType());
+    if (!resultType)
+      return rewriter.notifyMatchFailure(op, unsupportedResultType);
 
-    // WebAssembly uses 32-bit addresses.
-    if (auto intAttr = dyn_cast<IntegerAttr>(value);
-        intAttr && intAttr.getType().isIndex()) {
-      const APInt &indexValue = intAttr.getValue();
-      if (!indexValue.isSignedIntN(32))
+    TypedAttr value = adaptor.getValue();
+    if (auto intAttr = dyn_cast<IntegerAttr>(value)) {
+      const APInt &intValue = intAttr.getValue();
+      unsigned width = resultType.getIntOrFloatBitWidth();
+      if (op.getType().isIndex() && !intValue.isSignedIntN(width))
         return rewriter.notifyMatchFailure(
             op, "index constant exceeds 32-bit range");
-      value = IntegerAttr::get(i32Type, indexValue.sextOrTrunc(32));
+      // WebAssembly represents true as 1, not as -1.
+      value = IntegerAttr::get(resultType, op.getType().isInteger(1)
+                                               ? intValue.zext(width)
+                                               : intValue.sextOrTrunc(width));
     }
 
-    // WebAssembly represents booleans as i32.
-    if (auto boolAttr = dyn_cast<BoolAttr>(value))
-      value = IntegerAttr::get(i32Type, boolAttr.getValue() ? 1 : 0);
-
-    rewriter.replaceOpWithNewOp<wasmssa::ConstOp>(op, cast<TypedAttr>(value));
+    rewriter.replaceOpWithNewOp<wasmssa::ConstOp>(op, value);
     return success();
   }
 };

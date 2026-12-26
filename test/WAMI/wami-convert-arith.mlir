@@ -112,6 +112,20 @@ func.func @test_const_i64() -> i64 {
   return %0 : i64
 }
 
+// CHECK-LABEL: func @test_const_i8
+func.func @test_const_i8() -> i8 {
+  // CHECK: wasmssa.const 5 : i32
+  %0 = arith.constant 5 : i8
+  return %0 : i8
+}
+
+// CHECK-LABEL: func @test_const_i40_negative
+func.func @test_const_i40_negative() -> i40 {
+  // CHECK: wasmssa.const -5 : i64
+  %0 = arith.constant -5 : i40
+  return %0 : i40
+}
+
 // CHECK-LABEL: func @test_const_index_negative
 func.func @test_const_index_negative() -> i32 {
   // CHECK: wasmssa.const -1 : i32

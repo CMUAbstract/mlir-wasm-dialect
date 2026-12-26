@@ -33,3 +33,11 @@ func.func @f16_from_f64(%a: f64) {
   %x = arith.truncf %a : f64 to f16
   return
 }
+
+// -----
+
+func.func @f16_constant() {
+  // expected-error @+1 {{failed to legalize operation 'arith.constant'}}
+  %x = arith.constant 1.0 : f16
+  return
+}
