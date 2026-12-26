@@ -517,7 +517,7 @@ LogicalResult OpcodeEmitter::emitTagIndex(Operation *op,
   auto tagIdx = indexSpace.tryGetTagIndex(tag.getValue());
   if (!tagIdx)
     return op->emitOpError("unknown wasmstack.tag symbol ") << tag;
-  writer.writeULEB128(*tagIdx);
+  emitSymbolIndex(wc::RelocType::R_WASM_TAG_INDEX_LEB, *tagIdx, tag.getValue());
   return success();
 }
 
@@ -537,7 +537,8 @@ LogicalResult OpcodeEmitter::emitHandlerTable(Operation *op,
       return op->emitError("unknown handler tag symbol ") << tag;
     writer.writeULEB128(onSwitch ? wc::HandlerKind::OnSwitch
                                  : wc::HandlerKind::OnLabel);
-    writer.writeULEB128(*tagIdx);
+    emitSymbolIndex(wc::RelocType::R_WASM_TAG_INDEX_LEB, *tagIdx,
+                    tag.getValue());
     if (onSwitch)
       continue;
 

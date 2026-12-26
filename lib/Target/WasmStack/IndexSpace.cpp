@@ -170,6 +170,9 @@ void IndexSpace::buildSymbolTable(ModuleOp module) {
   for (GlobalOp global : body.getOps<GlobalOp>())
     addSymbol({wasm::SymtabKind::Global, global.getSymName().str(),
                getGlobalIndex(global.getSymName()), exportedFlag(global)});
+  for (TagOp tag : body.getOps<TagOp>())
+    addSymbol({wasm::SymtabKind::Tag, tag.getSymName().str(),
+               getTagIndex(tag.getSymName()), exportedFlag(tag)});
 
   // Segment names are made up here and may equal the name of a declared
   // symbol, so they are not entered in `symbolIndexMap`.

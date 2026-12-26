@@ -323,6 +323,7 @@ enum class RelocType : uint8_t {
   R_WASM_MEMORY_ADDR_I32 = 5,
   R_WASM_TYPE_INDEX_LEB = 6,
   R_WASM_GLOBAL_INDEX_LEB = 7,
+  R_WASM_TAG_INDEX_LEB = 10,
 };
 
 enum class SymtabKind : uint8_t {
