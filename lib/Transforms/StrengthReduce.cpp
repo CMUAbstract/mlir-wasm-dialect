@@ -10,16 +10,20 @@
 #include "TransformUtils.h"
 #include "Transforms/TransformsPasses.h"
 
+#include "mlir/Analysis/DataFlow/IntegerRangeAnalysis.h"
+#include "mlir/Analysis/DataFlow/Utils.h"
 #include "mlir/Dialect/Arith/IR/Arith.h"
 #include "mlir/Dialect/SCF/IR/SCF.h"
+#include "mlir/Dialect/WasmSSA/IR/WasmSSA.h"
 #include "mlir/IR/BuiltinOps.h"
 #include "mlir/IR/PatternMatch.h"
 #include "mlir/Interfaces/InferIntRangeInterface.h"
 #include "mlir/Interfaces/SideEffectInterfaces.h"
+#include "mlir/Interfaces/Utils/InferIntRangeCommon.h"
 
 #include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/STLExtras.h"
-#include "llvm/Support/MathExtras.h"
+#include "llvm/ADT/TypeSwitch.h"
 
 namespace mlir::transforms {
 
@@ -37,6 +41,11 @@ struct Candidate {
 
   bool isShift() const { return !factor; }
 };
+
+/// Maps each loop over an index to a range that covers its step, its bounds
+/// and every value of its IV, including the final one that ends the loop. All
+/// ranges are 64 bits wide.
+using LoopRanges = DenseMap<Operation *, ConstantIntRanges>;
 } // namespace
 
 static Value stripCasts(Value v) {
@@ -284,36 +293,110 @@ static SmallVector<Candidate> collectIVScalingCandidates(scf::ForOp forOp) {
   return candidates;
 }
 
-/// Whether `forOp` still runs the same iterations after its bounds and step are
-/// multiplied by the positive `factor`. An index has 32 bits in WebAssembly, so
-/// a product that wraps around would change the trip count.
-static bool canScaleBounds(scf::ForOp forOp, int64_t factor) {
-  auto fitsScaled = [&](int64_t v) {
-    int64_t scaled;
-    return !llvm::MulOverflow(v, factor, scaled) && llvm::isInt<32>(scaled);
+static ConstantIntRanges getUnknownRange() {
+  return ConstantIntRanges::maxRange(64);
+}
+
+static ConstantIntRanges getConstantRange(int64_t value) {
+  return ConstantIntRanges::constant(APInt(64, value, /*isSigned=*/true));
+}
+
+/// Whether no value in `range` wraps around in an index, which has 32 bits in
+/// WebAssembly. A loop whose bounds wrap around runs a wrong number of times.
+static bool fitsInIndex(const ConstantIntRanges &range) {
+  return range.smin().isSignedIntN(32) && range.smax().isSignedIntN(32);
+}
+
+static ConstantIntRanges computeLoopRange(scf::ForOp forOp,
+                                          DataFlowSolver &solver) {
+  std::optional<int64_t> step = getConstantIntThroughCasts(forOp.getStep());
+  if (!step)
+    return getUnknownRange();
+
+  auto getBoundRange = [&](Value v) {
+    auto *state = solver.lookupState<dataflow::IntegerValueRangeLattice>(v);
+    return state && !state->getValue().isUninitialized()
+               ? state->getValue().getValue()
+               : getUnknownRange();
   };
-  auto step = getConstantIntThroughCasts(forOp.getStep());
-  if (!step || !fitsScaled(*step))
-    return false;
-
-  auto lb = getConstantIntThroughCasts(forOp.getLowerBound());
-  if (lb && !fitsScaled(*lb))
-    return false;
+  ConstantIntRanges bounds =
+      getBoundRange(forOp.getLowerBound())
+          .rangeUnion(getBoundRange(forOp.getUpperBound()));
   // The IV exceeds the upper bound by up to step - 1 when the loop exits.
-  auto ub = getConstantIntThroughCasts(forOp.getUpperBound());
-  if (ub && (!fitsScaled(*ub) || !fitsScaled(*ub + *step - 1)))
-    return false;
+  return bounds
+      .rangeUnion(intrange::inferAdd({bounds, getConstantRange(*step - 1)}))
+      .rangeUnion(getConstantRange(*step));
+}
 
-  // Bounds only known at run time are assumed to stay in range if the stride is
-  // small enough to be an address computation rather than, say, a hash.
-  return (lb && ub) || llvm::isUInt<16>(*step * factor);
+/// Returns the size of the allocation if `v` is the result of a malloc call.
+static std::optional<int64_t> getMallocSize(Value v) {
+  auto callOp = v.getDefiningOp<wasmssa::FuncCallOp>();
+  if (!callOp || callOp.getCallee() != "malloc" ||
+      callOp->getNumOperands() != 1)
+    return std::nullopt;
+  auto sizeOp = callOp->getOperand(0).getDefiningOp<wasmssa::ConstOp>();
+  if (!sizeOp)
+    return std::nullopt;
+  return cast<IntegerAttr>(sizeOp.getValue()).getInt();
+}
+
+/// Returns the values that `v` can take. `loopRanges` must be up to date for
+/// the loops around `v`.
+static ConstantIntRanges getRange(Value v, const LoopRanges &loopRanges,
+                                  int depth = 0) {
+  // base + outerIV * stride chains nest about 4 levels per loop.
+  constexpr int maxDepth = 12;
+  auto intType = dyn_cast<IntegerType>(v.getType());
+  if (depth > maxDepth || (intType && intType.getWidth() < 32))
+    return getUnknownRange();
+
+  if (std::optional<int64_t> constant = getConstantIntThroughCasts(v))
+    return getConstantRange(*constant);
+  if (std::optional<int64_t> size = getMallocSize(v)) {
+    // Allocations end at least 64KiB before the largest index.
+    constexpr int64_t maxAllocationEnd = (1LL << 31) - (1 << 16);
+    return ConstantIntRanges::fromSigned(
+        APInt(64, 0),
+        APInt(64, std::max<int64_t>(0, maxAllocationEnd - *size)));
+  }
+  if (scf::ForOp forOp = scf::getForInductionVarOwner(v)) {
+    auto it = loopRanges.find(forOp);
+    if (it == loopRanges.end() || !fitsInIndex(it->second))
+      return getUnknownRange();
+    // Only the final value that ends the loop reaches the last `step` values.
+    int64_t step = *getConstantIntThroughCasts(forOp.getStep());
+    return ConstantIntRanges::fromSigned(it->second.smin(),
+                                         it->second.smax() - step);
+  }
+
+  auto getOperandRange = [&](Value operand) {
+    return getRange(operand, loopRanges, depth + 1);
+  };
+  if (Value operand = getDistributiveCastOperand(v))
+    return getOperandRange(operand);
+
+  Operation *op = v.getDefiningOp();
+  if (!isa_and_nonnull<arith::AddIOp, arith::SubIOp, arith::MulIOp,
+                       arith::ShLIOp>(op))
+    return getUnknownRange();
+  ConstantIntRanges operands[] = {getOperandRange(op->getOperand(0)),
+                                  getOperandRange(op->getOperand(1))};
+  ConstantIntRanges result =
+      TypeSwitch<Operation *, ConstantIntRanges>(op)
+          .Case([&](arith::AddIOp) { return intrange::inferAdd(operands); })
+          .Case([&](arith::SubIOp) { return intrange::inferSub(operands); })
+          .Case([&](arith::MulIOp) { return intrange::inferMul(operands); })
+          .Case([&](arith::ShLIOp) { return intrange::inferShl(operands); });
+  return fitsInIndex(result) ? result : getUnknownRange();
 }
 
 /// Try bounds-based reduction: fold the multiply factor into the loop
 /// bounds, eliminating per-iteration multiplies without new iter_args.
 /// Requires all candidates to share the same factor, which must be a positive
-/// constant that the bounds can be scaled by, and the IV to be dead.
+/// constant, the scaled loop not to wrap around, and the IV to be dead. Scales
+/// `range`, the range of the loop, as well.
 static bool tryBoundsBasedReduction(IRRewriter &rewriter, scf::ForOp forOp,
+                                    ConstantIntRanges &range,
                                     ArrayRef<Candidate> candidates) {
   const Candidate &first = candidates.front();
   if (first.shiftAmount >= 31)
@@ -321,7 +404,11 @@ static bool tryBoundsBasedReduction(IRRewriter &rewriter, scf::ForOp forOp,
   std::optional<int64_t> factor =
       first.isShift() ? std::optional<int64_t>(1LL << first.shiftAmount)
                       : getConstantIntThroughCasts(first.factor);
-  if (!factor || *factor <= 0 || !canScaleBounds(forOp, *factor))
+  if (!factor || *factor <= 0)
+    return false;
+  ConstantIntRanges scaledRange =
+      intrange::inferMul({range, getConstantRange(*factor)});
+  if (!fitsInIndex(scaledRange))
     return false;
   if (!llvm::all_of(candidates, [&](const Candidate &c) {
         return c.factor == first.factor && c.shiftAmount == first.shiftAmount;
@@ -360,6 +447,8 @@ static bool tryBoundsBasedReduction(IRRewriter &rewriter, scf::ForOp forOp,
   forOp.setUpperBound(newUb);
   forOp.setStep(newStep);
 
+  range = scaledRange;
+
   for (auto &c : candidates)
     rewriter.replaceOp(c.op, c.ivOrCast);
   return true;
@@ -369,9 +458,10 @@ static bool tryBoundsBasedReduction(IRRewriter &rewriter, scf::ForOp forOp,
 /// After bounds-based reduction folds muli into bounds, patterns like
 ///   addi(cast(iv), base)
 /// remain in the loop body.  This eliminates the per-iteration addi by
-/// shifting lb and ub by the offset.
-static void absorbCommonOffsetIntoBounds(IRRewriter &rewriter,
-                                         scf::ForOp forOp) {
+/// shifting lb and ub by the offset, unless they might wrap around.
+static void absorbCommonOffsetIntoBounds(IRRewriter &rewriter, scf::ForOp forOp,
+                                         const ConstantIntRanges &range,
+                                         const LoopRanges &loopRanges) {
   // Clean up dead ops first (e.g., stale addi/cast chains left behind
   // by the distribution phase).  Reverse iteration handles chains:
   // erasing a dead user makes its producer dead in the same pass.
@@ -417,6 +507,10 @@ static void absorbCommonOffsetIntoBounds(IRRewriter &rewriter,
   for (auto &c : candidates)
     erasedOps.insert(c.addOp.getOperation());
   if (!isIVDeadAfterErasure(forOp.getInductionVar(), erasedOps))
+    return;
+
+  ConstantIntRanges offsetRange = getRange(commonOffset, loopRanges);
+  if (!fitsInIndex(intrange::inferAdd({range, offsetRange})))
     return;
 
   rewriter.setInsertionPoint(forOp);
@@ -520,22 +614,20 @@ static void accumulatorReduceLoop(IRRewriter &rewriter, scf::ForOp &forOp,
       rewriter.eraseOp(c.op);
 }
 
-static void strengthReduceLoop(IRRewriter &rewriter, scf::ForOp forOp) {
-  // The rewrites below do bounds arithmetic on index values.
-  if (!forOp.getInductionVar().getType().isIndex())
-    return;
-
+static void strengthReduceLoop(IRRewriter &rewriter, scf::ForOp forOp,
+                               const LoopRanges &loopRanges) {
   distributeMultiplyOverIVExpr(rewriter, forOp);
   foldInvariantAddiChains(rewriter, forOp);
 
+  ConstantIntRanges range = loopRanges.at(forOp);
   // Bounds-based reduction is preferred because it adds no iter_args.
   SmallVector<Candidate> candidates = collectIVScalingCandidates(forOp);
   if (!candidates.empty() &&
-      !tryBoundsBasedReduction(rewriter, forOp, candidates))
+      !tryBoundsBasedReduction(rewriter, forOp, range, candidates))
     accumulatorReduceLoop(rewriter, forOp, candidates);
 
   absorbInvariantIntoAccumulators(rewriter, forOp);
-  absorbCommonOffsetIntoBounds(rewriter, forOp);
+  absorbCommonOffsetIntoBounds(rewriter, forOp, range, loopRanges);
 }
 
 namespace {
@@ -543,9 +635,27 @@ struct StrengthReduce final : impl::StrengthReduceBase<StrengthReduce> {
   using StrengthReduceBase::StrengthReduceBase;
 
   void runOnOperation() override {
+    DataFlowSolver solver;
+    dataflow::loadBaselineAnalyses(solver);
+    solver.load<dataflow::IntegerRangeAnalysis>();
+    if (failed(solver.initializeAndRun(getOperation())))
+      return signalPassFailure();
+
+    // The rewrites do bounds arithmetic on index values.
+    SmallVector<scf::ForOp> indexLoops = llvm::filter_to_vector(
+        collectOpsInPostOrder<scf::ForOp>(getOperation()),
+        [](scf::ForOp forOp) {
+          return forOp.getInductionVar().getType().isIndex();
+        });
+    // The solver keys its state by the address of a value, which a rewrite may
+    // free and reuse, so every lookup precedes the first rewrite.
+    LoopRanges loopRanges;
+    for (scf::ForOp forOp : indexLoops)
+      loopRanges.try_emplace(forOp, computeLoopRange(forOp, solver));
+
     IRRewriter rewriter(&getContext());
-    for (scf::ForOp forOp : collectOpsInPostOrder<scf::ForOp>(getOperation()))
-      strengthReduceLoop(rewriter, forOp);
+    for (scf::ForOp forOp : indexLoops)
+      strengthReduceLoop(rewriter, forOp, loopRanges);
   }
 };
 } // namespace

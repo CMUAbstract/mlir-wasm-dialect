@@ -26,4 +26,5 @@ add_mlir_library(
   MLIRSCFDialect
   MLIRSCFUtils
   MLIRPass
-  MLIRTransformUtils)
+  MLIRTransformUtils
+  MLIRWasmSSADialect)
