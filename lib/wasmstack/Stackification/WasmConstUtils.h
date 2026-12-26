@@ -10,8 +10,8 @@
 //
 //===----------------------------------------------------------------------===//
 
-#ifndef WASMSTACK_WASMCONSTUTILS_H
-#define WASMSTACK_WASMCONSTUTILS_H
+#ifndef LIB_WASMSTACK_STACKIFICATION_WASMCONSTUTILS_H
+#define LIB_WASMSTACK_STACKIFICATION_WASMCONSTUTILS_H
 
 #include "wasmstack/WasmStackOps.h"
 
@@ -60,4 +60,4 @@ inline LogicalResult emitWasmStackConst(OpBuilder &builder, Location loc,
 
 } // namespace mlir::wasmstack
 
-#endif // WASMSTACK_WASMCONSTUTILS_H
+#endif // LIB_WASMSTACK_STACKIFICATION_WASMCONSTUTILS_H

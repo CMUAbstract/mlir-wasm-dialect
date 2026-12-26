@@ -10,7 +10,7 @@
 //
 //===----------------------------------------------------------------------===//
 
-#include "wasmstack/StackificationAnalysis.h"
+#include "StackificationAnalysis.h"
 #include "WAMI/WAMIOps.h"
 #include "mlir/Dialect/WasmSSA/IR/WasmSSA.h"
 #include "mlir/Interfaces/SideEffectInterfaces.h"

@@ -4,10 +4,10 @@ add_mlir_dialect_library(
   WasmStackTypes.cpp
   WasmStackOps.cpp
   WasmStackPasses.cpp
-  StackificationAnalysis.cpp
-  LocalAllocator.cpp
-  TreeWalker.cpp
-  WasmStackEmitter.cpp
+  Stackification/StackificationAnalysis.cpp
+  Stackification/LocalAllocator.cpp
+  Stackification/TreeWalker.cpp
+  Stackification/WasmStackEmitter.cpp
   VerifyWasmStack.cpp
   ADDITIONAL_HEADER_DIRS
   ${PROJECT_SOURCE_DIR}/include/wasmstack

@@ -11,7 +11,7 @@
 //
 //===----------------------------------------------------------------------===//
 
-#include "wasmstack/TreeWalker.h"
+#include "TreeWalker.h"
 #include "mlir/Dialect/WasmSSA/IR/WasmSSA.h"
 #include "mlir/IR/Builders.h"
 #include "mlir/IR/OpDefinition.h"

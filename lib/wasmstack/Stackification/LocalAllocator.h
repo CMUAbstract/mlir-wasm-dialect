@@ -11,8 +11,8 @@
 //
 //===----------------------------------------------------------------------===//
 
-#ifndef WASMSTACK_LOCALALLOCATOR_H
-#define WASMSTACK_LOCALALLOCATOR_H
+#ifndef LIB_WASMSTACK_STACKIFICATION_LOCALALLOCATOR_H
+#define LIB_WASMSTACK_STACKIFICATION_LOCALALLOCATOR_H
 
 #include "mlir/Dialect/WasmSSA/IR/WasmSSA.h"
 #include "mlir/IR/Types.h"
@@ -70,4 +70,4 @@ public:
 
 } // namespace mlir::wasmstack
 
-#endif // WASMSTACK_LOCALALLOCATOR_H
+#endif // LIB_WASMSTACK_STACKIFICATION_LOCALALLOCATOR_H

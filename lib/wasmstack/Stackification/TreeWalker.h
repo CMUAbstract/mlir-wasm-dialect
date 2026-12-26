@@ -11,15 +11,15 @@
 //
 //===----------------------------------------------------------------------===//
 
-#ifndef WASMSTACK_TREEWALKER_H
-#define WASMSTACK_TREEWALKER_H
+#ifndef LIB_WASMSTACK_STACKIFICATION_TREEWALKER_H
+#define LIB_WASMSTACK_STACKIFICATION_TREEWALKER_H
 
+#include "StackificationAnalysis.h"
+#include "StackificationPlan.h"
 #include "mlir/IR/Block.h"
 #include "mlir/IR/Operation.h"
 #include "mlir/IR/Region.h"
 #include "mlir/IR/Value.h"
-#include "wasmstack/StackificationAnalysis.h"
-#include "wasmstack/StackificationPlan.h"
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/SmallVector.h"
@@ -93,4 +93,4 @@ private:
 
 } // namespace mlir::wasmstack
 
-#endif // WASMSTACK_TREEWALKER_H
+#endif // LIB_WASMSTACK_STACKIFICATION_TREEWALKER_H

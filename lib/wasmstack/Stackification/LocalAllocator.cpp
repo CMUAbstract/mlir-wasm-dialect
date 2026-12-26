@@ -10,7 +10,7 @@
 //
 //===----------------------------------------------------------------------===//
 
-#include "wasmstack/LocalAllocator.h"
+#include "LocalAllocator.h"
 #include "WAMI/WAMIOps.h"
 #include "WAMI/WAMITypes.h"
 #include "wasmstack/WasmStackTypes.h"

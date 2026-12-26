@@ -11,10 +11,10 @@
 //
 //===----------------------------------------------------------------------===//
 
-#include "wasmstack/WasmStackEmitter.h"
+#include "WasmStackEmitter.h"
 #include "WAMI/WAMIOps.h"
+#include "WasmConstUtils.h"
 #include "mlir/IR/BuiltinOps.h"
-#include "wasmstack/WasmConstUtils.h"
 #include "llvm/ADT/Twine.h"
 
 namespace mlir::wasmstack {

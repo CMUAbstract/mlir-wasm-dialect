@@ -11,8 +11,8 @@
 //
 //===----------------------------------------------------------------------===//
 
-#ifndef WASMSTACK_STACKIFICATIONANALYSIS_H
-#define WASMSTACK_STACKIFICATIONANALYSIS_H
+#ifndef LIB_WASMSTACK_STACKIFICATION_STACKIFICATIONANALYSIS_H
+#define LIB_WASMSTACK_STACKIFICATION_STACKIFICATIONANALYSIS_H
 
 #include "mlir/IR/Block.h"
 #include "mlir/IR/Operation.h"
@@ -86,4 +86,4 @@ public:
 
 } // namespace mlir::wasmstack
 
-#endif // WASMSTACK_STACKIFICATIONANALYSIS_H
+#endif // LIB_WASMSTACK_STACKIFICATION_STACKIFICATIONANALYSIS_H

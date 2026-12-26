@@ -12,15 +12,15 @@
 //===----------------------------------------------------------------------===//
 
 #include "wasmstack/WasmStackPasses.h"
+#include "Stackification/LocalAllocator.h"
+#include "Stackification/StackificationAnalysis.h"
+#include "Stackification/StackificationPlan.h"
+#include "Stackification/TreeWalker.h"
+#include "Stackification/WasmConstUtils.h"
+#include "Stackification/WasmStackEmitter.h"
 #include "WAMI/WAMIDialect.h"
 #include "WAMI/WAMIOps.h"
-#include "wasmstack/LocalAllocator.h"
-#include "wasmstack/StackificationAnalysis.h"
-#include "wasmstack/StackificationPlan.h"
-#include "wasmstack/TreeWalker.h"
-#include "wasmstack/WasmConstUtils.h"
 #include "wasmstack/WasmStackDialect.h"
-#include "wasmstack/WasmStackEmitter.h"
 #include "wasmstack/WasmStackOps.h"
 
 #include "mlir/Dialect/WasmSSA/IR/WasmSSA.h"

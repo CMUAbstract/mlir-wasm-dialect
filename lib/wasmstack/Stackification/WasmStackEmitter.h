@@ -11,13 +11,13 @@
 //
 //===----------------------------------------------------------------------===//
 
-#ifndef WASMSTACK_WASMSTACKEMITTER_H
-#define WASMSTACK_WASMSTACKEMITTER_H
+#ifndef LIB_WASMSTACK_STACKIFICATION_WASMSTACKEMITTER_H
+#define LIB_WASMSTACK_STACKIFICATION_WASMSTACKEMITTER_H
 
+#include "LocalAllocator.h"
 #include "WAMI/WAMIOps.h"
 #include "mlir/Dialect/WasmSSA/IR/WasmSSA.h"
 #include "mlir/IR/Builders.h"
-#include "wasmstack/LocalAllocator.h"
 #include "wasmstack/WasmStackOps.h"
 #include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/SmallVector.h"
@@ -184,4 +184,4 @@ private:
 
 } // namespace mlir::wasmstack
 
-#endif // WASMSTACK_WASMSTACKEMITTER_H
+#endif // LIB_WASMSTACK_STACKIFICATION_WASMSTACKEMITTER_H

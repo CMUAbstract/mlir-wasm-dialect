@@ -11,8 +11,8 @@
 //
 //===----------------------------------------------------------------------===//
 
-#ifndef WASMSTACK_STACKIFICATIONPLAN_H
-#define WASMSTACK_STACKIFICATIONPLAN_H
+#ifndef LIB_WASMSTACK_STACKIFICATION_STACKIFICATIONPLAN_H
+#define LIB_WASMSTACK_STACKIFICATION_STACKIFICATIONPLAN_H
 
 #include "mlir/IR/Value.h"
 #include "llvm/ADT/ArrayRef.h"
@@ -55,4 +55,4 @@ struct StackificationPlan {
 
 } // namespace mlir::wasmstack
 
-#endif // WASMSTACK_STACKIFICATIONPLAN_H
+#endif // LIB_WASMSTACK_STACKIFICATION_STACKIFICATIONPLAN_H
