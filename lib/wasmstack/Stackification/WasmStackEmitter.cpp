@@ -97,7 +97,8 @@ private:
   template <typename SignedOp, typename UnsignedOp>
   void createSignedOrUnsigned(Location loc, bool isSigned, Type inputType,
                               Type resultType);
-  template <typename Op> void createMemoryAccess(Location loc, Type type);
+  template <typename Op>
+  void createMemoryAccess(Location loc, Type type, Type memoryType);
   void emitLoad(wami::LoadOp loadOp);
   void emitStore(wami::StoreOp storeOp);
   void emitGlobalGet(wasmssa::GlobalGetOp globalGetOp);
@@ -632,8 +633,9 @@ void WasmStackEmitter::emitIntFloatConversion(Operation *srcOp, bool isSigned) {
 }
 
 template <typename Op>
-void WasmStackEmitter::createMemoryAccess(Location loc, Type type) {
-  unsigned naturalAlignment = type.getIntOrFloatBitWidth() / 8;
+void WasmStackEmitter::createMemoryAccess(Location loc, Type type,
+                                          Type memoryType) {
+  unsigned naturalAlignment = memoryType.getIntOrFloatBitWidth() / 8;
   Op::create(builder, loc, /*offset=*/builder.getI32IntegerAttr(0),
              builder.getI32IntegerAttr(naturalAlignment), TypeAttr::get(type));
 }
@@ -642,18 +644,23 @@ void WasmStackEmitter::emitLoad(wami::LoadOp loadOp) {
   Location loc = loadOp.getLoc();
   Value result = loadOp.getResult();
   Type type = result.getType();
+  Type memoryType = loadOp.getMemoryType().value_or(type);
 
   if (!emitOperand(loadOp.getAddress()))
     return;
 
-  if (type.isInteger(32))
-    createMemoryAccess<I32LoadOp>(loc, type);
+  if (memoryType.isInteger(8))
+    createMemoryAccess<I32Load8UOp>(loc, type, memoryType);
+  else if (memoryType.isInteger(16))
+    createMemoryAccess<I32Load16UOp>(loc, type, memoryType);
+  else if (type.isInteger(32))
+    createMemoryAccess<I32LoadOp>(loc, type, memoryType);
   else if (type.isInteger(64))
-    createMemoryAccess<I64LoadOp>(loc, type);
+    createMemoryAccess<I64LoadOp>(loc, type, memoryType);
   else if (type.isF32())
-    createMemoryAccess<F32LoadOp>(loc, type);
+    createMemoryAccess<F32LoadOp>(loc, type, memoryType);
   else
-    createMemoryAccess<F64LoadOp>(loc, type);
+    createMemoryAccess<F64LoadOp>(loc, type, memoryType);
   materializeResult(loc, result);
 }
 
@@ -661,18 +668,23 @@ void WasmStackEmitter::emitStore(wami::StoreOp storeOp) {
   Location loc = storeOp.getLoc();
   Value value = storeOp.getValue();
   Type type = value.getType();
+  Type memoryType = storeOp.getMemoryType().value_or(type);
 
   if (!emitOperand(storeOp.getAddress()) || !emitOperand(value))
     return;
 
-  if (type.isInteger(32))
-    createMemoryAccess<I32StoreOp>(loc, type);
+  if (memoryType.isInteger(8))
+    createMemoryAccess<I32Store8Op>(loc, type, memoryType);
+  else if (memoryType.isInteger(16))
+    createMemoryAccess<I32Store16Op>(loc, type, memoryType);
+  else if (type.isInteger(32))
+    createMemoryAccess<I32StoreOp>(loc, type, memoryType);
   else if (type.isInteger(64))
-    createMemoryAccess<I64StoreOp>(loc, type);
+    createMemoryAccess<I64StoreOp>(loc, type, memoryType);
   else if (type.isF32())
-    createMemoryAccess<F32StoreOp>(loc, type);
+    createMemoryAccess<F32StoreOp>(loc, type, memoryType);
   else
-    createMemoryAccess<F64StoreOp>(loc, type);
+    createMemoryAccess<F64StoreOp>(loc, type, memoryType);
 }
 
 void WasmStackEmitter::emitGlobalGet(wasmssa::GlobalGetOp globalGetOp) {

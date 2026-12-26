@@ -13,3 +13,11 @@ func.func @store_i128(%addr: i32, %v: i128) {
   wami.store %addr, %v : i128
   return
 }
+
+// -----
+
+func.func @narrow_load_of_i64(%addr: i32) {
+  // expected-error @+1 {{narrow memory accesses transfer an i32}}
+  %v = wami.load %addr from i8 : i64
+  return
+}
