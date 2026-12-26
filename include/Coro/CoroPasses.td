@@ -50,12 +50,13 @@ def CoroNormalize : Pass<"coro-normalize", "ModuleOp"> {
 def CoroToWAMI : Pass<"coro-to-wami", "ModuleOp"> {
   let summary = "Lower coro intrinsic calls to WAMI stack-switching ops";
   let description = [{
-    Lowers wasmssa.call sites of coro.spawn/resume/yield to explicit WAMI
-    continuation and suspension operations.
+    Lowers wasmssa.call sites of coro.spawn/resume/yield/is_done/cancel to
+    explicit WAMI continuation and suspension operations.
 
     The lowering uses stable i64 runtime handles and module-level mutable
-    runtime slots (continuation + state) so resume can continue from a paused
-    continuation rather than rematerializing a fresh one.
+    runtime slots (continuation + state), one per coro.spawn call site, so
+    resume can continue from a paused continuation rather than rematerializing
+    a fresh one.
   }];
   let dependentDialects = [
     "wasmssa::WasmSSADialect",

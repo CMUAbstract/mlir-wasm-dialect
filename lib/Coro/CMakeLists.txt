@@ -1,4 +1,4 @@
-add_mlir_dialect_library(
+add_mlir_library(
   MLIRCoro
   CoroIntrinsics.cpp
   CoroLLVMRuntime.cpp
@@ -10,8 +10,11 @@ add_mlir_dialect_library(
   ${PROJECT_SOURCE_DIR}/include/Coro
   DEPENDS
   MLIRCoroPassesIncGen
+  MLIRWAMIAttrsIncGen
+  MLIRWAMIOpsIncGen
   LINK_LIBS
   PUBLIC
+  MLIRAsmParser
   MLIRIR
   MLIRArithDialect
   MLIRFuncDialect
