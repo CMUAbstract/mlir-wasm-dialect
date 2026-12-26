@@ -181,3 +181,41 @@ func.func @no_enclosing_loop(%arg0: index) {
   }
   return
 }
+
+//===----------------------------------------------------------------------===//
+// Test 10: The condition of an enclosing affine.if fails in its else region
+//===----------------------------------------------------------------------===//
+
+// CHECK-LABEL: func.func @nested_in_else
+// CHECK:         affine.if
+// CHECK-NEXT:    } else {
+// CHECK-NEXT:      affine.if
+// CHECK-NEXT:      } else {
+// CHECK-NEXT:        affine.store
+func.func @nested_in_else(%m: memref<200xi32>, %c: i32) {
+  affine.for %i = 0 to 10 {
+    affine.if affine_set<(d0) : (d0 - 5 >= 0)>(%i) {
+    } else {
+      affine.if affine_set<(d0) : (d0 - 5 >= 0)>(%i) {
+      } else {
+        affine.store %c, %m[%i] : memref<200xi32>
+      }
+    }
+  }
+  return
+}
+
+// CHECK-LABEL: func.func @nested_in_then
+// CHECK:         affine.if
+// CHECK-NOT:     affine.if
+// CHECK:         return
+func.func @nested_in_then(%m: memref<200xi32>, %c: i32) {
+  affine.for %i = 0 to 10 {
+    affine.if affine_set<(d0) : (d0 - 5 >= 0)>(%i) {
+      affine.if affine_set<(d0) : (d0 - 5 >= 0)>(%i) {
+        affine.store %c, %m[%i] : memref<200xi32>
+      }
+    }
+  }
+  return
+}
