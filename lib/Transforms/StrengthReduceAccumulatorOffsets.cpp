@@ -113,18 +113,8 @@ static std::optional<int64_t> getConstantDifference(Value a, Value b,
     }
   }
 
-  // The difference passes through index_cast and unrealized_conversion_cast.
-  // extsi and extui are excluded because the narrow operands may have wrapped
-  // around.
-  auto getCastOperand = [](Value v) -> Value {
-    if (auto op = v.getDefiningOp<arith::IndexCastOp>())
-      return op.getIn();
-    if (auto op = v.getDefiningOp<UnrealizedConversionCastOp>())
-      if (op.getNumOperands() == 1)
-        return op.getOperand(0);
-    return {};
-  };
-  Value aCast = getCastOperand(a), bCast = getCastOperand(b);
+  Value aCast = getDistributiveCastOperand(a);
+  Value bCast = getDistributiveCastOperand(b);
   if (aCast && bCast &&
       a.getDefiningOp()->getName() == b.getDefiningOp()->getName())
     return getConstantDifference(aCast, bCast, depth + 1);

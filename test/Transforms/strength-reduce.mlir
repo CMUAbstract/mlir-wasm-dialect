@@ -1262,3 +1262,25 @@ func.func @large_factor(%n: index) {
   }
   return
 }
+
+//===----------------------------------------------------------------------===//
+// Test 51: Negative — index_cast from i8 to index is a sign extension
+//===----------------------------------------------------------------------===//
+
+// CHECK-LABEL: func.func @index_cast_sign_extension
+// CHECK:         scf.for %{{.*}} = %{{.*}} to %{{.*}} step %{{.*}} {
+// CHECK:           %[[EXT:.*]] = arith.index_cast %{{.*}} : i8 to index
+// CHECK:           arith.muli %[[EXT]], %{{.*}} : index
+func.func @index_cast_sign_extension() {
+  %c0 = arith.constant 0 : index
+  %c1 = arith.constant 1 : index
+  %c4 = arith.constant 4 : index
+  %c200 = arith.constant 200 : index
+  scf.for %i = %c0 to %c200 step %c1 {
+    %i8 = arith.index_cast %i : index to i8
+    %ext = arith.index_cast %i8 : i8 to index
+    %mul = arith.muli %ext, %c4 : index
+    func.call @use_index(%mul) : (index) -> ()
+  }
+  return
+}
