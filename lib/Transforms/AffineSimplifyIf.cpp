@@ -44,203 +44,155 @@ namespace mlir::transforms {
 #define GEN_PASS_DEF_AFFINESIMPLIFYIF
 #include "Transforms/TransformsPasses.h.inc"
 
-class AffineSimplifyIf : public impl::AffineSimplifyIfBase<AffineSimplifyIf> {
-public:
-  using impl::AffineSimplifyIfBase<AffineSimplifyIf>::AffineSimplifyIfBase;
+using affine::FlatAffineValueConstraints;
 
-  void runOnOperation() final {
-    // Collect all AffineIfOps. We process them bottom-up (innermost first)
-    // so that after inlining an inner if, the outer if can be re-evaluated.
-    SmallVector<affine::AffineIfOp> ifOps;
-    getOperation()->walk([&](affine::AffineIfOp op) { ifOps.push_back(op); });
+/// Returns the negation -f(x) - 1 >= 0 of the inequality f(x) >= 0.
+static SmallVector<int64_t> negatedInequality(ArrayRef<int64_t> row) {
+  SmallVector<int64_t> negated =
+      llvm::map_to_vector(row, [](int64_t coeff) { return -coeff; });
+  negated.back() -= 1;
+  return negated;
+}
 
-    for (auto ifOp : ifOps) {
-      // Skip if ops with results — would require merging yields.
-      if (ifOp->getNumResults() > 0)
-        continue;
-      // The op may have been erased by a prior iteration (nested case).
-      if (!ifOp->getParentOp())
-        continue;
-      trySimplify(ifOp);
-    }
-  }
+/// Adds the inequality `row` to `cst` and checks whether no point is left.
+/// `row` may predate local variables that merging added to `cst`; they take a
+/// zero coefficient.
+static bool isEmptyWithInequality(FlatAffineValueConstraints &cst,
+                                  SmallVector<int64_t> row) {
+  while (row.size() < cst.getNumCols())
+    row.insert(row.end() - 1, 0);
+  cst.addInequality(row);
+  return cst.isEmpty();
+}
 
-private:
-  /// Build the iteration domain from enclosing affine.for ops (not including
-  /// the affine.if itself), then check if the affine.if condition is always
-  /// true or always false within that domain.
-  void trySimplify(affine::AffineIfOp ifOp) {
-    // Collect enclosing affine ops (for/if/parallel), outermost first.
-    SmallVector<Operation *> enclosingOps;
-    affine::getEnclosingAffineOps(*ifOp, &enclosingOps);
+/// Checks that `domain` implies every constraint of `condCst`, i.e. that
+/// domain ∧ ¬constraint is empty for each of them.
+static bool isAlwaysTrue(const FlatAffineValueConstraints &domain,
+                         FlatAffineValueConstraints &condCst) {
+  FlatAffineValueConstraints mergedDomain(domain);
+  mergedDomain.mergeAndAlignVarsWithOther(0, &condCst);
 
-    // We only add affine.for ops to the domain (not enclosing affine.if ops,
-    // since those would add the condition we're trying to prove redundant).
-    // Filter to just affine.for ops.
-    SmallVector<Operation *> forOps;
-    for (Operation *op : enclosingOps) {
-      if (isa<affine::AffineForOp>(op))
-        forOps.push_back(op);
-      else if (auto enclosingIf = dyn_cast<affine::AffineIfOp>(op)) {
-        // Include enclosing if conditions too. Semi-affine sets cannot be
-        // flattened (getIndexSet asserts on them); skipping one only
-        // over-approximates the domain, which stays sound.
-        if (llvm::all_of(enclosingIf.getIntegerSet().getConstraints(),
-                         [](AffineExpr e) { return e.isPureAffine(); }))
-          forOps.push_back(op);
-      }
-    }
-
-    if (forOps.empty())
-      return;
-
-    // Build the domain from enclosing ops using getIndexSet.
-    affine::FlatAffineValueConstraints domain;
-    if (failed(affine::getIndexSet(forOps, &domain)))
-      return;
-
-    // Get the IntegerSet and operands from the affine.if.
-    IntegerSet iSet = ifOp.getIntegerSet();
-    SmallVector<Value> operands(ifOp.getOperands());
-    affine::canonicalizeSetAndOperands(&iSet, &operands);
-
-    // Build a constraint system from the IntegerSet to get it in flattened
-    // form.
-    auto condCstOrFailure =
-        affine::FlatAffineValueConstraints::create(iSet, operands);
-    if (failed(condCstOrFailure))
-      return;
-    affine::FlatAffineValueConstraints condCst = std::move(*condCstOrFailure);
-
-    // Check always-true: for each constraint in the IntegerSet, check if
-    // domain ∧ ¬constraint is empty.
-    if (isAlwaysTrue(domain, condCst, iSet)) {
-      LLVM_DEBUG(llvm::dbgs() << "affine-simplify-if: eliminating always-true "
-                              << ifOp << "\n");
-      inlineThenBlock(ifOp);
-      return;
-    }
-
-    // Check always-false: domain ∧ all_conditions is empty.
-    if (isAlwaysFalse(domain, condCst)) {
-      LLVM_DEBUG(llvm::dbgs() << "affine-simplify-if: eliminating always-false "
-                              << ifOp << "\n");
-      inlineElseBlock(ifOp);
-      return;
-    }
-  }
-
-  /// Check if every constraint in the condition's IntegerSet is implied by
-  /// the domain. For each constraint c_i, we check if domain ∧ ¬c_i is empty.
-  bool isAlwaysTrue(affine::FlatAffineValueConstraints &domain,
-                    affine::FlatAffineValueConstraints &condCst,
-                    IntegerSet iSet) {
-    // The condCst has the constraints already flattened. We need to align
-    // its variables with the domain, then negate each constraint.
-    //
-    // Strategy: merge the domain and condCst variable spaces, then for each
-    // constraint in condCst, add its negation to a copy of the domain and
-    // check emptiness.
-
-    // Merge variable spaces: align domain's variables with condCst's.
-    affine::FlatAffineValueConstraints mergedDomain(domain);
-    mergedDomain.mergeAndAlignVarsWithOther(0, &condCst);
-
-    // Now condCst and mergedDomain share the same variable layout.
-    // condCst contains the constraints from the IntegerSet. We iterate over
-    // them and negate each one.
-    unsigned numIneqs = condCst.getNumInequalities();
-    unsigned numEqs = condCst.getNumEqualities();
-
-    for (unsigned i = 0; i < numIneqs; ++i) {
-      // Inequality: f(x) >= 0. Negation: -f(x) - 1 >= 0 (i.e. f(x) <= -1).
-      affine::FlatAffineValueConstraints test(mergedDomain);
-      // Align test with condCst (they should already share layout after merge).
-      test.mergeAndAlignVarsWithOther(0, &condCst);
-      SmallVector<int64_t> negated;
-      for (unsigned j = 0; j < condCst.getNumCols(); ++j)
-        negated.push_back(-condCst.atIneq64(i, j));
-      // f(x) >= 0 negated to -f(x) - 1 >= 0
-      negated.back() -= 1;
-      // Pad to match test's column count if needed.
-      while (negated.size() < test.getNumCols())
-        negated.insert(negated.end() - 1, 0);
-      test.addInequality(negated);
-      if (!test.isEmpty())
-        return false;
-    }
-
-    for (unsigned i = 0; i < numEqs; ++i) {
-      // Equality: f(x) = 0. Negation: f(x) >= 1 ∨ -f(x) >= 1.
-      // Check both disjuncts separately.
-      SmallVector<int64_t> row;
-      for (unsigned j = 0; j < condCst.getNumCols(); ++j)
-        row.push_back(condCst.atEq64(i, j));
-
-      // Disjunct 1: f(x) >= 1 → f(x) - 1 >= 0
-      {
-        affine::FlatAffineValueConstraints test(mergedDomain);
-        test.mergeAndAlignVarsWithOther(0, &condCst);
-        SmallVector<int64_t> ineq(row);
-        ineq.back() -= 1;
-        while (ineq.size() < test.getNumCols())
-          ineq.insert(ineq.end() - 1, 0);
-        test.addInequality(ineq);
-        if (!test.isEmpty())
-          return false;
-      }
-
-      // Disjunct 2: -f(x) >= 1 → -f(x) - 1 >= 0
-      {
-        affine::FlatAffineValueConstraints test(mergedDomain);
-        test.mergeAndAlignVarsWithOther(0, &condCst);
-        SmallVector<int64_t> ineq;
-        for (auto v : row)
-          ineq.push_back(-v);
-        ineq.back() -= 1;
-        while (ineq.size() < test.getNumCols())
-          ineq.insert(ineq.end() - 1, 0);
-        test.addInequality(ineq);
-        if (!test.isEmpty())
-          return false;
-      }
-    }
-
-    return true;
-  }
-
-  /// Check if the condition is always false: domain ∧ condition is empty.
-  bool isAlwaysFalse(affine::FlatAffineValueConstraints &domain,
-                     affine::FlatAffineValueConstraints &condCst) {
-    affine::FlatAffineValueConstraints test(domain);
+  // Merging adds columns to both systems when either has local variables, so
+  // every test merges its own copy again.
+  auto mergedWithCond = [&] {
+    FlatAffineValueConstraints test(mergedDomain);
     test.mergeAndAlignVarsWithOther(0, &condCst);
-    test.append(condCst);
-    return test.isEmpty();
+    return test;
+  };
+
+  unsigned numIneqs = condCst.getNumInequalities();
+  unsigned numEqs = condCst.getNumEqualities();
+
+  for (unsigned i = 0; i < numIneqs; ++i) {
+    FlatAffineValueConstraints test = mergedWithCond();
+    if (!isEmptyWithInequality(test,
+                               negatedInequality(condCst.getInequality64(i))))
+      return false;
   }
 
-  /// Inline the then-block of an affine.if before the op and erase it.
-  void inlineThenBlock(affine::AffineIfOp ifOp) {
-    Block *thenBlock = ifOp.getThenBlock();
-    // Move all ops except the terminator (affine.yield) before the affine.if.
-    auto &parentBlock = *ifOp->getBlock();
-    auto insertPt = Block::iterator(ifOp);
-    for (auto &op : llvm::make_early_inc_range(thenBlock->without_terminator()))
-      op.moveBefore(&parentBlock, insertPt);
-    ifOp->erase();
+  for (unsigned i = 0; i < numEqs; ++i) {
+    // f(x) = 0 is negated to f(x) - 1 >= 0 ∨ -f(x) - 1 >= 0.
+    SmallVector<int64_t> row(condCst.getEquality64(i));
+    SmallVector<int64_t> positive(row);
+    positive.back() -= 1;
+
+    FlatAffineValueConstraints positiveTest = mergedWithCond();
+    if (!isEmptyWithInequality(positiveTest, positive))
+      return false;
+    FlatAffineValueConstraints negativeTest = mergedWithCond();
+    if (!isEmptyWithInequality(negativeTest, negatedInequality(row)))
+      return false;
   }
 
-  /// Inline the else-block (if present) or just erase the affine.if.
-  void inlineElseBlock(affine::AffineIfOp ifOp) {
-    if (ifOp.hasElse()) {
-      Block *elseBlock = ifOp.getElseBlock();
-      auto &parentBlock = *ifOp->getBlock();
-      auto insertPt = Block::iterator(ifOp);
-      for (auto &op :
-           llvm::make_early_inc_range(elseBlock->without_terminator()))
-        op.moveBefore(&parentBlock, insertPt);
+  return true;
+}
+
+/// Checks that domain ∧ condition is empty.
+static bool isAlwaysFalse(const FlatAffineValueConstraints &domain,
+                          FlatAffineValueConstraints &condCst) {
+  FlatAffineValueConstraints test(domain);
+  test.mergeAndAlignVarsWithOther(0, &condCst);
+  test.append(condCst);
+  return test.isEmpty();
+}
+
+/// Replaces `ifOp` with the non-terminator ops of `block`, or with nothing if
+/// `block` is null.
+static void replaceIfWithBlockContents(affine::AffineIfOp ifOp, Block *block) {
+  if (block)
+    for (auto &op : llvm::make_early_inc_range(block->without_terminator()))
+      op.moveBefore(ifOp);
+  ifOp->erase();
+}
+
+/// Removes `ifOp` if its condition is always true or always false within the
+/// iteration domain of the enclosing affine ops.
+static void trySimplify(affine::AffineIfOp ifOp) {
+  SmallVector<Operation *> enclosingOps;
+  affine::getEnclosingAffineOps(*ifOp, &enclosingOps);
+
+  SmallVector<Operation *> domainOps;
+  for (Operation *op : enclosingOps) {
+    if (isa<affine::AffineForOp>(op))
+      domainOps.push_back(op);
+    else if (auto enclosingIf = dyn_cast<affine::AffineIfOp>(op)) {
+      // Semi-affine sets cannot be flattened (getIndexSet asserts on them);
+      // skipping one only over-approximates the domain, which stays sound.
+      if (llvm::all_of(enclosingIf.getIntegerSet().getConstraints(),
+                       [](AffineExpr e) { return e.isPureAffine(); }))
+        domainOps.push_back(op);
     }
-    ifOp->erase();
+  }
+
+  if (domainOps.empty())
+    return;
+
+  FlatAffineValueConstraints domain;
+  if (failed(affine::getIndexSet(domainOps, &domain)))
+    return;
+
+  IntegerSet iSet = ifOp.getIntegerSet();
+  SmallVector<Value> operands(ifOp.getOperands());
+  affine::canonicalizeSetAndOperands(&iSet, &operands);
+
+  auto condCstOrFailure = FlatAffineValueConstraints::create(iSet, operands);
+  if (failed(condCstOrFailure))
+    return;
+  FlatAffineValueConstraints condCst = std::move(*condCstOrFailure);
+
+  if (isAlwaysTrue(domain, condCst)) {
+    LLVM_DEBUG(llvm::dbgs() << "affine-simplify-if: eliminating always-true "
+                            << ifOp << "\n");
+    replaceIfWithBlockContents(ifOp, ifOp.getThenBlock());
+    return;
+  }
+
+  if (isAlwaysFalse(domain, condCst)) {
+    LLVM_DEBUG(llvm::dbgs() << "affine-simplify-if: eliminating always-false "
+                            << ifOp << "\n");
+    replaceIfWithBlockContents(ifOp,
+                               ifOp.hasElse() ? ifOp.getElseBlock() : nullptr);
+  }
+}
+
+namespace {
+struct AffineSimplifyIf final : impl::AffineSimplifyIfBase<AffineSimplifyIf> {
+  using AffineSimplifyIfBase::AffineSimplifyIfBase;
+
+  void runOnOperation() override {
+    // walk() is post-order, so simplifying an affine.if only erases nested
+    // ifs that were visited before it, and the outer if sees the result of
+    // inlining the inner ones.
+    SmallVector<affine::AffineIfOp> ifOps;
+    getOperation()->walk([&](affine::AffineIfOp ifOp) {
+      // Removing an if with results would require merging yields.
+      if (ifOp->getNumResults() == 0)
+        ifOps.push_back(ifOp);
+    });
+    for (affine::AffineIfOp ifOp : ifOps)
+      trySimplify(ifOp);
   }
 };
+} // namespace
 
 } // namespace mlir::transforms
