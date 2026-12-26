@@ -5,11 +5,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 //
 //===----------------------------------------------------------------------===//
-//
-// This file declares the LocalAllocator class which allocates local indices
-// to values that need locals during stackification.
-//
-//===----------------------------------------------------------------------===//
 
 #ifndef LIB_WASMSTACK_STACKIFICATION_LOCALALLOCATOR_H
 #define LIB_WASMSTACK_STACKIFICATION_LOCALALLOCATOR_H
@@ -27,10 +22,6 @@ namespace mlir::wasmstack {
 /// Assigns WebAssembly local indices: parameters take [0, numParams), then
 /// the values of `localOrder` and `teeOrder` follow in that order.
 class LocalAllocator {
-  DenseMap<Value, unsigned> localIndices;
-  SmallVector<Type> localTypes;
-  unsigned numParams;
-
 public:
   LocalAllocator(wasmssa::FuncOp funcOp, ArrayRef<Value> localOrder,
                  ArrayRef<Value> teeOrder);
@@ -46,6 +37,11 @@ public:
     assert(idx < localTypes.size() && "local index was not allocated");
     return localTypes[idx];
   }
+
+private:
+  DenseMap<Value, unsigned> localIndices;
+  SmallVector<Type> localTypes;
+  unsigned numParams;
 };
 
 } // namespace mlir::wasmstack

@@ -5,10 +5,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 //
 //===----------------------------------------------------------------------===//
-//
-// This file implements the WAMI dialect.
-//
-//===----------------------------------------------------------------------===//
 
 #include "WAMI/WAMIDialect.h"
 #include "WAMI/WAMIAttrs.h"

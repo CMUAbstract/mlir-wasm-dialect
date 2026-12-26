@@ -5,10 +5,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 //
 //===----------------------------------------------------------------------===//
-//
-// This file simplifies remainder operations using integer range analysis.
-//
-//===----------------------------------------------------------------------===//
 
 #include "TransformUtils.h"
 #include "Transforms/TransformsPasses.h"

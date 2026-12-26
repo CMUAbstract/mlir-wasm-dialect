@@ -5,11 +5,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 //
 //===----------------------------------------------------------------------===//
-//
-// This file implements conversion patterns from MemRef dialect to the upstream
-// WasmSSA dialect and WAMI dialect for memory operations.
-//
-//===----------------------------------------------------------------------===//
 
 #include "WAMIConversionPatterns.h"
 #include "WAMIConversionUtils.h"
@@ -25,13 +20,13 @@ namespace mlir::wami {
 
 /// WebAssembly toolchains conventionally leave the first 1KB of linear memory
 /// unused.
-static constexpr uint32_t kFirstDataAddress = 1024;
+static constexpr uint32_t firstDataAddress = 1024;
 
 static int64_t elementSizeInBytes(Type elementType) {
   return elementType.getIntOrFloatBitWidth() / 8;
 }
 
-/// Returns the size of \p memRefType rounded up to \p alignment, or nullopt
+/// Returns the size of `memRefType` rounded up to `alignment`, or nullopt
 /// if it has a dynamic shape or its elements are neither integers nor floats.
 static std::optional<int64_t> staticSizeInBytes(MemRefType memRefType,
                                                 int64_t alignment) {
@@ -47,7 +42,7 @@ static std::string baseAddressGlobalName(StringRef memrefGlobalName) {
   return (memrefGlobalName + "_base").str();
 }
 
-/// Declares the runtime function \p symName as a wasmssa.import_func at the
+/// Declares the runtime function `symName` as a wasmssa.import_func at the
 /// top of the module unless a symbol with that name already exists.
 static void ensureRuntimeImport(Operation *anchor,
                                 ConversionPatternRewriter &rewriter,
@@ -60,11 +55,11 @@ static void ensureRuntimeImport(Operation *anchor,
   OpBuilder::InsertionGuard guard(rewriter);
   rewriter.setInsertionPointToStart(module.getBody());
   wasmssa::FuncImportOp::create(rewriter, anchor->getLoc(), symName,
-                                kDefaultImportModule, symName, type);
+                                defaultImportModule, symName, type);
 }
 
 WAMIBaseAddressAnalysis::WAMIBaseAddressAnalysis(ModuleOp moduleOp) {
-  uint32_t baseAddress = kFirstDataAddress;
+  uint32_t baseAddress = firstDataAddress;
   moduleOp.walk([&](memref::GlobalOp op) {
     int64_t alignment = op.getAlignment().value_or(1);
     if (alignment > 1)
@@ -77,7 +72,7 @@ WAMIBaseAddressAnalysis::WAMIBaseAddressAnalysis(ModuleOp moduleOp) {
   });
 }
 
-/// Returns the value of \p index if it is an integer arith.constant, possibly
+/// Returns the value of `index` if it is an integer arith.constant, possibly
 /// behind an unrealized_conversion_cast: applyPartialConversion does not
 /// materialize converted constants, so type-converted constant indices appear
 /// as unrealized_conversion_cast(arith.constant).
@@ -90,8 +85,8 @@ static std::optional<int64_t> getConstantIndexValue(Value index) {
   return std::nullopt;
 }
 
-/// Computes the i32 linear-memory address of the element of \p memRefType at
-/// \p indices:
+/// Computes the i32 linear-memory address of the element of `memRefType` at
+/// `indices`:
 ///   base + offset * elementSize + sum(indices[i] * strides[i] * elementSize)
 ///
 /// Address arithmetic uses arith ops (not wasmssa ops) so that MLIR's
@@ -104,10 +99,10 @@ computeElementAddress(Operation *op, Value base, MemRefType memRefType,
   int64_t offset;
   if (failed(memRefType.getStridesAndOffset(strides, offset)))
     return rewriter.notifyMatchFailure(
-        op, "Cannot compute strides and offset for the given MemRefType.");
+        op, "cannot compute strides and offset for the given MemRefType");
   if (ShapedType::isDynamic(offset))
     return rewriter.notifyMatchFailure(
-        op, "Cannot handle dynamic offset in the MemRefType.");
+        op, "cannot handle dynamic offset in the MemRefType");
 
   Type elementType = memRefType.getElementType();
   Value address = base;
@@ -121,7 +116,7 @@ computeElementAddress(Operation *op, Value base, MemRefType memRefType,
   for (auto [index, stride] : llvm::zip_equal(indices, strides)) {
     if (ShapedType::isDynamic(stride))
       return rewriter.notifyMatchFailure(
-          op, "Cannot handle dynamic strides in the MemRefType.");
+          op, "cannot handle dynamic strides in the MemRefType");
 
     int64_t byteStride = stride * elementSizeInBytes(elementType);
     Value byteStrideConst = arith::ConstantOp::create(
@@ -244,7 +239,7 @@ struct AllocLikeOpLowering : public OpConversionPattern<AllocLikeOp> {
     std::optional<int64_t> size =
         staticSizeInBytes(op.getType(), adaptor.getAlignment().value_or(1));
     if (!size)
-      return rewriter.notifyMatchFailure(op, "Cannot compute memref size");
+      return rewriter.notifyMatchFailure(op, "cannot compute memref size");
 
     Value sizeConst = wasmssa::ConstOp::create(
         rewriter, op.getLoc(), rewriter.getI32IntegerAttr(*size));

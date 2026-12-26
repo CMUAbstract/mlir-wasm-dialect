@@ -5,11 +5,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 //
 //===----------------------------------------------------------------------===//
-//
-// This file declares the type converter for converting MLIR types to
-// WebAssembly-compatible types used by the WasmSSA dialect.
-//
-//===----------------------------------------------------------------------===//
 
 #ifndef LIB_WAMI_WAMITYPECONVERTER_H
 #define LIB_WAMI_WAMITYPECONVERTER_H

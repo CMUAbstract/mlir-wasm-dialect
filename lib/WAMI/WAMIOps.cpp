@@ -5,10 +5,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 //
 //===----------------------------------------------------------------------===//
-//
-// This file implements operations for the WAMI dialect.
-//
-//===----------------------------------------------------------------------===//
 
 #include "WAMI/WAMIOps.h"
 #include "WAMI/WAMIAttrs.h"
@@ -45,7 +41,7 @@ static LogicalResult verifyTypeSequence(StringRef what, TypeRange actual,
   return success();
 }
 
-/// Resolves \p ref to a SymbolOpT and returns the function type it declares.
+/// Resolves `ref` to a SymbolOpT and returns the function type it declares.
 /// The symbol op may not have been verified yet when its user is, so its
 /// attributes are checked here rather than read through generated accessors.
 template <typename SymbolOpT>

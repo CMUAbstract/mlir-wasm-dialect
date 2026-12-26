@@ -5,11 +5,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 //
 //===----------------------------------------------------------------------===//
-//
-// This file implements strength reduction for induction variable multiplies
-// in SCF loops.
-//
-//===----------------------------------------------------------------------===//
 
 #include "StrengthReduceAccumulatorOffsets.h"
 #include "TransformUtils.h"
@@ -24,6 +19,9 @@
 #include "llvm/ADT/STLExtras.h"
 
 namespace mlir::transforms {
+
+#define GEN_PASS_DEF_STRENGTHREDUCE
+#include "Transforms/TransformsPasses.h.inc"
 
 namespace {
 /// A muli or shli of the (possibly cast) IV by a loop-invariant factor.
@@ -537,9 +535,6 @@ static void strengthReduceLoop(IRRewriter &rewriter, scf::ForOp forOp) {
   absorbInvariantIntoAccumulators(rewriter, forOp);
   absorbCommonOffsetIntoBounds(rewriter, forOp);
 }
-
-#define GEN_PASS_DEF_STRENGTHREDUCE
-#include "Transforms/TransformsPasses.h.inc"
 
 namespace {
 struct StrengthReduce final : impl::StrengthReduceBase<StrengthReduce> {

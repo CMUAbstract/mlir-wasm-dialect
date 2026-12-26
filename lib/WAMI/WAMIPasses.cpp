@@ -5,11 +5,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 //
 //===----------------------------------------------------------------------===//
-//
-// This file implements passes for the WAMI dialect and conversion passes
-// to the upstream WasmSSA dialect.
-//
-//===----------------------------------------------------------------------===//
 
 #include "WAMI/WAMIPasses.h"
 #include "ConversionPatterns/WAMIConversionPatterns.h"
@@ -40,8 +35,8 @@ namespace mlir::wami {
 using PopulatePatternsFn =
     function_ref<void(TypeConverter &, RewritePatternSet &)>;
 
-/// Converts every op of \p SourceDialects in \p module with the patterns added
-/// by \p populatePatterns. All other source and target dialects stay legal, so
+/// Converts every op of `SourceDialects` in `module` with the patterns added
+/// by `populatePatterns`. All other source and target dialects stay legal, so
 /// that their ops (which may be cloned or created by patterns) are accepted by
 /// the conversion framework.
 template <typename... SourceDialects>

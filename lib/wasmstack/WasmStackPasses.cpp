@@ -5,11 +5,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 //
 //===----------------------------------------------------------------------===//
-//
-// This file implements the stackification pass that converts WasmSSA+WAMI
-// dialects to the WasmStack dialect using LLVM-style stackification.
-//
-//===----------------------------------------------------------------------===//
 
 #include "wasmstack/WasmStackPasses.h"
 #include "Stackification/LocalAllocator.h"

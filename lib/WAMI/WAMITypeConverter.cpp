@@ -5,11 +5,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 //
 //===----------------------------------------------------------------------===//
-//
-// This file implements the type converter for converting MLIR types to
-// WebAssembly-compatible types used by the WasmSSA dialect.
-//
-//===----------------------------------------------------------------------===//
 
 #include "WAMITypeConverter.h"
 
@@ -25,8 +20,8 @@ static IntegerType wasmIntegerTypeFor(IntegerType type) {
   return IntegerType::get(type.getContext(), type.getWidth() <= 32 ? 32 : 64);
 }
 
-/// Returns true if a local of \p localType holds values whose source type is
-/// \p sourceType, e.g. an i32 local holds an i1 or a memref.
+/// Returns true if a local of `localType` holds values whose source type is
+/// `sourceType`, e.g. an i32 local holds an i1 or a memref.
 ///
 /// The memref case arises in the split pipeline: memref conversion runs before
 /// func conversion and leaves memref->i32 casts. When func conversion later

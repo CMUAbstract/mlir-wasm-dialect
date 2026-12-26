@@ -5,11 +5,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 //
 //===----------------------------------------------------------------------===//
-//
-// This file implements conversion patterns from Math dialect to the upstream
-// WasmSSA dialect.
-//
-//===----------------------------------------------------------------------===//
 
 #include "WAMIConversionPatterns.h"
 

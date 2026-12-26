@@ -23,10 +23,6 @@ namespace mlir::wasmstack {
 /// The SSA values that are stored in locals, in deterministic allocation
 /// order. All other values live on the value stack only.
 class StackificationPlan {
-  /// Disjoint: local-only takes precedence over tee.
-  llvm::SetVector<Value> localValues;
-  llvm::SetVector<Value> teeValues;
-
 public:
   /// Every use of `v` reads its local.
   void requireLocal(Value v) {
@@ -46,6 +42,11 @@ public:
 
   ArrayRef<Value> getLocalOrder() const { return localValues.getArrayRef(); }
   ArrayRef<Value> getTeeOrder() const { return teeValues.getArrayRef(); }
+
+private:
+  /// Disjoint: local-only takes precedence over tee.
+  llvm::SetVector<Value> localValues;
+  llvm::SetVector<Value> teeValues;
 };
 
 } // namespace mlir::wasmstack

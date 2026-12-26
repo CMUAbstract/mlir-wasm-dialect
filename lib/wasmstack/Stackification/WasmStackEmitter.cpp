@@ -5,10 +5,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 //
 //===----------------------------------------------------------------------===//
-//
-// Emits WasmStack operations from stackified WasmSSA/WAMI operations.
-//
-//===----------------------------------------------------------------------===//
 
 #include "WasmStackEmitter.h"
 #include "LoweringUtils.h"

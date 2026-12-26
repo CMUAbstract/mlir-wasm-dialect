@@ -5,10 +5,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 //
 //===----------------------------------------------------------------------===//
-//
-// This file implements loop unrolling for SCF for loops.
-//
-//===----------------------------------------------------------------------===//
 
 #include "Transforms/TransformsPasses.h"
 

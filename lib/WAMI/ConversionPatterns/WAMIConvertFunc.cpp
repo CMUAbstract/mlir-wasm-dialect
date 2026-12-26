@@ -5,11 +5,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 //
 //===----------------------------------------------------------------------===//
-//
-// This file implements conversion patterns from Func dialect to the upstream
-// WasmSSA dialect.
-//
-//===----------------------------------------------------------------------===//
 
 #include "WAMIConversionPatterns.h"
 #include "WAMIConversionUtils.h"
@@ -19,16 +14,16 @@
 
 namespace mlir::wami {
 
-static constexpr StringLiteral kImportModuleAttr = "wasm.import_module";
-static constexpr StringLiteral kImportNameAttr = "wasm.import_name";
+static constexpr StringLiteral importModuleAttr = "wasm.import_module";
+static constexpr StringLiteral importNameAttr = "wasm.import_name";
 
 static void createFuncImport(func::FuncOp op, FunctionType type,
                              ConversionPatternRewriter &rewriter) {
-  StringRef moduleName = kDefaultImportModule;
+  StringRef moduleName = defaultImportModule;
   StringRef importName = op.getName();
-  if (auto moduleAttr = op->getAttrOfType<StringAttr>(kImportModuleAttr))
+  if (auto moduleAttr = op->getAttrOfType<StringAttr>(importModuleAttr))
     moduleName = moduleAttr.getValue();
-  if (auto importAttr = op->getAttrOfType<StringAttr>(kImportNameAttr))
+  if (auto importAttr = op->getAttrOfType<StringAttr>(importNameAttr))
     importName = importAttr.getValue();
 
   wasmssa::FuncImportOp::create(rewriter, op.getLoc(), op.getName(), moduleName,

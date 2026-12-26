@@ -5,11 +5,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 //
 //===----------------------------------------------------------------------===//
-//
-// This file implements conversion patterns from SCF dialect to the upstream
-// WasmSSA dialect.
-//
-//===----------------------------------------------------------------------===//
 
 #include "WAMIConversionPatterns.h"
 #include "WAMIConversionUtils.h"
@@ -30,7 +25,7 @@ static bool hasPositiveTripCount(scf::ForOp forOp) {
 }
 
 /// Splits the insertion block at the insertion point and returns the
-/// continuation block, which takes \p resultTypes as arguments. The insertion
+/// continuation block, which takes `resultTypes` as arguments. The insertion
 /// point is left at the end of the original block.
 static Block *splitBlockForResults(ConversionPatternRewriter &rewriter,
                                    ArrayRef<Type> resultTypes, Location loc) {
@@ -43,8 +38,8 @@ static Block *splitBlockForResults(ConversionPatternRewriter &rewriter,
   return continuation;
 }
 
-/// Moves the body of \p source, which ends in scf.yield, to the end of the
-/// insertion block and returns the yielded values normalized to \p types.
+/// Moves the body of `source`, which ends in scf.yield, to the end of the
+/// insertion block and returns the yielded values normalized to `types`.
 static SmallVector<Value>
 moveBodyAndNormalizeYielded(Block *source, ArrayRef<Type> types, Location loc,
                             ConversionPatternRewriter &rewriter) {
@@ -59,10 +54,10 @@ moveBodyAndNormalizeYielded(Block *source, ArrayRef<Type> types, Location loc,
 }
 
 /// Creates `block(inits) { loop { ... } }` at the insertion point, with the
-/// block's results going to \p successor, and leaves the insertion point in the
+/// block's results going to `successor`, and leaves the insertion point in the
 /// loop body. The loop is only ever left through a branch, so the block it
 /// would fall through to is unreachable; that block returns the block arguments
-/// after the first \p numNonResultArgs.
+/// after the first `numNonResultArgs`.
 static wasmssa::LoopOp createLoopInBlock(ConversionPatternRewriter &rewriter,
                                          Location loc, ValueRange inits,
                                          Block *successor,
@@ -205,7 +200,7 @@ private:
   };
 
   /// Builds `block @exit { loop @loop { <body>; br_if @loop; br @exit } }` at
-  /// the insertion point. The loop results go to \p successor.
+  /// the insertion point. The loop results go to `successor`.
   void buildTailControlledLoop(scf::ForOp op, const LoopOperands &loop,
                                Block *successor,
                                ConversionPatternRewriter &rewriter) const {

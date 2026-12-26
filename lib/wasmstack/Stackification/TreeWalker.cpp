@@ -5,10 +5,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 //
 //===----------------------------------------------------------------------===//
-//
-// LLVM-style stackification by building expression trees.
-//
-//===----------------------------------------------------------------------===//
 
 #include "TreeWalker.h"
 #include "WAMI/WAMIOps.h"

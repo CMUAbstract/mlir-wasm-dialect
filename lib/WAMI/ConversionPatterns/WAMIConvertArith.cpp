@@ -5,11 +5,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 //
 //===----------------------------------------------------------------------===//
-//
-// This file implements conversion patterns from Arith dialect to the upstream
-// WasmSSA dialect.
-//
-//===----------------------------------------------------------------------===//
 
 #include "WAMIConversionPatterns.h"
 #include "WAMIConversionUtils.h"
@@ -29,9 +24,9 @@ static LogicalResult replaceWithCmp(ArithCmpOp op,
   return success();
 }
 
-static constexpr char kUnsupportedExtension[] = "unsupported extension";
-static constexpr char kUnsupportedTruncation[] = "unsupported truncation";
-static constexpr char kUnsupportedIndexCast[] = "unsupported index cast";
+static constexpr char unsupportedExtension[] = "unsupported extension";
+static constexpr char unsupportedTruncation[] = "unsupported truncation";
+static constexpr char unsupportedIndexCast[] = "unsupported index cast";
 
 namespace {
 
@@ -267,7 +262,7 @@ enum class Widening { None, Signed, Unsigned };
 
 /// Lowers an integer cast whose operand and result are each i32 or i64 after
 /// type conversion: a cast between equal types forwards its operand, i32 to
-/// i64 extends according to \p widening, and i64 to i32 wraps if \p allowWrap.
+/// i64 extends according to `widening`, and i64 to i32 wraps if `allowWrap`.
 template <typename SrcOp, Widening widening, bool allowWrap,
           const char *unsupportedMessage>
 struct IntWidthCastOpLowering : public OpConversionPattern<SrcOp> {
@@ -298,19 +293,19 @@ struct IntWidthCastOpLowering : public OpConversionPattern<SrcOp> {
 };
 using ExtUIOpLowering =
     IntWidthCastOpLowering<arith::ExtUIOp, Widening::Unsigned,
-                           /*allowWrap=*/false, kUnsupportedExtension>;
+                           /*allowWrap=*/false, unsupportedExtension>;
 using ExtSIOpLowering =
     IntWidthCastOpLowering<arith::ExtSIOp, Widening::Signed,
-                           /*allowWrap=*/false, kUnsupportedExtension>;
+                           /*allowWrap=*/false, unsupportedExtension>;
 using TruncIOpLowering =
     IntWidthCastOpLowering<arith::TruncIOp, Widening::None, /*allowWrap=*/true,
-                           kUnsupportedTruncation>;
+                           unsupportedTruncation>;
 using IndexCastOpLowering =
     IntWidthCastOpLowering<arith::IndexCastOp, Widening::Signed,
-                           /*allowWrap=*/true, kUnsupportedIndexCast>;
+                           /*allowWrap=*/true, unsupportedIndexCast>;
 using IndexCastUIOpLowering =
     IntWidthCastOpLowering<arith::IndexCastUIOp, Widening::Unsigned,
-                           /*allowWrap=*/true, kUnsupportedIndexCast>;
+                           /*allowWrap=*/true, unsupportedIndexCast>;
 
 struct ExtFOpLowering : public OpConversionPattern<arith::ExtFOp> {
   using OpConversionPattern<arith::ExtFOp>::OpConversionPattern;

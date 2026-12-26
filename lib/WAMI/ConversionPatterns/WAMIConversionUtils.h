@@ -5,10 +5,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 //
 //===----------------------------------------------------------------------===//
-//
-// This file declares shared helper utilities for WAMI conversion patterns.
-//
-//===----------------------------------------------------------------------===//
 
 #ifndef LIB_WAMI_CONVERSIONPATTERNS_WAMICONVERSIONUTILS_H
 #define LIB_WAMI_CONVERSIONPATTERNS_WAMICONVERSIONUTILS_H
@@ -18,7 +14,7 @@
 namespace mlir::wami {
 
 /// The module that functions are imported from unless specified otherwise.
-inline constexpr StringLiteral kDefaultImportModule = "env";
+inline constexpr StringLiteral defaultImportModule = "env";
 
 /// Returns the value of `v` if it is an integer arith.constant, and a null
 /// attribute otherwise.
@@ -26,7 +22,7 @@ IntegerAttr getArithConstantIntegerAttr(Value v);
 Value ensureI32Condition(Value cond, Location loc,
                          ConversionPatternRewriter &rewriter);
 
-/// Converts a single value to \p targetType at conversion boundaries.
+/// Converts a single value to `targetType` at conversion boundaries.
 Value normalizeToType(Value input, Type targetType, Location loc,
                       ConversionPatternRewriter &rewriter);
 
