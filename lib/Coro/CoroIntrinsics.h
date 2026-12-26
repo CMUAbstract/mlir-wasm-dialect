@@ -56,9 +56,6 @@ std::optional<StringRef> getCoroImplKind(StringRef symName);
 
 std::string buildImplSymbolForKind(StringRef kind);
 
-/// Replaces every character of `raw` outside [A-Za-z0-9_] with '_'.
-std::string sanitizeSymbolPiece(StringRef raw);
-
 } // namespace mlir::coro
 
 #endif // LIB_CORO_COROINTRINSICS_H
