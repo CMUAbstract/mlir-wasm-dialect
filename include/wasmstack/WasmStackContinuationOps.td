@@ -181,7 +181,9 @@ def WasmStack_BarrierOp : WasmStack_Op<"barrier"> {
 def WasmStack_SwitchOp : WasmStack_Op<"switch"> {
   let summary = "Switch to another continuation";
   let description = [{
-    Direct switch to another continuation, suspending the current one.
+    Direct switch to another continuation, suspending the current one. The
+    target receives the current continuation as its last argument; the values
+    the current continuation is resumed with are pushed onto the stack.
     More efficient than suspend+resume for symmetric coroutines.
     This operation is kept for compatibility; prefer resume_throw + barrier
     in new IR.
