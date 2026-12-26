@@ -19,6 +19,18 @@ cir.func private @half_precision_in_a_record(!rec_H)
 
 // -----
 
+!void = !cir.void
+module attributes {dlti.dl_spec = #dlti.dl_spec<!cir.ptr<!cir.void> = #cir.ptr_spec<size = 32, abi = 32, preferred = 32, index = 32>>} {
+cir.func @va_start_without_variadic_arguments(%ap: !cir.ptr<!cir.ptr<!void>>) {
+// expected-error@+2 {{convert-cir-to-core: unsupported va_start in a function without variadic arguments}}
+// expected-error@+1 {{failed to legalize operation 'cir.va_start'}}
+  cir.va_start %ap : !cir.ptr<!cir.ptr<!void>>
+  cir.return
+}
+}
+
+// -----
+
 !s129i = !cir.int<s, 129>
 module attributes {dlti.dl_spec = #dlti.dl_spec<!cir.ptr<!cir.void> = #cir.ptr_spec<size = 32, abi = 32, preferred = 32, index = 32>>} {
 cir.func @integer_wider_than_128_bits(%p: !cir.ptr<!s129i>) {

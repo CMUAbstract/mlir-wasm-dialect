@@ -16,6 +16,7 @@ add_mlir_library(
   ConversionPatterns/CIRConvertFunc.cpp
   ConversionPatterns/CIRConvertGlobals.cpp
   ConversionPatterns/CIRConvertMemory.cpp
+  ConversionPatterns/CIRConvertVarArgs.cpp
   ConversionSupport/ConversionUtils.cpp
   ConversionSupport/LibraryCalls.cpp
   ConversionSupport/MemoryAccess.cpp
