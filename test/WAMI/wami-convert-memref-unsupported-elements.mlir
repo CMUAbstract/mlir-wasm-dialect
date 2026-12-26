@@ -27,3 +27,8 @@ memref.global @next : memref<4xi32> = dense<[1, 2, 3, 4]>
 
 // expected-error @+1 {{failed to legalize operation 'memref.global'}}
 memref.global "private" @defined_elsewhere : memref<4xi32>
+
+// -----
+
+// expected-error @+1 {{failed to legalize operation 'memref.global'}}
+memref.global @index_beyond_32_bits : memref<2xindex> = dense<[4294967296, 5]>
