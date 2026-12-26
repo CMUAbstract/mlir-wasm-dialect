@@ -165,4 +165,19 @@ def ReassociateAdditions : Pass<"reassociate-additions", "ModuleOp"> {
   ];
 }
 
+def UbPoisonToZero : Pass<"ub-poison-to-zero", "ModuleOp"> {
+  let summary = "Replace ub.poison by a zero constant of its type";
+  let description = [{
+    Replaces every ub.poison of integer, index or floating-point type by an
+    arith.constant zero of the same type. Any value is a valid refinement of
+    poison, so this is always sound; it frees later legalization passes and
+    backends from having to model poison. Poison of any other type is an error.
+
+    Run it after the canonicalization that follows lift-cf-to-scf: until then
+    poison is what lets canonicalize drop the dead values the lift threads
+    through region results.
+  }];
+  let dependentDialects = ["arith::ArithDialect"];
+}
+
 #endif // TRANSFORMS_PASSES
