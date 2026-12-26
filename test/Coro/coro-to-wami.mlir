@@ -21,11 +21,7 @@ module {
         : (i64, i32) -> (i64, i1, i32)
     %done = func.call @coro.is_done.generator(%h1) : (i64) -> i1
     func.call @coro.cancel.generator(%h1) : (i64) -> ()
-    %x1 = arith.constant 21 : i32
-    %h2, %d1, %r1 = func.call @coro.resume.generator(%h1, %x1)
-        : (i64, i32) -> (i64, i1, i32)
-    %sum = arith.addi %r0, %r1 : i32
-    return %sum : i32
+    return %r0 : i32
   }
 }
 
@@ -52,7 +48,6 @@ module {
 // CHECK: wasmssa.global_set @coro_slot_1_cont
 // CHECK: %[[CONT:.*]] = wasmssa.call @coro.rt.cont.generator
 // CHECK-NEXT: wasmssa.call @coro.rt.resume.generator(%[[CONT]],
-// CHECK: wasmssa.call @coro.rt.resume.generator
 // CHECK-NOT: wasmssa.call @coro.spawn.generator
 // CHECK-NOT: wasmssa.call @coro.resume.generator
 // CHECK-NOT: wasmssa.call @coro.is_done.generator

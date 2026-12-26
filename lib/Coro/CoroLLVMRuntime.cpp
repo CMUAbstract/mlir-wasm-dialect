@@ -241,34 +241,20 @@ static void buildResumeHelperBody(LLVM::LLVMFuncOp helper,
   Block *entry = helper.addEntryBlock(b);
   Block *trapBlock = &body.emplaceBlock();
   Block *checkMagicBlock = &body.emplaceBlock();
-  Block *runBlock = &body.emplaceBlock();
+  Block *checkFinishedBlock = &body.emplaceBlock();
   Block *startBlock = &body.emplaceBlock();
   Block *firstStartBlock = &body.emplaceBlock();
   Block *resumeExistingBlock = &body.emplaceBlock();
   Block *collectBlock = &body.emplaceBlock();
-  Block *doneFastBlock = &body.emplaceBlock();
 
-  Value handle = entry->getArgument(0);
   auto resumeArgs = entry->getArguments().drop_front();
   ValidatedHandle validated = emitHandleValidation(
-      entry, trapBlock, checkMagicBlock, runBlock, loc, info);
+      entry, trapBlock, checkMagicBlock, checkFinishedBlock, loc, info);
   const RuntimeObjectRef &rt = validated.rt;
-  auto emitReturnPayloads = [&](Value done) {
-    SmallVector<Value> resumeResults{handle, done};
-    llvm::append_range(resumeResults, rt.loadFields(b, loc, info.payloadsBase,
-                                                    info.payloadTypes.size()));
-    LLVM::ReturnOp::create(
-        b, loc,
-        packLLVMValues(b, loc, helper.getFunctionType().getReturnType(),
-                       resumeResults));
-  };
 
-  b.setInsertionPointToStart(runBlock);
-  Value doneBeforeResume = rt.load(b, loc, DoneField);
-  LLVM::CondBrOp::create(b, loc, doneBeforeResume, doneFastBlock, startBlock);
-
-  b.setInsertionPointToStart(doneFastBlock);
-  emitReturnPayloads(doneBeforeResume);
+  b.setInsertionPointToStart(checkFinishedBlock);
+  Value isFinished = rt.load(b, loc, DoneField);
+  LLVM::CondBrOp::create(b, loc, isFinished, trapBlock, startBlock);
 
   b.setInsertionPointToStart(startBlock);
   rt.storeFields(b, loc, info.resumeArgsBase, resumeArgs);
@@ -291,7 +277,14 @@ static void buildResumeHelperBody(LLVM::LLVMFuncOp helper,
   LLVM::BrOp::create(b, loc, collectBlock);
 
   b.setInsertionPointToStart(collectBlock);
-  emitReturnPayloads(rt.load(b, loc, DoneField));
+  SmallVector<Value> resumeResults{entry->getArgument(0),
+                                   rt.load(b, loc, DoneField)};
+  llvm::append_range(resumeResults, rt.loadFields(b, loc, info.payloadsBase,
+                                                  info.payloadTypes.size()));
+  LLVM::ReturnOp::create(
+      b, loc,
+      packLLVMValues(b, loc, helper.getFunctionType().getReturnType(),
+                     resumeResults));
 
   appendTrapBlock(trapBlock, decls, loc);
 }

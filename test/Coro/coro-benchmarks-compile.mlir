@@ -27,10 +27,13 @@ module {
   func.func private @coro.spawn.multiresume() -> i64
   func.func private @coro.resume.multiresume(%h: i64, %x: i32)
       -> (i64, i1, i32)
+  func.func private @coro.yield.multiresume(%v: i32) -> i32
 
   func.func @coro.impl.multiresume(%x: i32) -> i32 {
     %c2 = arith.constant 2 : i32
-    %r = arith.muli %x, %c2 : i32
+    %v = arith.muli %x, %c2 : i32
+    %y = func.call @coro.yield.multiresume(%v) : (i32) -> i32
+    %r = arith.muli %y, %c2 : i32
     return %r : i32
   }
 

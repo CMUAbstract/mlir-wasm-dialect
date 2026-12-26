@@ -61,6 +61,8 @@ def CoroToWAMI : Pass<"coro-to-wami", "ModuleOp"> {
     A call site that spawns again returns the same handle and replaces its
     previous coroutine, even a suspended one. Programs that keep several
     coroutines alive at once must spawn each of them from its own call site.
+
+    Resuming a finished coroutine, one that returned or was canceled, traps.
   }];
   let dependentDialects = [
     "wasmssa::WasmSSADialect",
@@ -77,6 +79,8 @@ def CoroToLLVM : Pass<"coro-to-llvm", "ModuleOp"> {
     - persistent per-instance runtime object state
     - coroutine suspend/resume via llvm.coro.* intrinsics
     - deterministic invalid-handle trap paths
+
+    Resuming a finished coroutine, one that returned or was canceled, traps.
   }];
   let dependentDialects = [
     "LLVM::LLVMDialect"
