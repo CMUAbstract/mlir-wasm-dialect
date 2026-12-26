@@ -11,6 +11,7 @@ add_mlir_library(
   ConversionPatterns/CIRConvertArithmetic.cpp
   ConversionPatterns/CIRConvertCalls.cpp
   ConversionPatterns/CIRConvertCasts.cpp
+  ConversionPatterns/CIRConvertComplex.cpp
   ConversionPatterns/CIRConvertConstants.cpp
   ConversionPatterns/CIRConvertControlFlow.cpp
   ConversionPatterns/CIRConvertFunc.cpp
