@@ -113,6 +113,8 @@ enum : uint8_t {
   Loop = 0x03,
   If = 0x04,
   Else = 0x05,
+  Try = 0x06,
+  Catch = 0x07,
   End = 0x0B,
   Br = 0x0C,
   BrIf = 0x0D,

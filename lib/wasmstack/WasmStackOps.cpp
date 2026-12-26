@@ -188,6 +188,8 @@ static std::optional<StringRef> getDefinedLabel(Operation *op) {
     return loop.getLabel();
   if (auto ifOp = dyn_cast<IfOp>(op))
     return ifOp.getLabel();
+  if (auto tryOp = dyn_cast<TryOp>(op))
+    return tryOp.getLabel();
   return std::nullopt;
 }
 
@@ -198,7 +200,7 @@ static LogicalResult verifyBranchTarget(Operation *op, StringRef targetName) {
       return success();
 
   return op->emitOpError("branch target '")
-         << targetName << "' not found in enclosing block/loop/if";
+         << targetName << "' not found in enclosing block/loop/if/try";
 }
 
 static constexpr StringLiteral contTypeAttrName = "cont_type";

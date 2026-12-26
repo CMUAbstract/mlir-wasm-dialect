@@ -79,7 +79,7 @@ private:
   const IndexSpace &indexSpace;
   RelocationTracker *tracker;
 
-  /// Labels of the enclosing blocks, loops and ifs, innermost last. An
+  /// Labels of the enclosing blocks, loops, ifs and trys, innermost last. An
   /// unlabeled if also counts toward the depth of outer labels.
   SmallVector<std::optional<StringRef>> labelStack;
 };
@@ -494,6 +494,20 @@ OpcodeEmitter::tryEmitControlFlowOp(Operation *op) {
     }
     writer.writeByte(wc::Opcode::End);
     return success();
+  }
+
+  if (auto tryOp = dyn_cast<TryOp>(op)) {
+    auto noParamTypes = ArrayAttr::get(op->getContext(), {});
+    if (failed(emitBlockHeader(op, wc::Opcode::Try, noParamTypes,
+                               tryOp.getResultTypes())))
+      return failure();
+    ScopedLabel label(*this, tryOp.getLabel());
+    if (failed(emitOps(tryOp.getBody().front())))
+      return failure();
+    writer.writeByte(wc::Opcode::Catch);
+    if (failed(emitTagIndex(op, tryOp.getTagAttr())))
+      return failure();
+    return emitExpression(tryOp.getHandler().front());
   }
 
   if (auto brOp = dyn_cast<BrOp>(op)) {
