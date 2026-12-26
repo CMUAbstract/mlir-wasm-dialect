@@ -652,10 +652,8 @@ void WasmStackEmitter::emitLoad(wami::LoadOp loadOp) {
     createMemoryAccess<I64LoadOp>(loc, type);
   else if (type.isF32())
     createMemoryAccess<F32LoadOp>(loc, type);
-  else if (type.isF64())
-    createMemoryAccess<F64LoadOp>(loc, type);
   else
-    return fail(loadOp, "unsupported load of type " + debugString(type));
+    createMemoryAccess<F64LoadOp>(loc, type);
   materializeResult(loc, result);
 }
 
@@ -673,10 +671,8 @@ void WasmStackEmitter::emitStore(wami::StoreOp storeOp) {
     createMemoryAccess<I64StoreOp>(loc, type);
   else if (type.isF32())
     createMemoryAccess<F32StoreOp>(loc, type);
-  else if (type.isF64())
-    createMemoryAccess<F64StoreOp>(loc, type);
   else
-    fail(storeOp, "unsupported store of type " + debugString(type));
+    createMemoryAccess<F64StoreOp>(loc, type);
 }
 
 void WasmStackEmitter::emitGlobalGet(wasmssa::GlobalGetOp globalGetOp) {
