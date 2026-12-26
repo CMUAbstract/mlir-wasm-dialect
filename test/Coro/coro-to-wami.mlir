@@ -43,7 +43,8 @@ module {
 // CHECK: wami.ref.func @coro.impl.generator
 // CHECK: wami.cont.new
 // CHECK: wasmssa.global_set @coro_slot_generator_1_cont
-// CHECK: wasmssa.call @coro.rt.resume.generator
+// CHECK: wasmssa.global_get @coro_slot_generator_1_cont
+// CHECK-NEXT: wasmssa.call @coro.rt.resume.generator
 // CHECK: wasmssa.call @coro.rt.resume.generator
 // CHECK-NOT: wasmssa.call @coro.spawn.generator
 // CHECK-NOT: wasmssa.call @coro.resume.generator
