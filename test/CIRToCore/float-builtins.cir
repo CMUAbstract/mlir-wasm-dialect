@@ -1,0 +1,453 @@
+// RUN: wasm-opt %s --convert-cir-to-core | FileCheck %s
+
+!s32i = !cir.int<s, 32>
+!s64i = !cir.int<s, 64>
+!f128 = !cir.long_double<!cir.f128>
+
+module attributes {dlti.dl_spec = #dlti.dl_spec<!cir.ptr<!cir.void> = #cir.ptr_spec<size = 32, abi = 32, preferred = 32, index = 32>>} {
+
+// CHECK-LABEL: func.func @unary_functions(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: i32) {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[ARG0]] : i32)
+// CHECK-NEXT:    [[BB1]]([[V0:%[^ ,:)]+]]: i32):
+// CHECK-NEXT:    [[V1:%[^ ,:)]+]] = wami.load [[V0]] : f64
+// CHECK-NEXT:    [[V2:%[^ ,:)]+]] = math.absf [[V1]] : f64
+// CHECK-NEXT:    [[V3:%[^ ,:)]+]] = math.sqrt [[V2]] : f64
+// CHECK-NEXT:    [[V4:%[^ ,:)]+]] = math.ceil [[V3]] : f64
+// CHECK-NEXT:    [[V5:%[^ ,:)]+]] = math.floor [[V4]] : f64
+// CHECK-NEXT:    [[V6:%[^ ,:)]+]] = math.trunc [[V5]] : f64
+// CHECK-NEXT:    [[V7:%[^ ,:)]+]] = math.round [[V6]] : f64
+// CHECK-NEXT:    [[V8:%[^ ,:)]+]] = math.roundeven [[V7]] : f64
+// CHECK-NEXT:    [[V9:%[^ ,:)]+]] = math.roundeven [[V8]] : f64
+// CHECK-NEXT:    [[V10:%[^ ,:)]+]] = math.roundeven [[V9]] : f64
+// CHECK-NEXT:    [[V11:%[^ ,:)]+]] = math.sin [[V10]] : f64
+// CHECK-NEXT:    [[V12:%[^ ,:)]+]] = math.cos [[V11]] : f64
+// CHECK-NEXT:    [[V13:%[^ ,:)]+]] = math.tan [[V12]] : f64
+// CHECK-NEXT:    [[V14:%[^ ,:)]+]] = math.asin [[V13]] : f64
+// CHECK-NEXT:    [[V15:%[^ ,:)]+]] = math.acos [[V14]] : f64
+// CHECK-NEXT:    [[V16:%[^ ,:)]+]] = math.atan [[V15]] : f64
+// CHECK-NEXT:    [[V17:%[^ ,:)]+]] = math.sinh [[V16]] : f64
+// CHECK-NEXT:    [[V18:%[^ ,:)]+]] = math.cosh [[V17]] : f64
+// CHECK-NEXT:    [[V19:%[^ ,:)]+]] = math.tanh [[V18]] : f64
+// CHECK-NEXT:    [[V20:%[^ ,:)]+]] = math.exp [[V19]] : f64
+// CHECK-NEXT:    [[V21:%[^ ,:)]+]] = math.exp2 [[V20]] : f64
+// CHECK-NEXT:    [[V22:%[^ ,:)]+]] = math.log [[V21]] : f64
+// CHECK-NEXT:    [[V23:%[^ ,:)]+]] = math.log2 [[V22]] : f64
+// CHECK-NEXT:    [[V24:%[^ ,:)]+]] = math.log10 [[V23]] : f64
+// CHECK-NEXT:    wami.store [[V0]], [[V24]] : f64
+// CHECK-NEXT:    return
+// CHECK-NEXT:  }
+cir.func @unary_functions(%p: !cir.ptr<!cir.double>) {
+  %x0 = cir.load %p : !cir.ptr<!cir.double>, !cir.double
+  %x1 = cir.fabs %x0 : !cir.double
+  %x2 = cir.sqrt %x1 : !cir.double
+  %x3 = cir.ceil %x2 : !cir.double
+  %x4 = cir.floor %x3 : !cir.double
+  %x5 = cir.trunc %x4 : !cir.double
+  %x6 = cir.round %x5 : !cir.double
+  %x7 = cir.rint %x6 : !cir.double
+  %x8 = cir.nearbyint %x7 : !cir.double
+  %x9 = cir.roundeven %x8 : !cir.double
+  %x10 = cir.sin %x9 : !cir.double
+  %x11 = cir.cos %x10 : !cir.double
+  %x12 = cir.tan %x11 : !cir.double
+  %x13 = cir.asin %x12 : !cir.double
+  %x14 = cir.acos %x13 : !cir.double
+  %x15 = cir.atan %x14 : !cir.double
+  %x16 = cir.sinh %x15 : !cir.double
+  %x17 = cir.cosh %x16 : !cir.double
+  %x18 = cir.tanh %x17 : !cir.double
+  %x19 = cir.exp %x18 : !cir.double
+  %x20 = cir.exp2 %x19 : !cir.double
+  %x21 = cir.log %x20 : !cir.double
+  %x22 = cir.log2 %x21 : !cir.double
+  %x23 = cir.log10 %x22 : !cir.double
+  cir.store %x23, %p : !cir.double, !cir.ptr<!cir.double>
+  cir.return
+}
+
+// CHECK-LABEL: func.func @binary_functions(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: f32, [[ARG1:%[^ ,:)]+]]: f32) -> f32 {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[ARG0]], [[ARG1]] : f32, f32)
+// CHECK-NEXT:    [[BB1]]([[V0:%[^ ,:)]+]]: f32, [[V1:%[^ ,:)]+]]: f32):
+// CHECK-NEXT:    [[V2:%[^ ,:)]+]] = math.copysign [[V0]], [[V1]] : f32
+// CHECK-NEXT:    [[V3:%[^ ,:)]+]] = math.powf [[V2]], [[V1]] : f32
+// CHECK-NEXT:    [[V4:%[^ ,:)]+]] = math.atan2 [[V3]], [[V1]] : f32
+// CHECK-NEXT:    [[V5:%[^ ,:)]+]] = arith.remf [[V4]], [[V1]] : f32
+// CHECK-NEXT:    [[V6:%[^ ,:)]+]] = arith.maxnumf [[V5]], [[V1]] : f32
+// CHECK-NEXT:    [[V7:%[^ ,:)]+]] = arith.minnumf [[V6]], [[V1]] : f32
+// CHECK-NEXT:    [[V8:%[^ ,:)]+]] = arith.maximumf [[V7]], [[V1]] : f32
+// CHECK-NEXT:    [[V9:%[^ ,:)]+]] = arith.minimumf [[V8]], [[V1]] : f32
+// CHECK-NEXT:    [[V10:%[^ ,:)]+]] = math.fma [[V9]], [[V1]], [[V0]] : f32
+// CHECK-NEXT:    return [[V10]] : f32
+// CHECK-NEXT:  }
+cir.func @binary_functions(%x0: !cir.float, %y: !cir.float) -> !cir.float {
+  %x1 = cir.copysign %x0, %y : !cir.float
+  %x2 = cir.pow %x1, %y : !cir.float
+  %x3 = cir.atan2 %x2, %y : !cir.float
+  %x4 = cir.fmod %x3, %y : !cir.float
+  %x5 = cir.fmaxnum %x4, %y : !cir.float
+  %x6 = cir.fminnum %x5, %y : !cir.float
+  %x7 = cir.fmaximum %x6, %y : !cir.float
+  %x8 = cir.fminimum %x7, %y : !cir.float
+  %r = cir.fma %x8, %y, %x0 : !cir.float
+  cir.return %r : !cir.float
+}
+
+// CHECK-LABEL: func.func @long_double_math(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: i32) {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[ARG0]] : i32)
+// CHECK-NEXT:    [[BB1]]([[V0:%[^ ,:)]+]]: i32):
+// CHECK-NEXT:    [[V1:%[^ ,:)]+]] = wami.scalar_load [[V0]] : f128
+// CHECK-NEXT:    [[V2:%[^ ,:)]+]] = math.sin [[V1]] : f128
+// CHECK-NEXT:    [[V3:%[^ ,:)]+]] = arith.maxnumf [[V2]], [[V1]] : f128
+// CHECK-NEXT:    wami.scalar_store [[V0]], [[V3]] : f128
+// CHECK-NEXT:    return
+// CHECK-NEXT:  }
+cir.func @long_double_math(%p: !cir.ptr<!f128>) {
+  %x = cir.load %p : !cir.ptr<!f128>, !f128
+  %0 = cir.sin %x : !f128
+  %1 = cir.fmaxnum %0, %x : !f128
+  cir.store %1, %p : !f128, !cir.ptr<!f128>
+  cir.return
+}
+
+// CHECK-LABEL: func.func @long_double_rounding(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: i32) {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[ARG0]] : i32)
+// CHECK-NEXT:    [[BB1]]([[V0:%[^ ,:)]+]]: i32):
+// CHECK-NEXT:    [[V1:%[^ ,:)]+]] = wami.scalar_load [[V0]] : f128
+// CHECK-NEXT:    [[V2:%[^ ,:)]+]] = wami.alloca size 16 align 16 : i32
+// CHECK-NEXT:    call @rintl([[V2]], [[V1]]) : (i32, f128) -> ()
+// CHECK-NEXT:    [[V3:%[^ ,:)]+]] = wami.scalar_load [[V2]] : f128
+// CHECK-NEXT:    [[V4:%[^ ,:)]+]] = wami.alloca size 16 align 16 : i32
+// CHECK-NEXT:    call @rintl([[V4]], [[V3]]) : (i32, f128) -> ()
+// CHECK-NEXT:    [[V5:%[^ ,:)]+]] = wami.scalar_load [[V4]] : f128
+// CHECK-NEXT:    wami.scalar_store [[V0]], [[V5]] : f128
+// CHECK-NEXT:    return
+// CHECK-NEXT:  }
+cir.func @long_double_rounding(%p: !cir.ptr<!f128>) {
+  %x = cir.load %p : !cir.ptr<!f128>, !f128
+  %0 = cir.rint %x : !f128
+  %1 = cir.roundeven %0 : !f128
+  cir.store %1, %p : !f128, !cir.ptr<!f128>
+  cir.return
+}
+
+// CHECK-LABEL: func.func @library_functions(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: f64, [[ARG1:%[^ ,:)]+]]: i32) -> f64 {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[ARG0]], [[ARG1]] : f64, i32)
+// CHECK-NEXT:    [[BB1]]([[V0:%[^ ,:)]+]]: f64, [[V1:%[^ ,:)]+]]: i32):
+// CHECK-NEXT:    [[V2:%[^ ,:)]+]] = call @exp10([[V0]]) : (f64) -> f64
+// CHECK-NEXT:    [[V3:%[^ ,:)]+]] = call @ldexp([[V2]], [[V1]]) : (f64, i32) -> f64
+// CHECK-NEXT:    return [[V3]] : f64
+// CHECK-NEXT:  }
+cir.func @library_functions(%x: !cir.double, %e: !s32i) -> !cir.double {
+  %0 = cir.exp10 %x : !cir.double
+  %1 = cir.ldexp %0, %e : !cir.double, !s32i
+  cir.return %1 : !cir.double
+}
+
+// CHECK-LABEL: func.func @float_library_function(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: f32) -> f32 {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[ARG0]] : f32)
+// CHECK-NEXT:    [[BB1]]([[V0:%[^ ,:)]+]]: f32):
+// CHECK-NEXT:    [[V1:%[^ ,:)]+]] = call @exp10f([[V0]]) : (f32) -> f32
+// CHECK-NEXT:    return [[V1]] : f32
+// CHECK-NEXT:  }
+cir.func @float_library_function(%x: !cir.float) -> !cir.float {
+  %0 = cir.exp10 %x : !cir.float
+  cir.return %0 : !cir.float
+}
+
+// CHECK-LABEL: func.func @long_double_library_function(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: i32, [[ARG1:%[^ ,:)]+]]: i32) {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[ARG0]], [[ARG1]] : i32, i32)
+// CHECK-NEXT:    [[BB1]]([[V0:%[^ ,:)]+]]: i32, [[V1:%[^ ,:)]+]]: i32):
+// CHECK-NEXT:    [[V2:%[^ ,:)]+]] = wami.scalar_load [[V0]] : f128
+// CHECK-NEXT:    [[V3:%[^ ,:)]+]] = wami.alloca size 16 align 16 : i32
+// CHECK-NEXT:    call @ldexpl([[V3]], [[V2]], [[V1]]) : (i32, f128, i32) -> ()
+// CHECK-NEXT:    [[V4:%[^ ,:)]+]] = wami.scalar_load [[V3]] : f128
+// CHECK-NEXT:    wami.scalar_store [[V0]], [[V4]] : f128
+// CHECK-NEXT:    return
+// CHECK-NEXT:  }
+cir.func @long_double_library_function(%p: !cir.ptr<!f128>, %e: !s32i) {
+  %x = cir.load %p : !cir.ptr<!f128>, !f128
+  %0 = cir.ldexp %x, %e : !f128, !s32i
+  cir.store %0, %p : !f128, !cir.ptr<!f128>
+  cir.return
+}
+
+// CHECK-LABEL: func.func @round_to_integer(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: f64) -> i64 {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[ARG0]] : f64)
+// CHECK-NEXT:    [[BB1]]([[V0:%[^ ,:)]+]]: f64):
+// CHECK-NEXT:    [[V1:%[^ ,:)]+]] = call @lround([[V0]]) : (f64) -> i32
+// CHECK-NEXT:    [[V2:%[^ ,:)]+]] = call @lrint([[V0]]) : (f64) -> i32
+// CHECK-NEXT:    [[V3:%[^ ,:)]+]] = call @llround([[V0]]) : (f64) -> i64
+// CHECK-NEXT:    [[V4:%[^ ,:)]+]] = call @llrint([[V0]]) : (f64) -> i64
+// CHECK-NEXT:    [[V5:%[^ ,:)]+]] = arith.addi [[V3]], [[V4]] : i64
+// CHECK-NEXT:    return [[V5]] : i64
+// CHECK-NEXT:  }
+cir.func @round_to_integer(%x: !cir.double) -> !s64i {
+  %0 = cir.lround %x : !cir.double -> !s32i
+  %1 = cir.lrint %x : !cir.double -> !s32i
+  %2 = cir.llround %x : !cir.double -> !s64i
+  %3 = cir.llrint %x : !cir.double -> !s64i
+  %4 = cir.add %2, %3 : !s64i
+  cir.return %4 : !s64i
+}
+
+// CHECK-LABEL: func.func @split_exponent(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: f64, [[ARG1:%[^ ,:)]+]]: i32) -> f64 {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[ARG0]], [[ARG1]] : f64, i32)
+// CHECK-NEXT:    [[BB1]]([[V0:%[^ ,:)]+]]: f64, [[V1:%[^ ,:)]+]]: i32):
+// CHECK-NEXT:    [[V2:%[^ ,:)]+]] = wami.alloca size 4 align 4 : i32
+// CHECK-NEXT:    [[V3:%[^ ,:)]+]] = call @frexp([[V0]], [[V2]]) : (f64, i32) -> f64
+// CHECK-NEXT:    [[V4:%[^ ,:)]+]] = wami.load [[V2]] : i32
+// CHECK-NEXT:    wami.store [[V1]], [[V4]] : i32
+// CHECK-NEXT:    return [[V3]] : f64
+// CHECK-NEXT:  }
+cir.func @split_exponent(%x: !cir.double, %e: !cir.ptr<!s32i>) -> !cir.double {
+  %fraction, %exponent = cir.frexp %x : !cir.double -> !cir.double, !s32i
+  cir.store %exponent, %e : !s32i, !cir.ptr<!s32i>
+  cir.return %fraction : !cir.double
+}
+
+// CHECK-LABEL: func.func @split_integral_part(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: f32, [[ARG1:%[^ ,:)]+]]: i32) -> f32 {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[ARG0]], [[ARG1]] : f32, i32)
+// CHECK-NEXT:    [[BB1]]([[V0:%[^ ,:)]+]]: f32, [[V1:%[^ ,:)]+]]: i32):
+// CHECK-NEXT:    [[V2:%[^ ,:)]+]] = wami.alloca size 4 align 4 : i32
+// CHECK-NEXT:    [[V3:%[^ ,:)]+]] = call @modff([[V0]], [[V2]]) : (f32, i32) -> f32
+// CHECK-NEXT:    [[V4:%[^ ,:)]+]] = wami.load [[V2]] : f32
+// CHECK-NEXT:    wami.store [[V1]], [[V4]] : f32
+// CHECK-NEXT:    return [[V3]] : f32
+// CHECK-NEXT:  }
+cir.func @split_integral_part(%x: !cir.float, %i: !cir.ptr<!cir.float>) -> !cir.float {
+  %fractional, %integral = cir.modf %x : !cir.float -> !cir.float, !cir.float
+  cir.store %integral, %i : !cir.float, !cir.ptr<!cir.float>
+  cir.return %fractional : !cir.float
+}
+
+// CHECK-LABEL: func.func private @llrintf(
+// CHECK-SAME:    f32) -> i64
+cir.func private @llrintf(!cir.float) -> !s64i
+
+// CHECK-LABEL: func.func @library_function_the_module_declares(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: f32) -> i64 {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[ARG0]] : f32)
+// CHECK-NEXT:    [[BB1]]([[V0:%[^ ,:)]+]]: f32):
+// CHECK-NEXT:    [[V1:%[^ ,:)]+]] = call @llrintf([[V0]]) : (f32) -> i64
+// CHECK-NEXT:    return [[V1]] : i64
+// CHECK-NEXT:  }
+cir.func @library_function_the_module_declares(%x: !cir.float) -> !s64i {
+  %0 = cir.llrint %x : !cir.float -> !s64i
+  cir.return %0 : !s64i
+}
+
+// CHECK-LABEL: func.func @sign_bit(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: f32) -> i32 {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[ARG0]] : f32)
+// CHECK-NEXT:    [[BB1]]([[V0:%[^ ,:)]+]]: f32):
+// CHECK-NEXT:    [[V1:%[^ ,:)]+]] = arith.bitcast [[V0]] : f32 to i32
+// CHECK-NEXT:    [[V2:%[^ ,:)]+]] = arith.constant 0 : i32
+// CHECK-NEXT:    [[V3:%[^ ,:)]+]] = arith.cmpi slt, [[V1]], [[V2]] : i32
+// CHECK-NEXT:    [[V4:%[^ ,:)]+]] = arith.extui [[V3]] : i1 to i32
+// CHECK-NEXT:    return [[V4]] : i32
+// CHECK-NEXT:  }
+cir.func @sign_bit(%x: !cir.float) -> !cir.bool {
+  %0 = cir.signbit %x : !cir.float -> !cir.bool
+  cir.return %0 : !cir.bool
+}
+
+// CHECK-LABEL: func.func @sign_bit_long_double(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: i32) -> i32 {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[ARG0]] : i32)
+// CHECK-NEXT:    [[BB1]]([[V0:%[^ ,:)]+]]: i32):
+// CHECK-NEXT:    [[V1:%[^ ,:)]+]] = wami.scalar_load [[V0]] : f128
+// CHECK-NEXT:    [[V2:%[^ ,:)]+]] = arith.bitcast [[V1]] : f128 to i128
+// CHECK-NEXT:    [[V3:%[^ ,:)]+]] = arith.constant 0 : i128
+// CHECK-NEXT:    [[V4:%[^ ,:)]+]] = arith.cmpi slt, [[V2]], [[V3]] : i128
+// CHECK-NEXT:    [[V5:%[^ ,:)]+]] = arith.extui [[V4]] : i1 to i32
+// CHECK-NEXT:    return [[V5]] : i32
+// CHECK-NEXT:  }
+cir.func @sign_bit_long_double(%p: !cir.ptr<!f128>) -> !cir.bool {
+  %x = cir.load %p : !cir.ptr<!f128>, !f128
+  %0 = cir.signbit %x : !f128 -> !cir.bool
+  cir.return %0 : !cir.bool
+}
+
+// CHECK-LABEL: func.func @is_nan(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: f32) -> i32 {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[ARG0]] : f32)
+// CHECK-NEXT:    [[BB1]]([[V0:%[^ ,:)]+]]: f32):
+// CHECK-NEXT:    [[V1:%[^ ,:)]+]] = arith.bitcast [[V0]] : f32 to i32
+// CHECK-NEXT:    [[V2:%[^ ,:)]+]] = arith.constant 2139095041 : i32
+// CHECK-NEXT:    [[V3:%[^ ,:)]+]] = arith.subi [[V1]], [[V2]] : i32
+// CHECK-NEXT:    [[V4:%[^ ,:)]+]] = arith.constant 8388606 : i32
+// CHECK-NEXT:    [[V5:%[^ ,:)]+]] = arith.cmpi ule, [[V3]], [[V4]] : i32
+// CHECK-NEXT:    [[V6:%[^ ,:)]+]] = arith.constant -8388607 : i32
+// CHECK-NEXT:    [[V7:%[^ ,:)]+]] = arith.subi [[V1]], [[V6]] : i32
+// CHECK-NEXT:    [[V8:%[^ ,:)]+]] = arith.constant 8388606 : i32
+// CHECK-NEXT:    [[V9:%[^ ,:)]+]] = arith.cmpi ule, [[V7]], [[V8]] : i32
+// CHECK-NEXT:    [[V10:%[^ ,:)]+]] = arith.ori [[V5]], [[V9]] : i1
+// CHECK-NEXT:    [[V11:%[^ ,:)]+]] = arith.extui [[V10]] : i1 to i32
+// CHECK-NEXT:    return [[V11]] : i32
+// CHECK-NEXT:  }
+cir.func @is_nan(%x: !cir.float) -> !cir.bool {
+  %0 = cir.is_fp_class %x, fcNan : (!cir.float) -> !cir.bool
+  cir.return %0 : !cir.bool
+}
+
+// CHECK-LABEL: func.func @is_signaling_nan(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: f64) -> i32 {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[ARG0]] : f64)
+// CHECK-NEXT:    [[BB1]]([[V0:%[^ ,:)]+]]: f64):
+// CHECK-NEXT:    [[V1:%[^ ,:)]+]] = arith.bitcast [[V0]] : f64 to i64
+// CHECK-NEXT:    [[V2:%[^ ,:)]+]] = arith.constant 9218868437227405313 : i64
+// CHECK-NEXT:    [[V3:%[^ ,:)]+]] = arith.subi [[V1]], [[V2]] : i64
+// CHECK-NEXT:    [[V4:%[^ ,:)]+]] = arith.constant 2251799813685246 : i64
+// CHECK-NEXT:    [[V5:%[^ ,:)]+]] = arith.cmpi ule, [[V3]], [[V4]] : i64
+// CHECK-NEXT:    [[V6:%[^ ,:)]+]] = arith.constant -4503599627370495 : i64
+// CHECK-NEXT:    [[V7:%[^ ,:)]+]] = arith.subi [[V1]], [[V6]] : i64
+// CHECK-NEXT:    [[V8:%[^ ,:)]+]] = arith.constant 2251799813685246 : i64
+// CHECK-NEXT:    [[V9:%[^ ,:)]+]] = arith.cmpi ule, [[V7]], [[V8]] : i64
+// CHECK-NEXT:    [[V10:%[^ ,:)]+]] = arith.ori [[V5]], [[V9]] : i1
+// CHECK-NEXT:    [[V11:%[^ ,:)]+]] = arith.extui [[V10]] : i1 to i32
+// CHECK-NEXT:    return [[V11]] : i32
+// CHECK-NEXT:  }
+cir.func @is_signaling_nan(%x: !cir.double) -> !cir.bool {
+  %0 = cir.is_fp_class %x, fcSNan : (!cir.double) -> !cir.bool
+  cir.return %0 : !cir.bool
+}
+
+// CHECK-LABEL: func.func @is_infinite(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: f64) -> i32 {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[ARG0]] : f64)
+// CHECK-NEXT:    [[BB1]]([[V0:%[^ ,:)]+]]: f64):
+// CHECK-NEXT:    [[V1:%[^ ,:)]+]] = arith.bitcast [[V0]] : f64 to i64
+// CHECK-NEXT:    [[V2:%[^ ,:)]+]] = arith.constant 9218868437227405312 : i64
+// CHECK-NEXT:    [[V3:%[^ ,:)]+]] = arith.subi [[V1]], [[V2]] : i64
+// CHECK-NEXT:    [[V4:%[^ ,:)]+]] = arith.constant 0 : i64
+// CHECK-NEXT:    [[V5:%[^ ,:)]+]] = arith.cmpi ule, [[V3]], [[V4]] : i64
+// CHECK-NEXT:    [[V6:%[^ ,:)]+]] = arith.constant -4503599627370496 : i64
+// CHECK-NEXT:    [[V7:%[^ ,:)]+]] = arith.subi [[V1]], [[V6]] : i64
+// CHECK-NEXT:    [[V8:%[^ ,:)]+]] = arith.constant 0 : i64
+// CHECK-NEXT:    [[V9:%[^ ,:)]+]] = arith.cmpi ule, [[V7]], [[V8]] : i64
+// CHECK-NEXT:    [[V10:%[^ ,:)]+]] = arith.ori [[V5]], [[V9]] : i1
+// CHECK-NEXT:    [[V11:%[^ ,:)]+]] = arith.extui [[V10]] : i1 to i32
+// CHECK-NEXT:    return [[V11]] : i32
+// CHECK-NEXT:  }
+cir.func @is_infinite(%x: !cir.double) -> !cir.bool {
+  %0 = cir.is_fp_class %x, fcInf : (!cir.double) -> !cir.bool
+  cir.return %0 : !cir.bool
+}
+
+// CHECK-LABEL: func.func @is_finite(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: f32) -> i32 {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[ARG0]] : f32)
+// CHECK-NEXT:    [[BB1]]([[V0:%[^ ,:)]+]]: f32):
+// CHECK-NEXT:    [[V1:%[^ ,:)]+]] = arith.bitcast [[V0]] : f32 to i32
+// CHECK-NEXT:    [[V2:%[^ ,:)]+]] = arith.constant 0 : i32
+// CHECK-NEXT:    [[V3:%[^ ,:)]+]] = arith.subi [[V1]], [[V2]] : i32
+// CHECK-NEXT:    [[V4:%[^ ,:)]+]] = arith.constant 2139095039 : i32
+// CHECK-NEXT:    [[V5:%[^ ,:)]+]] = arith.cmpi ule, [[V3]], [[V4]] : i32
+// CHECK-NEXT:    [[V6:%[^ ,:)]+]] = arith.constant -2147483648 : i32
+// CHECK-NEXT:    [[V7:%[^ ,:)]+]] = arith.subi [[V1]], [[V6]] : i32
+// CHECK-NEXT:    [[V8:%[^ ,:)]+]] = arith.constant 2139095039 : i32
+// CHECK-NEXT:    [[V9:%[^ ,:)]+]] = arith.cmpi ule, [[V7]], [[V8]] : i32
+// CHECK-NEXT:    [[V10:%[^ ,:)]+]] = arith.ori [[V5]], [[V9]] : i1
+// CHECK-NEXT:    [[V11:%[^ ,:)]+]] = arith.extui [[V10]] : i1 to i32
+// CHECK-NEXT:    return [[V11]] : i32
+// CHECK-NEXT:  }
+cir.func @is_finite(%x: !cir.float) -> !cir.bool {
+  %0 = cir.is_fp_class %x, fcFinite : (!cir.float) -> !cir.bool
+  cir.return %0 : !cir.bool
+}
+
+// CHECK-LABEL: func.func @is_negative_infinity(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: f64) -> i32 {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[ARG0]] : f64)
+// CHECK-NEXT:    [[BB1]]([[V0:%[^ ,:)]+]]: f64):
+// CHECK-NEXT:    [[V1:%[^ ,:)]+]] = arith.bitcast [[V0]] : f64 to i64
+// CHECK-NEXT:    [[V2:%[^ ,:)]+]] = arith.constant -4503599627370496 : i64
+// CHECK-NEXT:    [[V3:%[^ ,:)]+]] = arith.subi [[V1]], [[V2]] : i64
+// CHECK-NEXT:    [[V4:%[^ ,:)]+]] = arith.constant 0 : i64
+// CHECK-NEXT:    [[V5:%[^ ,:)]+]] = arith.cmpi ule, [[V3]], [[V4]] : i64
+// CHECK-NEXT:    [[V6:%[^ ,:)]+]] = arith.extui [[V5]] : i1 to i32
+// CHECK-NEXT:    return [[V6]] : i32
+// CHECK-NEXT:  }
+cir.func @is_negative_infinity(%x: !cir.double) -> !cir.bool {
+  %0 = cir.is_fp_class %x, fcNegInf : (!cir.double) -> !cir.bool
+  cir.return %0 : !cir.bool
+}
+
+// CHECK-LABEL: func.func @is_any_class(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: f32) -> i32 {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[ARG0]] : f32)
+// CHECK-NEXT:    [[BB1]]([[V0:%[^ ,:)]+]]: f32):
+// CHECK-NEXT:    [[V1:%[^ ,:)]+]] = arith.bitcast [[V0]] : f32 to i32
+// CHECK-NEXT:    [[V2:%[^ ,:)]+]] = arith.constant 0 : i32
+// CHECK-NEXT:    [[V3:%[^ ,:)]+]] = arith.subi [[V1]], [[V2]] : i32
+// CHECK-NEXT:    [[V4:%[^ ,:)]+]] = arith.constant -1 : i32
+// CHECK-NEXT:    [[V5:%[^ ,:)]+]] = arith.cmpi ule, [[V3]], [[V4]] : i32
+// CHECK-NEXT:    [[V6:%[^ ,:)]+]] = arith.extui [[V5]] : i1 to i32
+// CHECK-NEXT:    return [[V6]] : i32
+// CHECK-NEXT:  }
+cir.func @is_any_class(%x: !cir.float) -> !cir.bool {
+  %0 = cir.is_fp_class %x, fcAllFlags : (!cir.float) -> !cir.bool
+  cir.return %0 : !cir.bool
+}
+
+// CHECK-LABEL: func.func @is_no_class(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: f32) -> i32 {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[ARG0]] : f32)
+// CHECK-NEXT:    [[BB1]]([[V0:%[^ ,:)]+]]: f32):
+// CHECK-NEXT:    [[V1:%[^ ,:)]+]] = arith.bitcast [[V0]] : f32 to i32
+// CHECK-NEXT:    [[V2:%[^ ,:)]+]] = arith.constant false
+// CHECK-NEXT:    [[V3:%[^ ,:)]+]] = arith.extui [[V2]] : i1 to i32
+// CHECK-NEXT:    return [[V3]] : i32
+// CHECK-NEXT:  }
+cir.func @is_no_class(%x: !cir.float) -> !cir.bool {
+  %0 = cir.is_fp_class %x, fcNone : (!cir.float) -> !cir.bool
+  cir.return %0 : !cir.bool
+}
+
+// CHECK-LABEL: func.func @is_normal_long_double(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: i32) -> i32 {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[ARG0]] : i32)
+// CHECK-NEXT:    [[BB1]]([[V0:%[^ ,:)]+]]: i32):
+// CHECK-NEXT:    [[V1:%[^ ,:)]+]] = wami.scalar_load [[V0]] : f128
+// CHECK-NEXT:    [[V2:%[^ ,:)]+]] = arith.bitcast [[V1]] : f128 to i128
+// CHECK-NEXT:    [[V3:%[^ ,:)]+]] = arith.constant 5192296858534827628530496329220096 : i128
+// CHECK-NEXT:    [[V4:%[^ ,:)]+]] = arith.subi [[V2]], [[V3]] : i128
+// CHECK-NEXT:    [[V5:%[^ ,:)]+]] = arith.constant 170130798866752162076430242723225665535 : i128
+// CHECK-NEXT:    [[V6:%[^ ,:)]+]] = arith.cmpi ule, [[V4]], [[V5]] : i128
+// CHECK-NEXT:    [[V7:%[^ ,:)]+]] = arith.constant -170135991163610696904058773219554885632 : i128
+// CHECK-NEXT:    [[V8:%[^ ,:)]+]] = arith.subi [[V2]], [[V7]] : i128
+// CHECK-NEXT:    [[V9:%[^ ,:)]+]] = arith.constant 170130798866752162076430242723225665535 : i128
+// CHECK-NEXT:    [[V10:%[^ ,:)]+]] = arith.cmpi ule, [[V8]], [[V9]] : i128
+// CHECK-NEXT:    [[V11:%[^ ,:)]+]] = arith.ori [[V6]], [[V10]] : i1
+// CHECK-NEXT:    [[V12:%[^ ,:)]+]] = arith.extui [[V11]] : i1 to i32
+// CHECK-NEXT:    return [[V12]] : i32
+// CHECK-NEXT:  }
+cir.func @is_normal_long_double(%p: !cir.ptr<!f128>) -> !cir.bool {
+  %x = cir.load %p : !cir.ptr<!f128>, !f128
+  %0 = cir.is_fp_class %x, fcNormal : (!f128) -> !cir.bool
+  cir.return %0 : !cir.bool
+}
+
+// CHECK: func.func private @rintl(i32, f128)
+// CHECK: func.func private @exp10(f64) -> f64
+// CHECK: func.func private @ldexp(f64, i32) -> f64
+// CHECK: func.func private @exp10f(f32) -> f32
+// CHECK: func.func private @ldexpl(i32, f128, i32)
+// CHECK: func.func private @lround(f64) -> i32
+// CHECK: func.func private @lrint(f64) -> i32
+// CHECK: func.func private @llround(f64) -> i64
+// CHECK: func.func private @llrint(f64) -> i64
+// CHECK: func.func private @frexp(f64, i32) -> f64
+// CHECK: func.func private @modff(f32, i32) -> f32
+
+}
