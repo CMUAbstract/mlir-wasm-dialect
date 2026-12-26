@@ -85,6 +85,9 @@ llvm_config.add_tool_substitutions(
 if all(tool.was_resolved for tool in wabt_tools):
     config.available_features.add("wabt")
 
+if shutil.which("wasm-interp", path=config.environment.get("PATH", "")):
+    config.available_features.add("wasm_interp")
+
 # Optional wasm-ld used by relocatable/linking tests.
 wasm_ld_tool = ToolSubst("wasm-ld", command=FindTool("wasm-ld"), unresolved="ignore")
 llvm_config.add_tool_substitutions(
