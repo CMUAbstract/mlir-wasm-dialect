@@ -260,11 +260,11 @@ def WAMI_BarrierYieldOp : WAMI_Op<"barrier.yield", [Terminator]> {
   let assemblyFormat = "$values attr-dict `:` type($values)";
 }
 
-def WAMI_BarrierOp : WAMI_Op<"barrier", [SingleBlock, NoTerminator]> {
+def WAMI_BarrierOp : WAMI_Op<"barrier", [SingleBlock]> {
   let summary = "Barrier for stack switching boundary";
   let results = (outs Variadic<AnyType>:$results);
   let regions = (region SizedRegion<1>:$body);
-  let hasVerifier = 1;
+  let hasRegionVerifier = 1;
 }
 
 #endif // WAMI_OPS
