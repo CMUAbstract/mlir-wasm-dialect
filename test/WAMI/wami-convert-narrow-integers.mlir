@@ -105,6 +105,17 @@ func.func @truncate(%a: i64) -> i1 {
   return %0 : i1
 }
 
+// CHECK-LABEL: wasmssa.func @masked_value_fits
+// CHECK: wasmssa.and
+// CHECK-NEXT: wasmssa.return
+func.func @masked_value_fits(%a: i32) -> i32 {
+  %c3 = arith.constant 3 : i32
+  %0 = arith.andi %a, %c3 : i32
+  %1 = arith.trunci %0 : i32 to i8
+  %2 = arith.extsi %1 : i8 to i32
+  return %2 : i32
+}
+
 // CHECK-LABEL: wasmssa.func @negative_constant
 // CHECK: wasmssa.const 254 : i32
 // SPLIT-LABEL: wasmssa.func @negative_constant
