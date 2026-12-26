@@ -12,3 +12,28 @@ wasmstack.module @br_table_targets_must_be_labels {
     }
   }
 }
+
+// -----
+
+wasmstack.module @cont_new_on_polymorphic_stack {
+  wasmstack.type.func @ft = () -> ()
+  wasmstack.type.cont @ct = cont @ft
+  wasmstack.func @f : () -> () {
+    wasmstack.unreachable
+    wasmstack.cont.new @ct
+    wasmstack.drop : !wasmstack.contref_nonnull<@ct>
+  }
+}
+
+// -----
+
+wasmstack.module @cont_new_on_untyped_funcref {
+  wasmstack.type.func @ft = () -> ()
+  wasmstack.type.cont @ct = cont @ft
+  wasmstack.func @f : (!wasmstack.funcref) -> () {
+    wasmstack.local.get 0 : !wasmstack.funcref
+    // expected-error @+1 {{cont.new expects typed funcref on stack, got '!wasmstack.funcref'}}
+    wasmstack.cont.new @ct
+    wasmstack.drop : !wasmstack.contref_nonnull<@ct>
+  }
+}
