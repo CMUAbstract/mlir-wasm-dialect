@@ -27,3 +27,15 @@ wasmssa.func @trunc_to_i16(%p: !wasmssa<local ref to f32>) {
   %v = wami.trunc_s %f : f32 to i16
   wasmssa.return
 }
+
+// -----
+
+wasmssa.func @widening_cast(%p: !wasmssa<local ref to i32>) -> i64 {
+  %a = wasmssa.local_get %p : ref to i32
+  %b = wasmssa.add %a %a : i32
+  // expected-error @+1 {{unsupported unrealized_conversion_cast between types with different WebAssembly representations}}
+  %c = builtin.unrealized_conversion_cast %b : i32 to i64
+  %d = builtin.unrealized_conversion_cast %b : i32 to i64
+  %e = wasmssa.add %c %d : i64
+  wasmssa.return %e : i64
+}

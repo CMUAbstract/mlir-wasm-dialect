@@ -145,27 +145,6 @@ private:
 };
 } // namespace
 
-static bool isNoOpCastPair(Type srcType, Type dstType) {
-  if (srcType == dstType)
-    return true;
-
-  if ((srcType.isIndex() && dstType.isInteger(32)) ||
-      (dstType.isIndex() && srcType.isInteger(32)))
-    return true;
-
-  if (auto srcInt = dyn_cast<IntegerType>(srcType)) {
-    if (auto dstInt = dyn_cast<IntegerType>(dstType))
-      return srcInt.getWidth() == dstInt.getWidth();
-  }
-
-  if (auto srcFloat = dyn_cast<FloatType>(srcType)) {
-    if (auto dstFloat = dyn_cast<FloatType>(dstType))
-      return srcFloat.getWidth() == dstFloat.getWidth();
-  }
-
-  return false;
-}
-
 LogicalResult WasmStackEmitter::emitFunction(wasmssa::FuncOp srcFunc) {
   Location loc = srcFunc.getLoc();
   FunctionType srcType = srcFunc.getFunctionType();
@@ -186,10 +165,7 @@ LogicalResult WasmStackEmitter::emitFunction(wasmssa::FuncOp srcFunc) {
 
   // Parameters already live in their locals, so unlike other incoming block
   // arguments they need no local.set.
-  Block &entry = srcFunc.getBody().front();
-  for (BlockArgument param : entry.getArguments())
-    emittedToStack.insert(param);
-  emitBlocksFollowingTerminators(entry);
+  emitBlocksFollowingTerminators(srcFunc.getBody().front());
   return failure(hasFailed);
 }
 
@@ -482,19 +458,14 @@ void WasmStackEmitter::emitUnrealizedCast(UnrealizedConversionCastOp castOp) {
   Location loc = castOp.getLoc();
   Value src = castOp.getOperand(0);
   Value dst = castOp.getResult(0);
-  if (std::optional<unsigned> localIdx = allocator.getLocalIndex(src)) {
-    LocalGetOp::create(builder, loc, *localIdx, dst.getType());
-    materializeResult(loc, dst);
+  if (toWasmStackType(src.getType()) != toWasmStackType(dst.getType())) {
+    fail(castOp, "unsupported unrealized_conversion_cast between types with "
+                 "different WebAssembly representations");
     return;
   }
 
   if (!emitOperand(src))
     return;
-  if (!isNoOpCastPair(src.getType(), dst.getType())) {
-    fail(castOp,
-         "unsupported unrealized_conversion_cast without local-backed source");
-    return;
-  }
   materializeResult(loc, dst);
 }
 

@@ -16,15 +16,21 @@
 #include "WAMI/WAMITypes.h"
 #include "wasmstack/WasmStackOps.h"
 
+#include "mlir/Dialect/WasmSSA/IR/WasmSSA.h"
 #include "mlir/IR/Builders.h"
 #include "mlir/IR/BuiltinAttributes.h"
 #include "llvm/ADT/SmallVectorExtras.h"
 
 namespace mlir::wasmstack {
 
-/// Maps WAMI reference types to their WasmStack counterparts; value types are
-/// shared by both dialects.
+/// Maps a source type to the type its values have on the stack. A local
+/// reference maps to the type of the local, `index` to the 32-bit address type;
+/// other value types are shared by all dialects.
 inline Type toWasmStackType(Type type) {
+  if (auto localRef = dyn_cast<wasmssa::LocalRefType>(type))
+    return toWasmStackType(localRef.getElementType());
+  if (isa<IndexType>(type))
+    return IntegerType::get(type.getContext(), 32);
   if (auto cont = dyn_cast<wami::ContType>(type)) {
     if (cont.getNullable())
       return ContRefType::get(type.getContext(), cont.getTypeName());
