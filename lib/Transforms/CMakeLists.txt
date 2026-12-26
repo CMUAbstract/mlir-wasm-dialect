@@ -12,11 +12,14 @@ add_mlir_library(
   StrengthReduceAccumulatorOffsets.cpp
   ControlFlow/EraseUnreachableBlocks.cpp
   ControlFlow/ScfIndexSwitchToIf.cpp
+  TypeLegalization/LegalizeIntWidths.cpp
   TypeLegalization/UbPoisonToZero.cpp
   ADDITIONAL_HEADER_DIRS
   ${PROJECT_SOURCE_DIR}/include/Transforms
   DEPENDS
   MLIRTransformsPassesIncGen
+  MLIRWAMIAttrsIncGen
+  MLIRWAMIOpsIncGen
   LINK_LIBS
   PUBLIC
   MLIRIR
@@ -29,6 +32,12 @@ add_mlir_library(
   MLIRSCFDialect
   MLIRSCFUtils
   MLIRPass
+  MLIRControlFlowDialect
+  MLIRFuncTransforms
+  MLIRMathDialect
+  MLIRSCFTransforms
   MLIRTransformUtils
+  MLIRTransforms
   MLIRUBDialect
+  MLIRWAMI
   MLIRWasmSSADialect)

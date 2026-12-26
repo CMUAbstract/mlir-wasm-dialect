@@ -211,6 +211,45 @@ def ScfIndexSwitchToIf : Pass<"scf-index-switch-to-if", "ModuleOp"> {
   let dependentDialects = ["arith::ArithDialect", "scf::SCFDialect"];
 }
 
+def LegalizeIntWidths : Pass<"legalize-int-widths", "ModuleOp"> {
+  let summary = "Rewrite integers of unusual widths to i32/i64";
+  let description = [{
+    Rewrites every scalar integer type iN with 1 < N < 32 to i32 and with
+    32 < N < 64 to i64. i1, i32, i64, wider integers, and integers nested in
+    other types (vectors, memrefs, ...) are left alone.
+
+    Invariant: a value of original type iN is held zero-extended in its
+    container, i.e. all bits at positions >= N are zero. Operations whose
+    result could violate the invariant are followed by a mask, and operations
+    that interpret their operands as signed first sign-extend them inside the
+    container. Unsigned consumers, equality, calls and control flow can
+    therefore use the container value directly.
+
+    Covered: arith (including the i1 forms a 0/1 representation gets wrong:
+    addi/subi/muli/minsi/maxsi, signed cmpi, extsi, sitofp, index_cast,
+    trunci and fptosi/fptoui to i1), math.ctlz/cttz/ctpop/absi, ub.poison,
+    func.func/call/call_indirect/constant/return, cf branches and block
+    arguments, scf.if/while/index_switch/execute_region and their
+    terminators, and wami.scalar_load/scalar_store of i8 and i16, which become
+    wami.load `from i8|i16` and wami.store `to i8|i16`.
+
+    Errors (the pass fails instead of guessing): narrow integers in the
+    signature of a function that is not a private definition, since the
+    extension of arguments and results is an ABI decision the frontend has to
+    make; and any operation not listed above that still has a narrow integer
+    operand, result or region argument.
+  }];
+  let dependentDialects = [
+    "arith::ArithDialect",
+    "cf::ControlFlowDialect",
+    "func::FuncDialect",
+    "math::MathDialect",
+    "scf::SCFDialect",
+    "ub::UBDialect",
+    "wami::WAMIDialect"
+  ];
+}
+
 def EraseUnreachableBlocks : Pass<"erase-unreachable-blocks"> {
   let summary = "Erase blocks that are unreachable from their region's entry";
   let description = [{
