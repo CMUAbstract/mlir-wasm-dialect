@@ -289,11 +289,16 @@ LogicalResult ConvertToWasmStack::convertModule(mlir::ModuleOp module) {
 
     ArrayRef<char> rawData = denseData.getRawData();
     IntegerAttr size;
+    SmallVector<char> repeatedSplat;
     if (denseData.isSplat() &&
         llvm::all_of(rawData, [](char byte) { return byte == 0; })) {
       size = builder.getI32IntegerAttr(denseData.getNumElements() *
                                        rawData.size());
       rawData = {};
+    } else if (denseData.isSplat()) {
+      for (int64_t copies = denseData.getNumElements(); copies > 0; --copies)
+        llvm::append_range(repeatedSplat, rawData);
+      rawData = repeatedSplat;
     }
     auto segment = wasmstack::DataOp::create(
         builder, dataOp.getLoc(), FlatSymbolRefAttr::get(memory),
