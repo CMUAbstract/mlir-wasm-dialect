@@ -19,7 +19,6 @@ add_mlir_library(
   MLIRArithDialect
   MLIRFuncDialect
   MLIRPass
-  MLIRTransforms
   MLIRWAMI
   MLIRWasmSSADialect
   MLIRLLVMDialect)

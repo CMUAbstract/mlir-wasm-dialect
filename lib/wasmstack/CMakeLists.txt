@@ -12,6 +12,8 @@ add_mlir_dialect_library(
   ADDITIONAL_HEADER_DIRS
   ${PROJECT_SOURCE_DIR}/include/wasmstack
   DEPENDS
+  MLIRWAMIAttrsIncGen
+  MLIRWAMIOpsIncGen
   MLIRWasmStackAttrsIncGen
   MLIRWasmStackOpsIncGen
   MLIRWasmStackTypesIncGen
@@ -20,8 +22,6 @@ add_mlir_dialect_library(
   LINK_LIBS
   PUBLIC
   MLIRIR
-  MLIRFuncDialect
   MLIRPass
-  MLIRTransforms
   MLIRWasmSSADialect
   MLIRWAMI)
