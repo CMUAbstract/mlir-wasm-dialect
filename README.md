@@ -6,10 +6,15 @@ Abstraction](https://arxiv.org/abs/2506.16048).
 
 ## Project Layout
 
+`include/` holds only the public dialect, pass, and emitter entry-point headers;
+library-internal headers live next to their sources under `lib/`.
+
 - `include/WAMI`, `lib/WAMI`: WAMI dialect + conversion passes
 - `include/wasmstack`, `lib/wasmstack`: WasmStack dialect, stackification,
   verifier, and emitter bridge
 - `include/Target/WasmStack`, `lib/Target/WasmStack`: WebAssembly binary emitter
+- `include/Transforms`, `lib/Transforms`: dialect-independent loop and
+  arithmetic passes
 - `wasm-opt`: driver for passes
 - `wasm-emit`: MLIR-to-Wasm binary tool
 - `include/Coro`, `lib/Coro`: coroutine intrinsics and passes
