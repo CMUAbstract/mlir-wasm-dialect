@@ -20,6 +20,7 @@ library-internal headers live next to their sources under `lib/`.
 - `include/Coro`, `lib/Coro`: coroutine intrinsics and passes
 - `benchmark/polybench`: benchmark scripts
 - `toolchain/local-executor`, `toolchain/mcu-wasm-executor`, `toolchain/wasmtime-executor`: runtime harnesses
+- `toolchain/wasi-executor`: runs WASI command modules on Node.js (`node:wasi`)
 
 ## Build
 
