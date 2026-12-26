@@ -402,12 +402,9 @@ LogicalResult OpcodeEmitter::emitBlockHeader(Operation *op, uint8_t opcode,
              << op->getName().stripDialect() << " result type";
     return success();
   }
-  auto typeIdx = indexSpace.tryGetTypeIndex(
-      IndexSpace::FuncSig::get(paramTypes, resultTypes));
-  if (!typeIdx)
-    return op->emitOpError("block signature type was not indexed for binary "
-                           "encoding");
-  emitTypeIndex(*typeIdx, /*isSigned=*/true);
+  emitTypeIndex(indexSpace.getTypeIndex(
+                    IndexSpace::FuncSig::get(paramTypes, resultTypes)),
+                /*isSigned=*/true);
   return success();
 }
 
@@ -490,11 +487,9 @@ std::optional<LogicalResult> OpcodeEmitter::tryEmitCallOp(Operation *op) {
 
   if (auto callIndirectOp = dyn_cast<CallIndirectOp>(op)) {
     writer.writeByte(wc::Opcode::CallIndirect);
-    auto typeIdx = indexSpace.tryGetTypeIndex(
-        IndexSpace::FuncSig::get(callIndirectOp.getCalleeType()));
-    if (!typeIdx)
-      return op->emitOpError("callee signature not found in type section");
-    emitTypeIndex(*typeIdx, /*isSigned=*/false);
+    emitTypeIndex(indexSpace.getTypeIndex(
+                      IndexSpace::FuncSig::get(callIndirectOp.getCalleeType())),
+                  /*isSigned=*/false);
     writer.writeByte(wc::DefaultTableIndex);
     return success();
   }

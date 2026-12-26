@@ -77,18 +77,19 @@ LogicalResult IndexSpace::analyze(ModuleOp module) {
     contFuncTypeIndices.push_back(funcTypeIt->second);
   }
 
-  for (FuncOp func : body.getOps<FuncOp>()) {
-    func.getBody().walk([&](Operation *op) {
-      llvm::TypeSwitch<Operation *>(op).Case<BlockOp, LoopOp, IfOp>(
-          [&](auto controlOp) {
-            ArrayAttr params = controlOp.getParamTypes();
-            ArrayAttr results = controlOp.getResultTypes();
-            bool hasInlineBlockType = params.empty() && results.size() <= 1;
-            if (!hasInlineBlockType)
-              internSignature(FuncSig::get(params, results));
-          });
-    });
-  }
+  module->walk([&](Operation *op) {
+    llvm::TypeSwitch<Operation *>(op)
+        .Case<BlockOp, LoopOp, IfOp>([&](auto controlOp) {
+          ArrayAttr params = controlOp.getParamTypes();
+          ArrayAttr results = controlOp.getResultTypes();
+          bool hasInlineBlockType = params.empty() && results.size() <= 1;
+          if (!hasInlineBlockType)
+            internSignature(FuncSig::get(params, results));
+        })
+        .Case([&](CallIndirectOp callIndirect) {
+          internSignature(FuncSig::get(callIndirect.getCalleeType()));
+        });
+  });
 
   auto declareReferencedFunction = [&](RefFuncOp refFunc) {
     if (auto funcIdx = tryGetFuncIndex(refFunc.getFuncAttr().getValue()))

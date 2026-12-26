@@ -140,10 +140,12 @@ static void emitFunctionSection(SectionSink &sink, const IndexSpace &indexSpace,
   sink.writeSection(wc::SectionId::Function, section);
 }
 
-/// Relocatable `ref.func` and `call_indirect` refer to table 0.
-static bool usesTable(wasmstack::ModuleOp module,
-                      const IndexSpace &indexSpace) {
-  if (!indexSpace.getRefFuncDeclarationIndices().empty())
+/// `call_indirect` and relocatable `ref.func` refer to table 0. WasmStack has
+/// no table declarations, so the emitter has to supply that table.
+static bool needsSyntheticTable(wasmstack::ModuleOp module,
+                                const IndexSpace &indexSpace,
+                                bool relocatable) {
+  if (relocatable && !indexSpace.getRefFuncDeclarationIndices().empty())
     return true;
 
   bool hasCallIndirect = false;
@@ -487,7 +489,7 @@ LogicalResult mlir::wasmstack::emitWasmBinary(Operation *op,
   RelocationTracker *tracker = relocatable ? &relocations : nullptr;
   if (relocatable)
     indexSpace.buildSymbolTable(module);
-  bool hasSyntheticTable = relocatable && usesTable(module, indexSpace);
+  bool hasSyntheticTable = needsSyntheticTable(module, indexSpace, relocatable);
 
   SectionSink sink;
   if (failed(emitTypeSection(sink, indexSpace, module)))
