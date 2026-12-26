@@ -508,6 +508,10 @@ static void accumulatorReduceLoop(IRRewriter &rewriter, scf::ForOp &forOp,
 }
 
 static void strengthReduceLoop(IRRewriter &rewriter, scf::ForOp forOp) {
+  // The rewrites below do bounds arithmetic on index values.
+  if (!forOp.getInductionVar().getType().isIndex())
+    return;
+
   distributeMultiplyOverIVExpr(rewriter, forOp);
   foldInvariantAddiChains(rewriter, forOp);
 
