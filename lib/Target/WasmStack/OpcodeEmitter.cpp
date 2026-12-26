@@ -9,14 +9,72 @@
 #include "OpcodeEmitter.h"
 #include "TypeEncoding.h"
 #include "WasmBinaryConstants.h"
+#include "mlir/IR/BuiltinAttributes.h"
 #include "wasmstack/WasmStackOps.h"
+#include <optional>
 
 using namespace mlir;
 using namespace mlir::wasmstack;
 namespace wc = mlir::wasmstack::wasm;
 
+namespace {
+class OpcodeEmitter {
+public:
+  OpcodeEmitter(BinaryWriter &writer, const IndexSpace &indexSpace,
+                RelocationTracker *tracker)
+      : writer(writer), indexSpace(indexSpace), tracker(tracker) {}
+
+  LogicalResult emitExpression(Block &block);
+
+private:
+  struct ScopedLabel {
+    OpcodeEmitter &emitter;
+    ScopedLabel(OpcodeEmitter &emitter, StringRef label) : emitter(emitter) {
+      emitter.labelStack.push_back(label);
+    }
+    ~ScopedLabel() { emitter.labelStack.pop_back(); }
+  };
+
+  std::optional<uint32_t> resolveLabelDepth(StringRef label) const;
+
+  LogicalResult emitOps(Block &block);
+  LogicalResult emitOperation(Operation *op);
+
+  /// Each handler encodes the ops of one category. It returns false when
+  /// `op` is not of its category, and also after diagnosing an op that it
+  /// cannot encode.
+  bool tryEmitConstOp(Operation *op);
+  bool tryEmitGlobalOp(Operation *op);
+  bool tryEmitTypedNumericOp(Operation *op);
+  bool tryEmitFixedOpcodeOp(Operation *op);
+  bool tryEmitControlFlowOp(Operation *op);
+  bool tryEmitCallOp(Operation *op);
+  bool tryEmitStackSwitchingOp(Operation *op);
+
+  /// These return false after diagnosing a failure on `op`.
+  bool emitBlockHeader(Operation *op, uint8_t opcode, ArrayAttr paramTypes,
+                       ArrayAttr resultTypes);
+  bool emitBranchDepth(Operation *op, StringRef target, StringRef targetKind);
+  bool emitFunctionIndexOp(Operation *op, uint8_t opcode, StringRef func);
+  bool emitContTypeIndex(Operation *op, FlatSymbolRefAttr contType,
+                         StringRef qualifier = "");
+  bool emitTagIndex(Operation *op, FlatSymbolRefAttr tag);
+  bool emitHandlerTable(Operation *op, ArrayAttr handlers);
+
+  void emitSymbolIndex(wasm::RelocType type, uint32_t index, StringRef symbol);
+  void emitTypeIndex(uint32_t typeIdx, bool isSigned);
+
+  BinaryWriter &writer;
+  const IndexSpace &indexSpace;
+  RelocationTracker *tracker;
+
+  /// Labels of the enclosing blocks and loops, innermost last.
+  SmallVector<StringRef> labelStack;
+};
+} // namespace
+
 std::optional<uint32_t>
-OpcodeEmitter::resolveLabelDepth(llvm::StringRef label) const {
+OpcodeEmitter::resolveLabelDepth(StringRef label) const {
   for (auto [depth, activeLabel] : llvm::enumerate(llvm::reverse(labelStack)))
     if (activeLabel == label)
       return depth;
@@ -24,7 +82,7 @@ OpcodeEmitter::resolveLabelDepth(llvm::StringRef label) const {
 }
 
 void OpcodeEmitter::emitSymbolIndex(wc::RelocType type, uint32_t index,
-                                    llvm::StringRef symbol) {
+                                    StringRef symbol) {
   if (!tracker) {
     writer.writeULEB128(index);
     return;
@@ -101,7 +159,7 @@ bool OpcodeEmitter::tryEmitConstOp(Operation *op) {
 }
 
 bool OpcodeEmitter::tryEmitGlobalOp(Operation *op) {
-  llvm::StringRef global;
+  StringRef global;
   if (auto globalGet = dyn_cast<GlobalGetOp>(op)) {
     writer.writeByte(wc::Opcode::GlobalGet);
     global = globalGet.getGlobal();
@@ -126,7 +184,7 @@ bool OpcodeEmitter::tryEmitTypedNumericOp(Operation *op) {
   struct OpcodePerType {
     std::optional<uint8_t> i32, i64, f32, f64;
   };
-  static const llvm::DenseMap<TypeID, OpcodePerType> opcodes = {
+  static const DenseMap<TypeID, OpcodePerType> opcodes = {
       {TypeID::get<AddOp>(), {I32Add, I64Add, F32Add, F64Add}},
       {TypeID::get<SubOp>(), {I32Sub, I64Sub, F32Sub, F64Sub}},
       {TypeID::get<MulOp>(), {I32Mul, I64Mul, F32Mul, F64Mul}},
@@ -193,15 +251,17 @@ bool OpcodeEmitter::tryEmitTypedNumericOp(Operation *op) {
 }
 
 static std::optional<uint8_t>
-lookupOpcode(const llvm::DenseMap<TypeID, uint8_t> &opcodes, Operation *op) {
+lookupOpcode(const DenseMap<TypeID, uint8_t> &opcodes, Operation *op) {
   auto it = opcodes.find(op->getName().getTypeID());
   if (it == opcodes.end())
     return std::nullopt;
   return it->second;
 }
 
-static uint32_t getU32Attr(Operation *op, llvm::StringRef name) {
-  return op->getAttrOfType<IntegerAttr>(name).getValue().getZExtValue();
+static uint32_t getU32Attr(Operation *op, StringRef name) {
+  auto attr = op->getAttrOfType<IntegerAttr>(name);
+  assert(attr && "ops of this opcode table carry the attribute");
+  return attr.getValue().getZExtValue();
 }
 
 /// Not llvm::Log2_32: an alignment of 0 must encode as 0.
@@ -214,7 +274,7 @@ static uint32_t floorLog2(uint32_t value) {
 
 bool OpcodeEmitter::tryEmitFixedOpcodeOp(Operation *op) {
   using namespace wc::Opcode;
-  static const llvm::DenseMap<TypeID, uint8_t> noImmediateOps = {
+  static const DenseMap<TypeID, uint8_t> noImmediateOps = {
       {TypeID::get<ReturnOp>(), Return},
       {TypeID::get<UnreachableOp>(), Unreachable},
       {TypeID::get<NopOp>(), Nop},
@@ -249,7 +309,7 @@ bool OpcodeEmitter::tryEmitFixedOpcodeOp(Operation *op) {
       {TypeID::get<F32ReinterpretI32Op>(), F32ReinterpretI32},
       {TypeID::get<F64ReinterpretI64Op>(), F64ReinterpretI64},
   };
-  static const llvm::DenseMap<TypeID, uint8_t> miscPrefixedOps = {
+  static const DenseMap<TypeID, uint8_t> miscPrefixedOps = {
       {TypeID::get<I32TruncSatF32SOp>(), I32TruncSatF32S},
       {TypeID::get<I32TruncSatF32UOp>(), I32TruncSatF32U},
       {TypeID::get<I32TruncSatF64SOp>(), I32TruncSatF64S},
@@ -259,12 +319,12 @@ bool OpcodeEmitter::tryEmitFixedOpcodeOp(Operation *op) {
       {TypeID::get<I64TruncSatF64SOp>(), I64TruncSatF64S},
       {TypeID::get<I64TruncSatF64UOp>(), I64TruncSatF64U},
   };
-  static const llvm::DenseMap<TypeID, uint8_t> localIndexOps = {
+  static const DenseMap<TypeID, uint8_t> localIndexOps = {
       {TypeID::get<LocalGetOp>(), LocalGet},
       {TypeID::get<LocalSetOp>(), LocalSet},
       {TypeID::get<LocalTeeOp>(), LocalTee},
   };
-  static const llvm::DenseMap<TypeID, uint8_t> memargOps = {
+  static const DenseMap<TypeID, uint8_t> memargOps = {
       {TypeID::get<I32LoadOp>(), I32Load},
       {TypeID::get<I64LoadOp>(), I64Load},
       {TypeID::get<F32LoadOp>(), F32Load},
@@ -289,7 +349,7 @@ bool OpcodeEmitter::tryEmitFixedOpcodeOp(Operation *op) {
       {TypeID::get<I64Store16Op>(), I64Store16},
       {TypeID::get<I64Store32Op>(), I64Store32},
   };
-  static const llvm::DenseMap<TypeID, uint8_t> memoryIndexOps = {
+  static const DenseMap<TypeID, uint8_t> memoryIndexOps = {
       {TypeID::get<MemorySizeOp>(), MemorySize},
       {TypeID::get<MemoryGrowOp>(), MemoryGrow},
   };
@@ -347,8 +407,8 @@ bool OpcodeEmitter::emitBlockHeader(Operation *op, uint8_t opcode,
   return false;
 }
 
-bool OpcodeEmitter::emitBranchDepth(Operation *op, llvm::StringRef target,
-                                    llvm::StringRef targetKind) {
+bool OpcodeEmitter::emitBranchDepth(Operation *op, StringRef target,
+                                    StringRef targetKind) {
   auto depth = resolveLabelDepth(target);
   if (!depth) {
     op->emitOpError() << targetKind << " '" << target
@@ -409,7 +469,7 @@ bool OpcodeEmitter::tryEmitControlFlowOp(Operation *op) {
 }
 
 bool OpcodeEmitter::emitFunctionIndexOp(Operation *op, uint8_t opcode,
-                                        llvm::StringRef func) {
+                                        StringRef func) {
   auto funcIdx = indexSpace.tryGetFuncIndex(func);
   if (!funcIdx) {
     op->emitOpError("unresolved function symbol '")
@@ -441,7 +501,7 @@ bool OpcodeEmitter::tryEmitCallOp(Operation *op) {
 }
 
 bool OpcodeEmitter::emitContTypeIndex(Operation *op, FlatSymbolRefAttr contType,
-                                      llvm::StringRef qualifier) {
+                                      StringRef qualifier) {
   auto contTypeIdx = indexSpace.tryGetContTypeIndex(contType.getValue());
   if (!contTypeIdx) {
     op->emitOpError("unknown ")
@@ -485,7 +545,7 @@ bool OpcodeEmitter::emitHandlerTable(Operation *op, ArrayAttr handlers) {
     if (onSwitch)
       continue;
 
-    llvm::StringRef label = onLabel.getLabel().getValue();
+    StringRef label = onLabel.getLabel().getValue();
     auto labelDepth = resolveLabelDepth(label);
     if (!labelDepth) {
       op->emitError("handler label '")
@@ -544,4 +604,11 @@ bool OpcodeEmitter::tryEmitStackSwitchingOp(Operation *op) {
            emitTagIndex(op, switchOp.getTagAttr());
   }
   return false;
+}
+
+LogicalResult mlir::wasmstack::emitExpression(Block &block,
+                                              BinaryWriter &writer,
+                                              const IndexSpace &indexSpace,
+                                              RelocationTracker *tracker) {
+  return OpcodeEmitter(writer, indexSpace, tracker).emitExpression(block);
 }

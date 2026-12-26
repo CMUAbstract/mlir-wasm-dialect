@@ -27,7 +27,7 @@ IndexSpace::FuncSig IndexSpace::FuncSig::get(ArrayAttr paramTypes,
 /// Module-level declarations are symbols of the module's symbol table, so
 /// their names are unique.
 static void assignNextIndex(llvm::StringMap<uint32_t> &indexMap,
-                            llvm::StringRef name) {
+                            StringRef name) {
   [[maybe_unused]] bool isNew =
       indexMap.try_emplace(name, indexMap.size()).second;
   assert(isNew && "duplicate symbol in wasmstack.module");
@@ -48,7 +48,7 @@ LogicalResult IndexSpace::analyze(ModuleOp module) {
         internSignature(FuncSig::get(typeFunc.getType()));
   preContTypeCount = types.size();
 
-  auto registerFunction = [&](llvm::StringRef name, FunctionType type) {
+  auto registerFunction = [&](StringRef name, FunctionType type) {
     internSignature(FuncSig::get(type));
     assignNextIndex(funcIndexMap, name);
   };

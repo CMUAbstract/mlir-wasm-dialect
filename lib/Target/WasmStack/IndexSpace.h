@@ -16,6 +16,7 @@
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringMap.h"
 #include "llvm/ADT/StringRef.h"
+#include "llvm/ADT/Twine.h"
 #include <optional>
 
 namespace mlir::wasmstack {
@@ -29,8 +30,8 @@ class IndexSpace {
 public:
   /// A function signature for de-duplication in the type section.
   struct FuncSig {
-    llvm::SmallVector<Type> params;
-    llvm::SmallVector<Type> results;
+    SmallVector<Type> params;
+    SmallVector<Type> results;
 
     static FuncSig get(FunctionType type);
     static FuncSig get(ArrayAttr paramTypes, ArrayAttr resultTypes);
@@ -58,7 +59,7 @@ public:
   void buildSymbolTable(ModuleOp module);
 
   static std::string dataSegmentSymbolName(uint32_t segmentIndex) {
-    return (".data." + llvm::Twine(segmentIndex)).str();
+    return (".data." + Twine(segmentIndex)).str();
   }
 
   /// The `tryGet*` lookups serve references that the input may leave
@@ -68,32 +69,32 @@ public:
   uint32_t getTypeIndex(const FuncSig &sig) const {
     return registered(tryGetTypeIndex(sig));
   }
-  std::optional<uint32_t> tryGetFuncIndex(llvm::StringRef name) const {
+  std::optional<uint32_t> tryGetFuncIndex(StringRef name) const {
     return lookup(funcIndexMap, name);
   }
-  uint32_t getFuncIndex(llvm::StringRef name) const {
+  uint32_t getFuncIndex(StringRef name) const {
     return registered(tryGetFuncIndex(name));
   }
-  std::optional<uint32_t> tryGetGlobalIndex(llvm::StringRef name) const {
+  std::optional<uint32_t> tryGetGlobalIndex(StringRef name) const {
     return lookup(globalIndexMap, name);
   }
-  uint32_t getGlobalIndex(llvm::StringRef name) const {
+  uint32_t getGlobalIndex(StringRef name) const {
     return registered(tryGetGlobalIndex(name));
   }
-  std::optional<uint32_t> tryGetTagIndex(llvm::StringRef name) const {
+  std::optional<uint32_t> tryGetTagIndex(StringRef name) const {
     return lookup(tagIndexMap, name);
   }
-  uint32_t getTagIndex(llvm::StringRef name) const {
+  uint32_t getTagIndex(StringRef name) const {
     return registered(tryGetTagIndex(name));
   }
-  uint32_t getMemoryIndex(llvm::StringRef name) const {
+  uint32_t getMemoryIndex(StringRef name) const {
     return registered(lookup(memoryIndexMap, name));
   }
-  uint32_t getSymbolIndex(llvm::StringRef name) const {
+  uint32_t getSymbolIndex(StringRef name) const {
     return registered(lookup(symbolIndexMap, name));
   }
   /// Type index of a declared `wasmstack.type.cont`.
-  std::optional<uint32_t> tryGetContTypeIndex(llvm::StringRef name) const {
+  std::optional<uint32_t> tryGetContTypeIndex(StringRef name) const {
     return lookup(contTypeIndexMap, name);
   }
 
@@ -116,7 +117,7 @@ public:
 
 private:
   static std::optional<uint32_t> lookup(const llvm::StringMap<uint32_t> &map,
-                                        llvm::StringRef name) {
+                                        StringRef name) {
     auto it = map.find(name);
     if (it == map.end())
       return std::nullopt;
@@ -131,18 +132,18 @@ private:
   /// Returns the position of `sig` in `types`, appending it when new.
   uint32_t internSignature(const FuncSig &sig);
 
-  llvm::SmallVector<FuncSig> types;
+  SmallVector<FuncSig> types;
   uint32_t preContTypeCount = 0;
-  llvm::SmallVector<uint32_t> contFuncTypeIndices;
+  SmallVector<uint32_t> contFuncTypeIndices;
 
   llvm::StringMap<uint32_t> funcIndexMap;
   llvm::StringMap<uint32_t> globalIndexMap;
   llvm::StringMap<uint32_t> memoryIndexMap;
   llvm::StringMap<uint32_t> tagIndexMap;
   llvm::StringMap<uint32_t> contTypeIndexMap;
-  llvm::SmallVector<uint32_t> refFuncDeclarationIndices;
+  SmallVector<uint32_t> refFuncDeclarationIndices;
 
-  llvm::SmallVector<SymbolInfo> symbols;
+  SmallVector<SymbolInfo> symbols;
   llvm::StringMap<uint32_t> symbolIndexMap;
 };
 

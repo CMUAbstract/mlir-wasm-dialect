@@ -10,6 +10,7 @@
 #define LIB_TARGET_WASMSTACK_RELOCATIONTRACKER_H
 
 #include "WasmBinaryConstants.h"
+#include "mlir/Support/LLVM.h"
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/SmallVector.h"
 
@@ -27,7 +28,6 @@ inline bool relocTypeHasAddend(wasm::RelocType type) {
          type == wasm::RelocType::R_WASM_MEMORY_ADDR_I32;
 }
 
-/// Tracks relocation entries during code and data section emission.
 class RelocationTracker {
 public:
   void addCodeRelocation(wasm::RelocType type, uint32_t offset,
@@ -44,22 +44,17 @@ public:
   /// position of the body in the code section is known, this moves the
   /// relocations recorded since `first` there.
   void rebaseCodeRelocationsFrom(size_t first, uint32_t bodyOffset) {
-    for (RelocationEntry &reloc :
-         llvm::MutableArrayRef(codeRelocs).drop_front(first))
+    for (RelocationEntry &reloc : MutableArrayRef(codeRelocs).drop_front(first))
       reloc.offset += bodyOffset;
   }
 
-  llvm::ArrayRef<RelocationEntry> getCodeRelocations() const {
-    return codeRelocs;
-  }
+  ArrayRef<RelocationEntry> getCodeRelocations() const { return codeRelocs; }
 
-  llvm::ArrayRef<RelocationEntry> getDataRelocations() const {
-    return dataRelocs;
-  }
+  ArrayRef<RelocationEntry> getDataRelocations() const { return dataRelocs; }
 
 private:
-  llvm::SmallVector<RelocationEntry> codeRelocs;
-  llvm::SmallVector<RelocationEntry> dataRelocs;
+  SmallVector<RelocationEntry> codeRelocs;
+  SmallVector<RelocationEntry> dataRelocs;
 };
 
 } // namespace mlir::wasmstack

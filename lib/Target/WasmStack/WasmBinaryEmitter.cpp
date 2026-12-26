@@ -227,8 +227,7 @@ static LogicalResult emitGlobalSection(SectionSink &sink,
              << type;
     section.writeByte(global.getIsMutable() ? wc::Mutability::Var
                                             : wc::Mutability::Const);
-    OpcodeEmitter initEmitter(section, indexSpace);
-    if (failed(initEmitter.emitExpression(global.getInit().front())))
+    if (failed(emitExpression(global.getInit().front(), section, indexSpace)))
       return failure();
   }
   sink.writeSection(wc::SectionId::Global, section);
@@ -323,8 +322,8 @@ static FailureOr<uint32_t> emitCodeSection(SectionSink &sink,
     }
 
     size_t firstBodyReloc = tracker ? tracker->getCodeRelocations().size() : 0;
-    OpcodeEmitter bodyEmitter(funcBody, indexSpace, tracker);
-    if (failed(bodyEmitter.emitExpression(func.getBody().front())))
+    if (failed(emitExpression(func.getBody().front(), funcBody, indexSpace,
+                              tracker)))
       return failure();
 
     section.writeULEB128(funcBody.size());
@@ -393,6 +392,9 @@ static void emitLinkingSection(SectionSink &sink, const IndexSpace &indexSpace,
       symbolTable.writeULEB128(0); // offset within the segment
       symbolTable.writeULEB128(symbol.dataSize);
     } else {
+      assert((!(symbol.flags & wc::WASM_SYMBOL_UNDEFINED) ||
+              (symbol.flags & wc::WASM_SYMBOL_EXPLICIT_NAME)) &&
+             "an undefined symbol has a name only with EXPLICIT_NAME");
       symbolTable.writeULEB128(symbol.elementIndex);
       symbolTable.writeString(symbol.name);
     }
