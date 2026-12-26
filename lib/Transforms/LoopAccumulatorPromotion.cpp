@@ -44,262 +44,165 @@ namespace mlir::transforms {
 #define GEN_PASS_DEF_LOOPACCUMULATORPROMOTION
 #include "Transforms/TransformsPasses.h.inc"
 
-class LoopAccumulatorPromotion
-    : public impl::LoopAccumulatorPromotionBase<LoopAccumulatorPromotion> {
-public:
-  using impl::LoopAccumulatorPromotionBase<
-      LoopAccumulatorPromotion>::LoopAccumulatorPromotionBase;
+namespace {
+/// A load and a store of the same loop-invariant address, where the stored
+/// value is computed from the loaded one.
+struct Candidate {
+  memref::LoadOp loadOp;
+  memref::StoreOp storeOp;
+};
+} // namespace
 
-  void runOnOperation() final {
+static bool hasPositiveTripCount(scf::ForOp forOp) {
+  IntegerAttr lb = getArithConstantIntegerAttr(forOp.getLowerBound());
+  IntegerAttr ub = getArithConstantIntegerAttr(forOp.getUpperBound());
+  return lb && ub && lb.getValue().slt(ub.getValue());
+}
+
+/// Returns the value written to `memref[indices]` by a store that precedes
+/// `beforeOp` with no memory write in between, and a null value otherwise.
+static Value findPrecedingStoreValue(Operation *beforeOp, Value memref,
+                                     OperandRange indices) {
+  for (Operation *prev = beforeOp->getPrevNode(); prev;
+       prev = prev->getPrevNode()) {
+    if (auto storeOp = dyn_cast<memref::StoreOp>(prev)) {
+      // A store to any other address could alias.
+      bool isSameAddress = storeOp.getMemRef() == memref &&
+                           llvm::equal(storeOp.getIndices(), indices);
+      return isSameAddress ? storeOp.getValueToStore() : Value();
+    }
+    if (!isa<memref::LoadOp>(prev) && !isMemoryEffectFree(prev))
+      return nullptr;
+  }
+  return nullptr;
+}
+
+/// A function argument or any other non-allocation source could alias.
+static bool isFromAlloc(Value memref) {
+  return isa_and_nonnull<memref::AllocOp, memref::AllocaOp>(
+      memref.getDefiningOp());
+}
+
+/// Ops that do not declare their effects (func.call, nested loops) are assumed
+/// to access memory unless they are recursively effect-free. Allocating or
+/// freeing does not interfere with a promoted location.
+static bool mayReadOrWriteMemory(Operation &op) {
+  auto memEffects = dyn_cast<MemoryEffectOpInterface>(&op);
+  if (!memEffects)
+    return !isMemoryEffectFree(&op);
+  SmallVector<MemoryEffects::EffectInstance> effects;
+  memEffects.getEffects(effects);
+  return llvm::any_of(effects, [](const MemoryEffects::EffectInstance &effect) {
+    return isa<MemoryEffects::Read, MemoryEffects::Write>(effect.getEffect());
+  });
+}
+
+/// Returns the memrefs with exactly one load and one store in the body of
+/// `forOp` that can be carried in an iter_arg instead.
+static SmallVector<Candidate> collectCandidates(scf::ForOp forOp) {
+  Block *body = forOp.getBody();
+
+  // MapVector: candidates are visited in program order of their loads, so
+  // the emitted IR does not depend on pointer hashing.
+  llvm::MapVector<Value, SmallVector<memref::LoadOp>> loadsByMemref;
+  DenseMap<Value, SmallVector<memref::StoreOp>> storesByMemref;
+  for (Operation &op : *body) {
+    if (auto loadOp = dyn_cast<memref::LoadOp>(&op))
+      loadsByMemref[loadOp.getMemRef()].push_back(loadOp);
+    else if (auto storeOp = dyn_cast<memref::StoreOp>(&op))
+      storesByMemref[storeOp.getMemRef()].push_back(storeOp);
+    else if (!isa<scf::YieldOp>(&op) && mayReadOrWriteMemory(op))
+      return {};
+  }
+
+  SmallVector<Candidate> candidates;
+  for (auto &[memref, memLoads] : loadsByMemref) {
+    auto storeIt = storesByMemref.find(memref);
+    if (memLoads.size() != 1 || storeIt == storesByMemref.end() ||
+        storeIt->second.size() != 1)
+      continue;
+    memref::LoadOp loadOp = memLoads[0];
+    memref::StoreOp storeOp = storeIt->second[0];
+
+    if (!isFromAlloc(memref) || !forOp.isDefinedOutsideOfLoop(memref))
+      continue;
+    bool hasSameInvariantIndices =
+        llvm::equal(loadOp.getIndices(), storeOp.getIndices()) &&
+        llvm::all_of(loadOp.getIndices(), [&](Value index) {
+          return forOp.isDefinedOutsideOfLoop(index);
+        });
+    if (!hasSameInvariantIndices)
+      continue;
+    if (!dependsOnValueWithinBlock(storeOp.getValueToStore(),
+                                   loadOp.getResult(), body))
+      continue;
+
+    candidates.push_back({loadOp, storeOp});
+  }
+  return candidates;
+}
+
+static void promoteLoop(IRRewriter &rewriter, scf::ForOp forOp) {
+  SmallVector<Candidate> candidates = collectCandidates(forOp);
+  if (candidates.empty() || !hasPositiveTripCount(forOp))
+    return;
+
+  rewriter.setInsertionPoint(forOp);
+  SmallVector<Value> initValues;
+  for (auto &c : candidates) {
+    Value init = findPrecedingStoreValue(forOp, c.loadOp.getMemRef(),
+                                         c.loadOp.getIndices());
+    if (!init)
+      init =
+          memref::LoadOp::create(rewriter, c.loadOp.getLoc(),
+                                 c.loadOp.getMemRef(), c.loadOp.getIndices());
+    initValues.push_back(init);
+  }
+
+  unsigned numOrigIterArgs = forOp.getNumRegionIterArgs();
+  auto newYieldFn = [&](OpBuilder &, Location,
+                        ArrayRef<BlockArgument> accumulators) {
+    SmallVector<Value> yieldValues;
+    for (auto [c, accumulator] : llvm::zip_equal(candidates, accumulators)) {
+      rewriter.replaceAllUsesWith(c.loadOp.getResult(), accumulator);
+      // Read after the replacement: the stored value may be the load itself.
+      yieldValues.push_back(c.storeOp.getValueToStore());
+    }
+    return yieldValues;
+  };
+  auto result = forOp.replaceWithAdditionalYields(
+      rewriter, initValues, /*replaceInitOperandUsesInLoop=*/false, newYieldFn);
+  if (failed(result))
+    return;
+  auto newForOp = cast<scf::ForOp>(*result);
+
+  rewriter.setInsertionPointAfter(newForOp);
+  for (auto [i, c] : llvm::enumerate(candidates))
+    memref::StoreOp::create(rewriter, c.storeOp.getLoc(),
+                            newForOp.getResult(numOrigIterArgs + i),
+                            c.storeOp.getMemRef(), c.storeOp.getIndices());
+
+  // replaceWithAdditionalYields moved the body, candidate ops included, into
+  // the new loop.
+  for (auto &c : candidates)
+    rewriter.eraseOp(c.storeOp);
+  for (auto &c : candidates)
+    if (c.loadOp->use_empty())
+      rewriter.eraseOp(c.loadOp);
+}
+
+namespace {
+struct LoopAccumulatorPromotion final
+    : impl::LoopAccumulatorPromotionBase<LoopAccumulatorPromotion> {
+  using LoopAccumulatorPromotionBase::LoopAccumulatorPromotionBase;
+
+  void runOnOperation() override {
     IRRewriter rewriter(&getContext());
     for (scf::ForOp forOp :
          collectOpsInReversePostOrder<scf::ForOp>(getOperation()))
       promoteLoop(rewriter, forOp);
   }
-
-private:
-  /// A candidate load-accumulate-store triple.
-  struct Candidate {
-    memref::LoadOp loadOp;
-    memref::StoreOp storeOp;
-    Value storeValue; // The value being stored (the accumulated result)
-  };
-
-  /// Check if lb < ub can be proven for constant bounds.
-  static bool hasPositiveTripCount(scf::ForOp forOp) {
-    IntegerAttr lb = getArithConstantIntegerAttr(forOp.getLowerBound());
-    IntegerAttr ub = getArithConstantIntegerAttr(forOp.getUpperBound());
-    return lb && ub && lb.getValue().slt(ub.getValue());
-  }
-
-  /// Try to find a preceding store to the same memref+indices before
-  /// `beforeOp`, with no intervening memory writes. Returns the stored
-  /// value if found (enabling store-to-load forwarding), nullptr otherwise.
-  static Value findPrecedingStoreValue(Operation *beforeOp, Value memref,
-                                       OperandRange indices) {
-    Operation *prev = beforeOp->getPrevNode();
-    while (prev) {
-      if (auto storeOp = dyn_cast<memref::StoreOp>(prev)) {
-        if (storeOp.getMemRef() == memref) {
-          auto storeIndices = storeOp.getIndices();
-          if (storeIndices.size() == indices.size() &&
-              std::equal(storeIndices.begin(), storeIndices.end(),
-                         indices.begin()))
-            return storeOp.getValueToStore();
-        }
-        // Store to different address — could alias, stop.
-        return nullptr;
-      }
-      // Loads don't write memory — safe to skip.
-      if (isa<memref::LoadOp>(prev)) {
-        prev = prev->getPrevNode();
-        continue;
-      }
-      // Skip memory-effect-free ops.
-      if (isMemoryEffectFree(prev)) {
-        prev = prev->getPrevNode();
-        continue;
-      }
-      // Unknown side effect — stop.
-      return nullptr;
-    }
-    return nullptr;
-  }
-
-  /// Check if a memref value originates from memref.alloc (not a function arg
-  /// or other aliasable source).
-  static bool isFromAlloc(Value memref) {
-    return memref.getDefiningOp<memref::AllocOp>() != nullptr ||
-           memref.getDefiningOp<memref::AllocaOp>() != nullptr;
-  }
-
-  void promoteLoop(IRRewriter &rewriter, scf::ForOp forOp) {
-    Block *body = forOp.getBody();
-
-    // Collect all loads and stores in the loop body (direct children only).
-    SmallVector<memref::LoadOp> loads;
-    SmallVector<memref::StoreOp> stores;
-    bool hasInterferingSideEffects = false;
-
-    for (auto &op : body->getOperations()) {
-      if (auto loadOp = dyn_cast<memref::LoadOp>(&op)) {
-        loads.push_back(loadOp);
-        continue;
-      }
-      if (auto storeOp = dyn_cast<memref::StoreOp>(&op)) {
-        stores.push_back(storeOp);
-        continue;
-      }
-
-      // Check for ops with memory side effects that are not load/store.
-      // scf.yield is always safe.
-      if (isa<scf::YieldOp>(&op))
-        continue;
-
-      // For any other op, check if it's memory-effect-free.
-      // Ops without MemoryEffectOpInterface are treated conservatively
-      // as potentially having side effects (e.g. func.call, nested loops).
-      if (auto memEffects = dyn_cast<MemoryEffectOpInterface>(&op)) {
-        SmallVector<MemoryEffects::EffectInstance> effects;
-        memEffects.getEffects(effects);
-        for (auto &effect : effects) {
-          if (isa<MemoryEffects::Read>(effect.getEffect()) ||
-              isa<MemoryEffects::Write>(effect.getEffect())) {
-            hasInterferingSideEffects = true;
-            break;
-          }
-        }
-      } else if (!op.hasTrait<OpTrait::HasRecursiveMemoryEffects>() ||
-                 !isMemoryEffectFree(&op)) {
-        // Op doesn't implement MemoryEffectOpInterface — be conservative.
-        // This catches func.call, nested scf.for with side effects, etc.
-        hasInterferingSideEffects = true;
-      }
-    }
-
-    // If there are interfering side effects, bail out entirely.
-    if (hasInterferingSideEffects)
-      return;
-
-    // Build map: memref SSA Value → {loads, stores}
-    // MapVector: candidates are visited in program order of their loads, so
-    // the emitted IR does not depend on pointer hashing.
-    llvm::MapVector<Value, SmallVector<memref::LoadOp>> loadsByMemref;
-    DenseMap<Value, SmallVector<memref::StoreOp>> storesByMemref;
-
-    for (auto loadOp : loads)
-      loadsByMemref[loadOp.getMemRef()].push_back(loadOp);
-    for (auto storeOp : stores)
-      storesByMemref[storeOp.getMemRef()].push_back(storeOp);
-
-    // Find candidates: memrefs with exactly 1 load + 1 store.
-    SmallVector<Candidate> candidates;
-
-    for (auto &[memref, memLoads] : loadsByMemref) {
-      // Exactly 1 load for this memref.
-      if (memLoads.size() != 1)
-        continue;
-
-      auto storeIt = storesByMemref.find(memref);
-      if (storeIt == storesByMemref.end())
-        continue;
-
-      auto &memStores = storeIt->second;
-      // Exactly 1 store for this memref.
-      if (memStores.size() != 1)
-        continue;
-
-      auto loadOp = memLoads[0];
-      auto storeOp = memStores[0];
-
-      // Check memref originates from alloc (not a function arg).
-      if (!isFromAlloc(memref))
-        continue;
-
-      // Check memref value is loop-invariant.
-      if (!forOp.isDefinedOutsideOfLoop(memref))
-        continue;
-
-      // Check all indices are loop-invariant and identical between load/store.
-      auto loadIndices = loadOp.getIndices();
-      auto storeIndices = storeOp.getIndices();
-      if (loadIndices.size() != storeIndices.size())
-        continue;
-
-      bool indicesMatch = true;
-      for (auto [li, si] : llvm::zip(loadIndices, storeIndices)) {
-        if (li != si || !forOp.isDefinedOutsideOfLoop(li)) {
-          indicesMatch = false;
-          break;
-        }
-      }
-      if (!indicesMatch)
-        continue;
-
-      if (!dependsOnValueWithinBlock(storeOp.getValueToStore(),
-                                     loadOp.getResult(), body))
-        continue;
-
-      candidates.push_back({loadOp, storeOp, storeOp.getValueToStore()});
-    }
-
-    if (candidates.empty())
-      return;
-
-    // Trip count check: for constant bounds, verify lb < ub.
-    // For dynamic bounds, skip (conservative).
-    if (!hasPositiveTripCount(forOp))
-      return;
-
-    // Perform the transformation for all candidates at once.
-    // Step 1: Determine initial values — either forward from a preceding
-    // store (avoiding a redundant load) or hoist a load before the loop.
-    rewriter.setInsertionPoint(forOp);
-    SmallVector<Value> initValues;
-    for (auto &c : candidates) {
-      Value forwarded = findPrecedingStoreValue(forOp, c.loadOp.getMemRef(),
-                                                c.loadOp.getIndices());
-      if (forwarded) {
-        initValues.push_back(forwarded);
-      } else {
-        auto hoistedLoad =
-            memref::LoadOp::create(rewriter, c.loadOp.getLoc(),
-                                   c.loadOp.getMemRef(), c.loadOp.getIndices());
-        initValues.push_back(hoistedLoad);
-      }
-    }
-
-    // Step 2: Add iter_args via replaceWithAdditionalYields.
-    unsigned numOrigIterArgs = forOp.getNumRegionIterArgs();
-
-    // Build the yield function: for each new block arg, yield the accumulated
-    // value (what was being stored).
-    SmallVector<memref::StoreOp> storeOps;
-    SmallVector<memref::LoadOp> loadOps;
-    for (auto &c : candidates) {
-      storeOps.push_back(c.storeOp);
-      loadOps.push_back(c.loadOp);
-    }
-
-    auto newYieldFn =
-        [&](OpBuilder &b, Location yieldLoc,
-            ArrayRef<BlockArgument> newBbArgs) -> SmallVector<Value> {
-      SmallVector<Value> yieldValues;
-      for (auto [i, bbArg] : llvm::enumerate(newBbArgs)) {
-        // Replace uses of the load result with the new block arg.
-        rewriter.replaceAllUsesWith(loadOps[i].getResult(), bbArg);
-        // Yield the value that was being stored.
-        yieldValues.push_back(storeOps[i].getValueToStore());
-      }
-      return yieldValues;
-    };
-
-    auto result = forOp.replaceWithAdditionalYields(
-        rewriter, initValues, /*replaceInitOperandUsesInLoop=*/false,
-        newYieldFn);
-    if (failed(result))
-      return;
-
-    auto newForOp = cast<scf::ForOp>(*result);
-
-    // Step 3: Insert stores after the loop for each candidate.
-    rewriter.setInsertionPointAfter(newForOp);
-    for (auto [i, c] : llvm::enumerate(candidates)) {
-      Value loopResult = newForOp.getResult(numOrigIterArgs + i);
-      memref::StoreOp::create(rewriter, c.storeOp.getLoc(), loopResult,
-                              c.storeOp.getMemRef(), c.storeOp.getIndices());
-    }
-
-    // Step 4: Erase original load and store ops (now in the new loop body).
-    // The storeOps/loadOps pointers still refer to ops in the new loop body
-    // since replaceWithAdditionalYields moves the body.
-    for (auto &storeOp : storeOps)
-      rewriter.eraseOp(storeOp);
-    for (auto &loadOp : loadOps) {
-      if (loadOp->use_empty())
-        rewriter.eraseOp(loadOp);
-    }
-  }
 };
+} // namespace
 
 } // namespace mlir::transforms
