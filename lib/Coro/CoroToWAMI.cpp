@@ -50,6 +50,8 @@ struct KindRuntime {
   SmallVector<RuntimeSlot, 1> slots;
   FlatSymbolRefAttr tagSym;
   FlatSymbolRefAttr helperSym;
+  /// Null if the kind has several slots.
+  FlatSymbolRefAttr singleSlotContHelperSym;
 
   /// The resume signature and continuation type shared by all slots.
   const RuntimeSlot &signature() const { return slots.front(); }
@@ -234,6 +236,60 @@ ensureSlotContGlobal(ModuleOp module, Operation *diagOp, StringRef symName,
   return FlatSymbolRefAttr::get(module.getContext(), symName);
 }
 
+/// Ensures function @symName. A function that was just created has an
+/// empty body for the caller to fill in.
+static FailureOr<wasmssa::FuncOp> ensureHelperFunc(ModuleOp module,
+                                                   StringRef symName,
+                                                   FunctionType type,
+                                                   OpBuilder &moduleBuilder) {
+  auto existing =
+      lookupExistingSymbol<wasmssa::FuncOp>(module, module, symName);
+  if (failed(existing))
+    return failure();
+  if (!*existing)
+    return wasmssa::FuncOp::create(moduleBuilder, module.getLoc(), symName,
+                                   type);
+  if (existing->getFunctionType() != type)
+    return module.emitError("symbol @")
+           << symName << " has mismatched helper signature";
+  return *existing;
+}
+
+/// Ensures `coro.rt.cont.<kind>(handle)`, which returns the continuation of the
+/// kind's only slot, or null if `handle` is not the slot's, so that resuming
+/// the result traps. Branches rather than selecting a reference so that
+/// runtimes without ref-select support can execute coroutines that have a
+/// single spawn site.
+static FailureOr<FlatSymbolRefAttr>
+ensureSingleSlotContHelper(ModuleOp module, StringRef kind,
+                           const RuntimeSlot &slot, OpBuilder &moduleBuilder) {
+  Location loc = module.getLoc();
+  Type contType = slot.getNullableContType();
+  FailureOr<wasmssa::FuncOp> helperFunc = ensureHelperFunc(
+      module, ("coro.rt.cont." + kind).str(),
+      moduleBuilder.getFunctionType(moduleBuilder.getI64Type(), contType),
+      moduleBuilder);
+  if (failed(helperFunc))
+    return failure();
+  auto helperSym = FlatSymbolRefAttr::get(helperFunc->getSymNameAttr());
+  if (!helperFunc->getBody().empty())
+    return helperSym;
+
+  Block *entry = helperFunc->addEntryBlock();
+  Block *onMismatch = &helperFunc->getBody().emplaceBlock();
+  OpBuilder b = OpBuilder::atBlockBegin(entry);
+  Value handle = wasmssa::LocalGetOp::create(b, loc, entry->getArgument(0));
+  Value matches = emitHandleMatches(b, loc, handle, slot);
+  auto ifOp = wasmssa::IfOp::create(b, loc, matches, /*inputs=*/ValueRange(),
+                                    /*target=*/onMismatch);
+  b.setInsertionPointToStart(ifOp.createIfBlock());
+  wasmssa::ReturnOp::create(b, loc, loadSlotCont(b, loc, slot));
+  b.setInsertionPointToStart(onMismatch);
+  Value nullCont = wami::RefNullOp::create(b, loc, contType);
+  wasmssa::ReturnOp::create(b, loc, nullCont);
+  return helperSym;
+}
+
 /// Ensures `coro.rt.resume.<kind>(cont, resume args...) -> (done, next cont,
 /// payloads...)`, which resumes `cont` until it yields or returns.
 static FailureOr<FlatSymbolRefAttr>
@@ -251,28 +307,22 @@ ensureCoroResumeHelper(ModuleOp module, StringRef kind,
   llvm::append_range(helperResults, payloadTypes);
   auto helperType = FunctionType::get(ctx, helperInputs, helperResults);
 
-  std::string helperSym = ("coro.rt.resume." + kind).str();
-  auto existing =
-      lookupExistingSymbol<wasmssa::FuncOp>(module, module, helperSym);
-  if (failed(existing))
+  FailureOr<wasmssa::FuncOp> helperFunc = ensureHelperFunc(
+      module, ("coro.rt.resume." + kind).str(), helperType, moduleBuilder);
+  if (failed(helperFunc))
     return failure();
-  if (*existing) {
-    if (existing->getFunctionType() != helperType)
-      return module.emitError("symbol @")
-             << helperSym << " has mismatched helper signature";
-    return FlatSymbolRefAttr::get(ctx, helperSym);
-  }
+  auto helperSym = FlatSymbolRefAttr::get(helperFunc->getSymNameAttr());
+  if (!helperFunc->getBody().empty())
+    return helperSym;
 
-  auto helperFunc =
-      wasmssa::FuncOp::create(moduleBuilder, loc, helperSym, helperType);
-  Block *entry = helperFunc.addEntryBlock();
+  Block *entry = helperFunc->addEntryBlock();
   OpBuilder entryBuilder = OpBuilder::atBlockBegin(entry);
   SmallVector<Value> helperArgs;
   for (BlockArgument argRef : entry->getArguments())
     helperArgs.push_back(
         wasmssa::LocalGetOp::create(entryBuilder, loc, argRef));
 
-  Block *onSuspend = &helperFunc.getBody().emplaceBlock();
+  Block *onSuspend = &helperFunc->getBody().emplaceBlock();
   for (Type payloadType : payloadTypes)
     onSuspend->addArgument(payloadType, loc);
   onSuspend->addArgument(contNullableType, loc);
@@ -300,7 +350,7 @@ ensureCoroResumeHelper(ModuleOp module, StringRef kind,
   llvm::append_range(suspendReturn, onSuspend->getArguments().drop_back());
   wasmssa::ReturnOp::create(suspendBuilder, loc, suspendReturn);
 
-  return FlatSymbolRefAttr::get(ctx, helperSym);
+  return helperSym;
 }
 
 /// Calls the kind's resume helper on `cont` with the resume arguments of
@@ -325,39 +375,16 @@ static void replaceResumeResults(wasmssa::FuncCallOp callOp,
     callOp.getResult(i).replaceAllUsesWith(helperCall.getResult(i));
 }
 
-/// Loads the slot's continuation, or null if `handle` is not the slot's, in
-/// which case the resume traps. Branches rather than selecting a reference so
-/// that runtimes without ref-select support can execute coroutines that have a
-/// single spawn site.
-static Value emitLoadContForHandle(OpBuilder &b, Location loc, Value handle,
-                                   const RuntimeSlot &slot) {
-  Value matches = emitHandleMatches(b, loc, handle, slot);
-  Type contType = slot.getNullableContType();
-  Block *before = b.getInsertionBlock();
-  Block *after = before->splitBlock(b.getInsertionPoint());
-
-  b.setInsertionPointToEnd(before);
-  auto ifOp = wasmssa::IfOp::create(b, loc, matches, /*inputs=*/ValueRange(),
-                                    /*target=*/after);
-  OpBuilder thenBuilder = OpBuilder::atBlockBegin(ifOp.createIfBlock());
-  wasmssa::BlockReturnOp::create(thenBuilder, loc,
-                                 loadSlotCont(thenBuilder, loc, slot));
-  OpBuilder elseBuilder = OpBuilder::atBlockBegin(ifOp.createElseBlock());
-  Value nullCont = wami::RefNullOp::create(elseBuilder, loc, contType);
-  wasmssa::BlockReturnOp::create(elseBuilder, loc, nullCont);
-
-  b.setInsertionPointToStart(after);
-  return after->addArgument(contType, loc);
-}
-
 static void lowerResumeSingleSlot(wasmssa::FuncCallOp callOp,
                                   const KindRuntime &runtime) {
   OpBuilder b(callOp);
   Location loc = callOp.getLoc();
   const RuntimeSlot &slot = runtime.slots.front();
-  Value cont = emitLoadContForHandle(b, loc, callOp.getOperand(0), slot);
+  auto contCall = wasmssa::FuncCallOp::create(
+      b, loc, slot.getNullableContType(), runtime.singleSlotContHelperSym,
+      callOp.getOperand(0));
   wasmssa::FuncCallOp helperCall =
-      emitResumeHelperCall(b, callOp, runtime, cont);
+      emitResumeHelperCall(b, callOp, runtime, contCall.getResult(0));
   Value ready = createSlotStateConst(b, loc, SlotState::Ready);
   Value doneState = createSlotStateConst(b, loc, SlotState::Done);
   Value resumedState =
@@ -557,6 +584,13 @@ LogicalResult CoroWAMILowering::materializeKindRuntime(StringRef kind,
     return failure();
   runtime.tagSym = *tagSym;
   runtime.helperSym = *helperSym;
+  if (runtime.slots.size() > 1)
+    return success();
+  FailureOr<FlatSymbolRefAttr> contHelperSym =
+      ensureSingleSlotContHelper(module, kind, signature, moduleBuilder);
+  if (failed(contHelperSym))
+    return failure();
+  runtime.singleSlotContHelperSym = *contHelperSym;
   return success();
 }
 
@@ -621,7 +655,7 @@ LogicalResult CoroWAMILowering::lowerResume(wasmssa::FuncCallOp callOp,
     return callOp.emitError(
         "resume payload result types do not match implementation");
 
-  if (runtime->slots.size() == 1)
+  if (runtime->singleSlotContHelperSym)
     lowerResumeSingleSlot(callOp, *runtime);
   else
     lowerResumeMultiSlot(callOp, *runtime);
