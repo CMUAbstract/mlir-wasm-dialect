@@ -1,5 +1,5 @@
-// RUN: wasm-opt %s --coro-verify-intrinsics --coro-normalize --wami-convert-all --coro-to-wami | FileCheck %s --check-prefix=WAMI
-// RUN: wasm-opt %s --coro-verify-intrinsics --coro-normalize | mlir-opt --convert-to-llvm --reconcile-unrealized-casts | wasm-opt --coro-to-llvm | FileCheck %s --check-prefix=LLVM
+// RUN: wasm-opt %s -split-input-file --coro-verify-intrinsics --coro-normalize --wami-convert-all --coro-to-wami | FileCheck %s --check-prefix=WAMI
+// RUN: wasm-opt %s -split-input-file --coro-verify-intrinsics --coro-normalize | mlir-opt -split-input-file --convert-to-llvm --reconcile-unrealized-casts | wasm-opt -split-input-file --coro-to-llvm | FileCheck %s --check-prefix=LLVM
 
 // Kinds that differ only in punctuation must not share generated symbols.
 
@@ -34,5 +34,29 @@ module {
         : (i64, i32) -> (i64, i1, i32)
     %sum = arith.addi %r0, %r1 : i32
     return %sum : i32
+  }
+}
+
+// -----
+
+// Kinds need not be bare identifiers.
+
+// WAMI-LABEL: wasmssa.func @spawn_dashed
+// WAMI: wami.ref.func @"coro.impl.a-b" : <@"coro.impl.a-b">
+
+// LLVM-LABEL: llvm.func @spawn_dashed
+// LLVM: llvm.call @"coro.rt.llvm.spawn.a-b"()
+
+module {
+  func.func private @"coro.spawn.a-b"() -> i64
+  func.func private @"coro.resume.a-b"(i64) -> (i64, i1)
+
+  func.func @"coro.impl.a-b"() {
+    return
+  }
+
+  func.func @spawn_dashed() -> i64 {
+    %h = func.call @"coro.spawn.a-b"() : () -> i64
+    return %h : i64
   }
 }

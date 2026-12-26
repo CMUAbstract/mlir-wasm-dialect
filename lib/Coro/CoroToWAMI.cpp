@@ -12,7 +12,6 @@
 #include "WAMI/WAMIOps.h"
 #include "WAMI/WAMITypes.h"
 
-#include "mlir/AsmParser/AsmParser.h"
 #include "mlir/Dialect/WasmSSA/IR/WasmSSA.h"
 #include "mlir/IR/BuiltinOps.h"
 #include "mlir/IR/SymbolTable.h"
@@ -397,14 +396,6 @@ static void lowerResumeMultiSlot(wasmssa::FuncCallOp callOp,
   replaceResumeResults(callOp, helperCall);
 }
 
-static Type parseWamiTypeOrEmit(Operation *at, const Twine &typeText) {
-  std::string text = typeText.str();
-  Type parsed = mlir::parseType(text, at->getContext());
-  if (!parsed)
-    at->emitError("failed to parse generated WAMI type: ") << text;
-  return parsed;
-}
-
 namespace {
 /// Lowers the coro intrinsic calls of one module onto per-spawn-site runtime
 /// slots and per-kind WAMI stack-switching symbols.
@@ -429,7 +420,7 @@ private:
   LogicalResult materializeKindRuntime(StringRef kind, KindRuntime &runtime);
   KindRuntime *lookupKindRuntimeOrEmit(wasmssa::FuncCallOp callOp,
                                        StringRef kind);
-  LogicalResult lowerSpawn(wasmssa::FuncCallOp callOp, StringRef kind);
+  void lowerSpawn(wasmssa::FuncCallOp callOp, StringRef kind);
   LogicalResult lowerResume(wasmssa::FuncCallOp callOp, StringRef kind);
   LogicalResult lowerYield(wasmssa::FuncCallOp callOp, StringRef kind);
   LogicalResult lowerCancel(wasmssa::FuncCallOp callOp, StringRef kind);
@@ -559,21 +550,17 @@ CoroWAMILowering::lookupKindRuntimeOrEmit(wasmssa::FuncCallOp callOp,
   return nullptr;
 }
 
-LogicalResult CoroWAMILowering::lowerSpawn(wasmssa::FuncCallOp callOp,
-                                           StringRef kind) {
+void CoroWAMILowering::lowerSpawn(wasmssa::FuncCallOp callOp, StringRef kind) {
   assert(slotIndexBySpawn.contains(callOp) && "spawn has no runtime slot");
   const RuntimeSlot &slot =
       runtimeByKind.find(kind)->second.slots[slotIndexBySpawn.lookup(callOp)];
   MLIRContext *ctx = module.getContext();
-  std::string implSym = buildImplSymbolForKind(kind);
-  Type funcrefType =
-      parseWamiTypeOrEmit(callOp, "!wami.funcref<@" + implSym + ">");
-  if (!funcrefType)
-    return failure();
+  auto implSym = FlatSymbolRefAttr::get(ctx, buildImplSymbolForKind(kind));
 
   OpBuilder b(callOp);
   Location loc = callOp.getLoc();
-  Value funcRef = wami::RefFuncOp::create(b, loc, funcrefType, implSym);
+  Value funcRef = wami::RefFuncOp::create(
+      b, loc, wami::FuncRefType::get(ctx, implSym), implSym);
   Value cont = wami::ContNewOp::create(
       b, loc, wami::ContType::get(ctx, slot.srcContType, /*nullable=*/false),
       funcRef, slot.srcContType);
@@ -587,7 +574,6 @@ LogicalResult CoroWAMILowering::lowerSpawn(wasmssa::FuncCallOp callOp,
   wasmssa::GlobalSetOp::create(b, loc, slot.contGlobal, cont);
   wasmssa::GlobalSetOp::create(b, loc, slot.stateGlobal, ready);
   callOp.getResult(0).replaceAllUsesWith(createHandleConst(b, loc, slot));
-  return success();
 }
 
 LogicalResult CoroWAMILowering::lowerResume(wasmssa::FuncCallOp callOp,
@@ -707,7 +693,7 @@ CoroWAMILowering::lowerIntrinsicCalls(ArrayRef<IntrinsicCall> calls) {
     LogicalResult result = success();
     switch (intrinsic.op) {
     case CoroIntrinsicOp::Spawn:
-      result = lowerSpawn(callOp, intrinsic.kind);
+      lowerSpawn(callOp, intrinsic.kind);
       break;
     case CoroIntrinsicOp::Resume:
       result = lowerResume(callOp, intrinsic.kind);
