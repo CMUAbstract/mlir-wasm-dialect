@@ -375,10 +375,6 @@ void WasmStackEmitter::emitUnrealizedCast(UnrealizedConversionCastOp castOp) {
   materializeResult(loc, dst);
 }
 
-//===----------------------------------------------------------------------===//
-// Control flow
-//===----------------------------------------------------------------------===//
-
 static ArrayAttr toWasmStackTypeAttrs(OpBuilder &builder, ValueRange values) {
   return builder.getArrayAttr(
       llvm::map_to_vector(values, [](Value value) -> Attribute {
@@ -499,10 +495,6 @@ Block *WasmStackEmitter::emitTerminatorAndGetNext(Operation *terminator) {
   }
   return nullptr;
 }
-
-//===----------------------------------------------------------------------===//
-// Conversions, memory, globals and calls
-//===----------------------------------------------------------------------===//
 
 void WasmStackEmitter::emitConvertOp(Operation *srcOp, bool isSigned) {
   Location loc = srcOp->getLoc();
@@ -659,10 +651,6 @@ void WasmStackEmitter::emitCall(wasmssa::FuncCallOp callOp) {
   CallOp::create(builder, loc, callOp.getCalleeAttr(), TypeAttr::get(funcType));
   materializeResultsTopOfStackFirst(loc, callOp->getResults());
 }
-
-//===----------------------------------------------------------------------===//
-// Stack switching
-//===----------------------------------------------------------------------===//
 
 void WasmStackEmitter::emitRefFunc(wami::RefFuncOp refFuncOp) {
   Location loc = refFuncOp.getLoc();

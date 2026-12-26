@@ -11,10 +11,6 @@
 
 include "mlir/IR/OpBase.td"
 
-//===----------------------------------------------------------------------===//
-// StackEffectOpInterface
-//===----------------------------------------------------------------------===//
-
 def StackEffectOpInterface : OpInterface<"StackEffectOpInterface"> {
   let description = [{
     Interface for operations with stack effects in the wasmstack dialect.

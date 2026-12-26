@@ -11,10 +11,6 @@
 
 include "wasmstack/WasmStackOpBase.td"
 
-//===----------------------------------------------------------------------===//
-// Control Flow Operations
-//===----------------------------------------------------------------------===//
-
 class WasmStack_BlockLikeOp<string mnemonic>
     : WasmStack_Op<mnemonic, [SingleBlock, NoTerminator]> {
   let arguments = (ins
@@ -136,10 +132,6 @@ def WasmStack_NopOp : WasmStack_Op<"nop"> {
   let summary = "No operation";
   let assemblyFormat = "attr-dict";
 }
-
-//===----------------------------------------------------------------------===//
-// Call Operations
-//===----------------------------------------------------------------------===//
 
 def WasmStack_CallOp : WasmStack_Op<"call"> {
   let summary = "Direct function call";

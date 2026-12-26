@@ -20,10 +20,6 @@ using namespace mlir::wasmstack;
 
 #include "wasmstack/WasmStackDialect.cpp.inc"
 
-//===----------------------------------------------------------------------===//
-// WasmStack dialect initialization
-//===----------------------------------------------------------------------===//
-
 void WasmStackDialect::initialize() {
   registerTypes();
   addAttributes<

@@ -16,10 +16,6 @@ using namespace mlir::wasmstack;
 #define GET_TYPEDEF_CLASSES
 #include "wasmstack/WasmStackTypes.cpp.inc"
 
-//===----------------------------------------------------------------------===//
-// Type registration
-//===----------------------------------------------------------------------===//
-
 void WasmStackDialect::registerTypes() {
   addTypes<
 #define GET_TYPEDEF_LIST

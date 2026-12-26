@@ -24,7 +24,6 @@ namespace mlir::wasmstack {
 #define GEN_PASS_REGISTRATION
 #include "wasmstack/WasmStackPasses.h.inc"
 
-/// Registers all WasmStack passes.
 inline void registerPasses() { registerWasmStackPasses(); }
 
 } // namespace mlir::wasmstack

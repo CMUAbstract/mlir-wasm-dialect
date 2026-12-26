@@ -13,19 +13,10 @@ include "mlir/IR/AttrTypeBase.td"
 include "mlir/IR/CommonTypeConstraints.td"
 include "wasmstack/WasmStackDialect.td"
 
-//===----------------------------------------------------------------------===//
-// WasmStack Type Base Class
-//===----------------------------------------------------------------------===//
-
-/// Base type for WasmStack types.
 class WasmStack_Type<string name, string typeMnemonic, list<Trait> traits = []>
     : TypeDef<WasmStack_Dialect, name, traits> {
   let mnemonic = typeMnemonic;
 }
-
-//===----------------------------------------------------------------------===//
-// Reference Types (custom types for Wasm-specific semantics)
-//===----------------------------------------------------------------------===//
 
 def WasmStack_FuncRefType : WasmStack_Type<"FuncRef", "funcref"> {
     let summary = "WebAssembly function reference type";

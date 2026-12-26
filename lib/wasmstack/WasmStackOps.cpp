@@ -22,10 +22,6 @@ using namespace mlir::wasmstack;
 #define GET_OP_CLASSES
 #include "wasmstack/WasmStackOps.cpp.inc"
 
-//===----------------------------------------------------------------------===//
-// FuncOp
-//===----------------------------------------------------------------------===//
-
 ParseResult FuncOp::parse(OpAsmParser &parser, OperationState &result) {
   // Parse: @name : (argTypes) -> (resultTypes) [export("name")] { body }
   StringAttr nameAttr;
@@ -77,10 +73,6 @@ void FuncOp::print(OpAsmPrinter &p) {
                 /*printBlockTerminators=*/true);
 }
 
-//===----------------------------------------------------------------------===//
-// GlobalOp
-//===----------------------------------------------------------------------===//
-
 static bool isWasmValueOrRefType(Type type) {
   return type.isSignlessInteger(32) || type.isSignlessInteger(64) ||
          isa<Float32Type, Float64Type, FuncRefType, ContRefType,
@@ -95,20 +87,12 @@ LogicalResult GlobalOp::verify() {
   return success();
 }
 
-//===----------------------------------------------------------------------===//
-// RefNullOp
-//===----------------------------------------------------------------------===//
-
 LogicalResult RefNullOp::verify() {
   if (!isa<FuncRefType, ContRefType, ExternRefType>(getType()))
     return emitOpError("ref.null expects nullable reference type, got ")
            << getType();
   return success();
 }
-
-//===----------------------------------------------------------------------===//
-// TypeContOp
-//===----------------------------------------------------------------------===//
 
 LogicalResult TypeContOp::verify() {
   if (!SymbolTable::lookupNearestSymbolFrom<TypeFuncOp>(*this,
@@ -117,10 +101,6 @@ LogicalResult TypeContOp::verify() {
            << getFuncTypeAttr();
   return success();
 }
-
-//===----------------------------------------------------------------------===//
-// BrOp and BrIfOp
-//===----------------------------------------------------------------------===//
 
 /// The label `op` defines as a branch target, if any.
 static std::optional<StringRef> getDefinedLabel(Operation *op) {
@@ -150,10 +130,6 @@ LogicalResult BrOp::verify() {
 LogicalResult BrIfOp::verify() {
   return verifyBranchTarget(getOperation(), getTargetAttr().getValue());
 }
-
-//===----------------------------------------------------------------------===//
-// Resume-Like Operations
-//===----------------------------------------------------------------------===//
 
 static constexpr StringLiteral contTypeAttrName = "cont_type";
 static constexpr StringLiteral handlersAttrName = "handlers";

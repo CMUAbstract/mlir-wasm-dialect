@@ -11,10 +11,6 @@
 
 include "wasmstack/WasmStackOpBase.td"
 
-//===----------------------------------------------------------------------===//
-// Stack Manipulation Operations
-//===----------------------------------------------------------------------===//
-
 def WasmStack_DropOp : WasmStack_TypedOp<"drop", [StackT], []> {
   let summary = "Drop top value from stack";
 }

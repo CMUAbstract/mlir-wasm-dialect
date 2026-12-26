@@ -11,10 +11,6 @@
 
 include "wasmstack/WasmStackOpBase.td"
 
-//===----------------------------------------------------------------------===//
-// Constant Operations
-//===----------------------------------------------------------------------===//
-
 def WasmStack_I32ConstOp
     : WasmStack_FixedEffectOp<"i32.const", [], [StackI32]> {
   let summary = "Push i32 constant";
@@ -43,11 +39,6 @@ def WasmStack_F64ConstOp
   let assemblyFormat = "$value attr-dict";
 }
 
-//===----------------------------------------------------------------------===//
-// Arithmetic Operations
-//===----------------------------------------------------------------------===//
-
-// Integer arithmetic
 def WasmStack_AddOp : WasmStack_BinaryOp<"add"> {
   let summary = "Add two values";
 }
@@ -76,7 +67,6 @@ def WasmStack_RemUOp : WasmStack_BinaryOp<"rem_u"> {
   let summary = "Unsigned remainder";
 }
 
-// Bitwise operations
 def WasmStack_AndOp : WasmStack_BinaryOp<"and"> {
   let summary = "Bitwise AND";
 }
@@ -109,7 +99,6 @@ def WasmStack_RotrOp : WasmStack_BinaryOp<"rotr"> {
   let summary = "Rotate right";
 }
 
-// Unary integer operations
 def WasmStack_ClzOp : WasmStack_UnaryOp<"clz"> {
   let summary = "Count leading zeros";
 }
@@ -122,7 +111,6 @@ def WasmStack_PopcntOp : WasmStack_UnaryOp<"popcnt"> {
   let summary = "Population count (number of 1 bits)";
 }
 
-// Float arithmetic
 def WasmStack_FAbsOp : WasmStack_UnaryOp<"abs"> {
   let summary = "Absolute value (float)";
 }
@@ -166,10 +154,6 @@ def WasmStack_FMaxOp : WasmStack_BinaryOp<"max"> {
 def WasmStack_FCopysignOp : WasmStack_BinaryOp<"copysign"> {
   let summary = "Copy sign (float)";
 }
-
-//===----------------------------------------------------------------------===//
-// Comparison Operations
-//===----------------------------------------------------------------------===//
 
 def WasmStack_EqzOp : WasmStack_TestOp<"eqz"> {
   let summary = "Equal to zero test";
@@ -215,8 +199,6 @@ def WasmStack_GeUOp : WasmStack_CompareOp<"ge_u"> {
   let summary = "Unsigned greater than or equal";
 }
 
-// Float comparisons (same structure but for floats)
-// WebAssembly uses lt, gt, le, ge for floats (no signed/unsigned distinction)
 def WasmStack_FLtOp : WasmStack_CompareOp<"lt"> {
   let summary = "Float less than";
 }

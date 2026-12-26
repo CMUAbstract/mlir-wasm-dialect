@@ -11,10 +11,6 @@
 
 include "wasmstack/WasmStackOpBase.td"
 
-//===----------------------------------------------------------------------===//
-// Module Structure Operations
-//===----------------------------------------------------------------------===//
-
 def WasmStack_ModuleOp : WasmStack_Op<"module", [
     IsolatedFromAbove,
     SymbolTable,

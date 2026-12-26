@@ -14,10 +14,6 @@ include "wasmstack/WasmStackInterfaces.td"
 include "mlir/IR/OpBase.td"
 include "mlir/IR/SymbolInterfaces.td"
 
-//===----------------------------------------------------------------------===//
-// Base Operation Classes
-//===----------------------------------------------------------------------===//
-
 // Base class for all WasmStack ops - all are side-effectful (no Pure trait)
 // to prevent unwanted transformations by standard MLIR passes.
 class WasmStack_Op<string mnemonic, list<Trait> traits = []>

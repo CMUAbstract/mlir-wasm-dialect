@@ -11,10 +11,6 @@
 
 include "wasmstack/WasmStackOpBase.td"
 
-//===----------------------------------------------------------------------===//
-// Memory Operations
-//===----------------------------------------------------------------------===//
-
 class WasmStack_LoadOp<string mnemonic>
     : WasmStack_FixedEffectOp<mnemonic, [StackI32], [StackT]> {
   let arguments = (ins

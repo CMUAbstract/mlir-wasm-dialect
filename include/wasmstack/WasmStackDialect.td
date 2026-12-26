@@ -11,10 +11,6 @@
 
 include "mlir/IR/OpBase.td"
 
-//===----------------------------------------------------------------------===//
-// WasmStack dialect definition.
-//===----------------------------------------------------------------------===//
-
 def WasmStack_Dialect : Dialect {
     let name = "wasmstack";
     let summary = "Stack-based WebAssembly dialect for binary emission";

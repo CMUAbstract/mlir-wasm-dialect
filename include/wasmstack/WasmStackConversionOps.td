@@ -11,10 +11,6 @@
 
 include "wasmstack/WasmStackOpBase.td"
 
-//===----------------------------------------------------------------------===//
-// Conversion Operations
-//===----------------------------------------------------------------------===//
-
 class WasmStack_ConversionOp<string mnemonic>
     : WasmStack_FixedEffectOp<mnemonic, ["getSrcType()"], ["getDstType()"]> {
   let arguments = (ins TypeAttr:$src_type, TypeAttr:$dst_type);
@@ -65,7 +61,6 @@ def WasmStack_I64TruncF64UOp : WasmStack_ConversionOp<"i64.trunc_f64_u"> {
   let summary = "Truncate f64 to unsigned i64";
 }
 
-// Saturating (non-trapping) truncation ops
 def WasmStack_I32TruncSatF32SOp : WasmStack_ConversionOp<"i32.trunc_sat_f32_s"> {
   let summary = "Saturating truncate f32 to signed i32";
 }

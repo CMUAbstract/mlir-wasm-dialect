@@ -11,10 +11,6 @@
 
 include "wasmstack/WasmStackOpBase.td"
 
-//===----------------------------------------------------------------------===//
-// Stack Switching Operations (Typed Continuations Proposal)
-//===----------------------------------------------------------------------===//
-
 def WasmStack_TypeFuncOp : WasmStack_Op<"type.func", [SymbolName, Symbol]> {
   let summary = "Declare a function type";
   let description = [{

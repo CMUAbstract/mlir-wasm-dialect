@@ -11,10 +11,6 @@
 
 include "wasmstack/WasmStackOpBase.td"
 
-//===----------------------------------------------------------------------===//
-// Local Variable Operations
-//===----------------------------------------------------------------------===//
-
 def WasmStack_LocalOp : WasmStack_Op<"local"> {
   let summary = "Local variable declaration";
   let description = [{

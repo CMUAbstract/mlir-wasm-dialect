@@ -22,7 +22,6 @@
 #include "wasmstack/WasmStackDialect.h"
 #include "wasmstack/WasmStackTypes.h"
 
-// Include generated interface declarations
 #include "wasmstack/WasmStackInterfaces.h.inc"
 
 #define GET_OP_CLASSES

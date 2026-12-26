@@ -144,10 +144,6 @@ resolveTagSig(Operation *op, FlatSymbolRefAttr ref, const Twine &context) {
   return tag.getType();
 }
 
-//===----------------------------------------------------------------------===//
-// Value and control stacks
-//===----------------------------------------------------------------------===//
-
 LogicalResult StackVerifier::popValue(Type expected) {
   if (unreachable) {
     if (heightInFrame() > 0)
@@ -243,10 +239,6 @@ ControlFrame *StackVerifier::findLabelFrame(StringRef label) {
   auto it = labelToFrameIndex.find(label);
   return it == labelToFrameIndex.end() ? nullptr : &controlStack[it->second];
 }
-
-//===----------------------------------------------------------------------===//
-// Operation verification
-//===----------------------------------------------------------------------===//
 
 LogicalResult StackVerifier::verifyStackOp(Operation *op) {
   currentOp = op;
@@ -566,10 +558,6 @@ LogicalResult StackVerifier::verifyFunction(FuncOp funcOp) {
   return verifyFrame(funcOp, /*label=*/"", /*params=*/{}, results, results,
                      funcOp.getBody());
 }
-
-//===----------------------------------------------------------------------===//
-// Pass
-//===----------------------------------------------------------------------===//
 
 namespace {
 
