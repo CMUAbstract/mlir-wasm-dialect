@@ -30,6 +30,7 @@
 #include "TransformUtils.h"
 #include "Transforms/TransformsPasses.h"
 
+#include "mlir/Analysis/AliasAnalysis.h"
 #include "mlir/Dialect/Arith/IR/Arith.h"
 #include "mlir/Dialect/MemRef/IR/MemRef.h"
 #include "mlir/Dialect/SCF/IR/SCF.h"
@@ -98,7 +99,8 @@ static bool mayReadOrWriteMemory(Operation &op) {
 
 /// Returns the memrefs with exactly one load and one store in the body of
 /// `forOp` that can be carried in an iter_arg instead.
-static SmallVector<Candidate> collectCandidates(scf::ForOp forOp) {
+static SmallVector<Candidate> collectCandidates(scf::ForOp forOp,
+                                                AliasAnalysis &aliasAnalysis) {
   Block *body = forOp.getBody();
 
   // MapVector: candidates are visited in program order of their loads, so
@@ -113,6 +115,15 @@ static SmallVector<Candidate> collectCandidates(scf::ForOp forOp) {
     else if (!isa<scf::YieldOp>(&op) && mayReadOrWriteMemory(op))
       return {};
   }
+
+  auto mayAliasOtherMemref = [&](Value memref) {
+    auto mayAlias = [&](const auto &entry) {
+      return entry.first != memref &&
+             !aliasAnalysis.alias(entry.first, memref).isNo();
+    };
+    return llvm::any_of(loadsByMemref, mayAlias) ||
+           llvm::any_of(storesByMemref, mayAlias);
+  };
 
   SmallVector<Candidate> candidates;
   for (auto &[memref, memLoads] : loadsByMemref) {
@@ -135,14 +146,17 @@ static SmallVector<Candidate> collectCandidates(scf::ForOp forOp) {
     if (!dependsOnValueWithinBlock(storeOp.getValueToStore(),
                                    loadOp.getResult(), body))
       continue;
+    if (mayAliasOtherMemref(memref))
+      continue;
 
     candidates.push_back({loadOp, storeOp});
   }
   return candidates;
 }
 
-static void promoteLoop(IRRewriter &rewriter, scf::ForOp forOp) {
-  SmallVector<Candidate> candidates = collectCandidates(forOp);
+static void promoteLoop(IRRewriter &rewriter, scf::ForOp forOp,
+                        AliasAnalysis &aliasAnalysis) {
+  SmallVector<Candidate> candidates = collectCandidates(forOp, aliasAnalysis);
   if (candidates.empty() || !hasPositiveTripCount(forOp))
     return;
 
@@ -173,9 +187,10 @@ struct LoopAccumulatorPromotion final
 
   void runOnOperation() override {
     IRRewriter rewriter(&getContext());
+    auto &aliasAnalysis = getAnalysis<AliasAnalysis>();
     for (scf::ForOp forOp :
          collectOpsInReversePostOrder<scf::ForOp>(getOperation()))
-      promoteLoop(rewriter, forOp);
+      promoteLoop(rewriter, forOp, aliasAnalysis);
   }
 };
 } // namespace

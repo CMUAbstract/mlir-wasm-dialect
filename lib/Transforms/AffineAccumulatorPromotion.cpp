@@ -42,6 +42,7 @@
 #include "TransformUtils.h"
 #include "Transforms/TransformsPasses.h"
 
+#include "mlir/Analysis/AliasAnalysis.h"
 #include "mlir/Dialect/Affine/Analysis/AffineAnalysis.h"
 #include "mlir/Dialect/Affine/Analysis/LoopAnalysis.h"
 #include "mlir/Dialect/Affine/IR/AffineOps.h"
@@ -102,7 +103,8 @@ static Value findPrecedingStoreValue(Operation *beforeOp,
 
 /// Returns the load/store pairs in the body of `forOp` that can be carried in
 /// an iter_arg instead.
-static SmallVector<Candidate> collectCandidates(affine::AffineForOp forOp) {
+static SmallVector<Candidate> collectCandidates(affine::AffineForOp forOp,
+                                                AliasAnalysis &aliasAnalysis) {
   Block *body = forOp.getBody();
 
   SmallVector<affine::AffineLoadOp> loads;
@@ -160,9 +162,10 @@ static SmallVector<Candidate> collectCandidates(affine::AffineForOp forOp) {
     affine::MemRefAccess candStoreAccess(c.storeOp);
     auto mayDependOnCandStore = [&](const affine::MemRefAccess &other) {
       if (other.opInst == c.loadOp.getOperation() ||
-          other.opInst == c.storeOp.getOperation() ||
-          other.memref != c.storeOp.getMemRef())
+          other.opInst == c.storeOp.getOperation())
         return false;
+      if (other.memref != c.storeOp.getMemRef())
+        return !aliasAnalysis.alias(other.memref, c.storeOp.getMemRef()).isNo();
       return !affine::noDependence(affine::checkMemrefAccessDependence(
           candStoreAccess, other, loopDepth));
     };
@@ -172,8 +175,9 @@ static SmallVector<Candidate> collectCandidates(affine::AffineForOp forOp) {
   return candidates;
 }
 
-static void promoteLoop(IRRewriter &rewriter, affine::AffineForOp forOp) {
-  SmallVector<Candidate> candidates = collectCandidates(forOp);
+static void promoteLoop(IRRewriter &rewriter, affine::AffineForOp forOp,
+                        AliasAnalysis &aliasAnalysis) {
+  SmallVector<Candidate> candidates = collectCandidates(forOp, aliasAnalysis);
   if (candidates.empty())
     return;
 
@@ -204,9 +208,10 @@ struct AffineAccumulatorPromotion final
 
   void runOnOperation() override {
     IRRewriter rewriter(&getContext());
+    auto &aliasAnalysis = getAnalysis<AliasAnalysis>();
     for (affine::AffineForOp forOp :
          collectOpsInReversePostOrder<affine::AffineForOp>(getOperation()))
-      promoteLoop(rewriter, forOp);
+      promoteLoop(rewriter, forOp, aliasAnalysis);
   }
 };
 } // namespace
