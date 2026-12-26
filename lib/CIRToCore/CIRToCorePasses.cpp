@@ -9,6 +9,7 @@
 #include "CIRToCore/CIRToCorePasses.h"
 #include "ConversionContext.h"
 #include "ConversionPatterns/CIRConversionPatterns.h"
+#include "ConversionPatterns/CIRConvertVarArgs.h"
 #include "Diagnostics.h"
 #include "WAMI/WAMIDialect.h"
 
@@ -37,6 +38,7 @@ static void populateCIRToCorePatterns(ConversionContext &context,
   populateCIRConvertFuncPatterns(context, patterns);
   populateCIRConvertGlobalsPatterns(context, patterns);
   populateCIRConvertMemoryPatterns(context, patterns);
+  populateCIRConvertVarArgsPatterns(context, patterns);
 }
 
 /// The conversion driver never visits unreachable blocks, which would leave

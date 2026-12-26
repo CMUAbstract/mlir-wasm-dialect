@@ -10,6 +10,7 @@
 #include "../ConversionSupport/PassedValues.h"
 #include "../Diagnostics.h"
 #include "CIRConversionPatterns.h"
+#include "CIRConvertVarArgs.h"
 #include "WAMI/WAMIOps.h"
 
 #include "mlir/Dialect/Arith/IR/Arith.h"
@@ -135,6 +136,15 @@ CallOpLowering::lowerArguments(cir::CallOp op, cir::FuncType calledType,
     if (failed(passed))
       return failure();
     llvm::append_range(call.arguments, *passed);
+  }
+  if (call.signature.isVariadic) {
+    FailureOr<Value> buffer = createVariadicBuffer(
+        context, builder, loc,
+        TypeRange(op.getArgOperands().getTypes()).drop_front(fixedCount),
+        arguments.drop_front(fixedCount));
+    if (failed(buffer))
+      return failure();
+    call.arguments.push_back(*buffer);
   }
   return call;
 }
