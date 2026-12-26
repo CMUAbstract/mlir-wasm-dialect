@@ -14,7 +14,6 @@
 #include "wasmstack/WasmStackPasses.h"
 #include "Stackification/LocalAllocator.h"
 #include "Stackification/LoweringUtils.h"
-#include "Stackification/StackificationAnalysis.h"
 #include "Stackification/StackificationPlan.h"
 #include "Stackification/TreeWalker.h"
 #include "Stackification/WasmStackEmitter.h"
@@ -41,8 +40,7 @@ namespace mlir::wasmstack {
 /// locals.
 static LogicalResult analyzeStackification(wasmssa::FuncOp funcOp,
                                            StackificationPlan &plan) {
-  UseCountAnalysis useCount(funcOp.getBody());
-  TreeWalker(useCount, plan).processRegion(funcOp.getBody());
+  stackifyRegion(funcOp.getBody(), plan);
 
   // Block arguments arrive on the stack in a position that code motion does
   // not control, so all of them are conservatively stored in locals.
@@ -92,7 +90,7 @@ static LogicalResult lowerGlobalInitializer(wasmssa::GlobalOp srcGlobal,
     return srcGlobal.emitError("expected non-empty initializer region");
   Region &dstInit = dstGlobal.getInit();
   if (dstInit.empty())
-    dstInit.push_back(new Block());
+    dstInit.emplaceBlock();
   builder.setInsertionPointToEnd(&dstInit.front());
 
   bool sawReturn = false;
@@ -168,6 +166,7 @@ private:
 
 LogicalResult ConvertToWasmStack::convertFunction(wasmssa::FuncOp funcOp,
                                                   OpBuilder &builder) {
+  assert(!funcOp.getBody().empty() && "declarations are not converted");
   StackificationPlan plan;
   if (failed(analyzeStackification(funcOp, plan)))
     return failure();
@@ -188,7 +187,7 @@ LogicalResult ConvertToWasmStack::convertFunction(wasmssa::FuncOp funcOp,
     funcOp.emitRemark() << "stackification stats: " << stats();
 
   OpBuilder::InsertionGuard guard(builder);
-  if (failed(WasmStackEmitter(builder, allocator, plan).emitFunction(funcOp)))
+  if (failed(emitWasmStackFunction(builder, allocator, plan, funcOp)))
     return failure();
   funcOp.erase();
   return success();
@@ -220,7 +219,7 @@ LogicalResult ConvertToWasmStack::convertModule(mlir::ModuleOp module) {
   auto wasmModule = wasmstack::ModuleOp::create(builder, module.getLoc(),
                                                 /*sym_name=*/StringAttr());
   if (wasmModule.getBody().empty())
-    wasmModule.getBody().push_back(new Block());
+    wasmModule.getBody().emplaceBlock();
   builder.setInsertionPointToEnd(&wasmModule.getBody().front());
 
   std::string memorySym;

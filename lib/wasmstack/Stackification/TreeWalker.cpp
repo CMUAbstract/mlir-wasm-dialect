@@ -6,18 +6,126 @@
 //
 //===----------------------------------------------------------------------===//
 //
-// This file implements the TreeWalker class which performs LLVM-style
-// stackification by building expression trees.
+// LLVM-style stackification by building expression trees.
 //
 //===----------------------------------------------------------------------===//
 
 #include "TreeWalker.h"
+#include "WAMI/WAMIOps.h"
 #include "mlir/Dialect/WasmSSA/IR/WasmSSA.h"
 #include "mlir/IR/Builders.h"
-#include "mlir/IR/OpDefinition.h"
-#include "llvm/ADT/STLExtras.h"
+#include "mlir/Interfaces/SideEffectInterfaces.h"
+#include "llvm/ADT/DenseSet.h"
 
 namespace mlir::wasmstack {
+
+namespace {
+/// WebAssembly has no volatile semantics, so memory accesses can be reordered
+/// unless they have data dependencies.
+struct DepInfo {
+  bool readsMemory = false;
+  bool writesMemory = false;
+  bool hasSideEffects = false;
+};
+} // namespace
+
+static DepInfo queryDependencies(Operation *op) {
+  DepInfo info;
+
+  // Cheap SSA-only operations are safe to reorder.
+  if (isa<wasmssa::ConstOp, wasmssa::LocalGetOp, wasmssa::LocalSetOp,
+          wasmssa::LocalTeeOp>(op)) {
+    return info;
+  }
+
+  if (isa<wami::LoadOp>(op)) {
+    info.readsMemory = true;
+    return info;
+  }
+
+  if (isa<wami::StoreOp>(op)) {
+    info.writesMemory = true;
+    info.hasSideEffects = true;
+    return info;
+  }
+
+  // Global reads behave like memory reads for ordering.
+  if (isa<wasmssa::GlobalGetOp>(op)) {
+    info.readsMemory = true;
+    return info;
+  }
+
+  if (isa<wasmssa::FuncCallOp>(op)) {
+    info.hasSideEffects = true;
+    info.readsMemory = true;
+    info.writesMemory = true;
+    return info;
+  }
+
+  // Trapping operations must not be moved across side effects.
+  if (isa<wasmssa::DivSIOp, wasmssa::DivUIOp, wasmssa::RemSIOp,
+          wasmssa::RemUIOp>(op)) {
+    info.hasSideEffects = true;
+    return info;
+  }
+
+  if (auto effectIface = dyn_cast<MemoryEffectOpInterface>(op)) {
+    SmallVector<MemoryEffects::EffectInstance, 4> effects;
+    effectIface.getEffects(effects);
+    for (const auto &effect : effects) {
+      if (isa<MemoryEffects::Read>(effect.getEffect())) {
+        info.readsMemory = true;
+        continue;
+      }
+      if (isa<MemoryEffects::Write>(effect.getEffect())) {
+        info.writesMemory = true;
+        continue;
+      }
+      if (isa<MemoryEffects::Allocate, MemoryEffects::Free>(
+              effect.getEffect())) {
+        info.readsMemory = true;
+        info.writesMemory = true;
+        info.hasSideEffects = true;
+        continue;
+      }
+      info.hasSideEffects = true;
+    }
+    return info;
+  }
+
+  // Unknown operations are treated conservatively.
+  info.readsMemory = true;
+  info.writesMemory = true;
+  info.hasSideEffects = true;
+  return info;
+}
+
+static bool mayInterfere(const DepInfo &moved, const DepInfo &crossed) {
+  bool memoryHazard =
+      (moved.readsMemory && crossed.writesMemory) ||
+      (moved.writesMemory && (crossed.readsMemory || crossed.writesMemory));
+  return memoryHazard || moved.hasSideEffects || crossed.hasSideEffects;
+}
+
+/// Whether `defOp` can be moved to immediately before `insertBefore`, which
+/// must follow it in the same block, without reordering observable effects.
+static bool isSafeToMove(Operation *defOp, Operation *insertBefore) {
+  if (defOp->getBlock() != insertBefore->getBlock())
+    return false;
+
+  DepInfo defDeps = queryDependencies(defOp);
+  Operation *crossed = defOp->getNextNode();
+  for (; crossed && crossed != insertBefore; crossed = crossed->getNextNode())
+    if (mayInterfere(defDeps, queryDependencies(crossed)))
+      return false;
+  bool insertBeforeFollowsDef = crossed == insertBefore;
+  return insertBeforeFollowsDef;
+}
+
+/// Whether cloning `op` per use is cheaper than storing its result in a local.
+static bool shouldRematerialize(Operation *op) {
+  return isa<wasmssa::ConstOp, wasmssa::LocalGetOp>(op);
+}
 
 /// An operand must be read on demand, from a local, when a different earlier
 /// operand is not guaranteed to be on the stack already: pre-emitting it would
@@ -55,10 +163,52 @@ static bool requiresLocalBackedOperands(Operation *op) {
              wasmssa::BlockReturnOp, wasmssa::BranchIfOp>(op);
 }
 
-void TreeWalker::processRegion(Region &region) {
-  for (Block &block : llvm::reverse(region))
-    processBlock(block);
-}
+namespace {
+/// Number of uses of each value in a region, nested regions included.
+class UseCountAnalysis {
+public:
+  explicit UseCountAnalysis(Region &region) {
+    region.walk([&](Operation *op) {
+      for (Value operand : op->getOperands())
+        ++useCounts[operand];
+    });
+  }
+
+  bool hasSingleUse(Value value) const { return useCounts.lookup(value) == 1; }
+
+private:
+  DenseMap<Value, unsigned> useCounts;
+};
+
+class TreeWalker {
+public:
+  TreeWalker(Region &region, StackificationPlan &plan)
+      : useCount(region), plan(plan) {}
+
+  void processBlock(Block &block);
+
+private:
+  void processOperation(Operation *op);
+
+  void stackifyBefore(Operation *defOp, Operation *user);
+  void rematerializeForUse(Operation *defOp, Operation *user,
+                           unsigned operandIdx);
+
+  /// Whether `defOp` can be moved immediately before one of the several users
+  /// of `value`, which then consumes it from the stack.
+  bool canUseTee(Operation *defOp, Value value);
+
+  bool canStackify(Operation *defOp, Operation *useOp);
+
+  /// Operations whose result stays on the value stack until the operation
+  /// they were placed in front of consumes it.
+  DenseSet<Operation *> stackifiedOps;
+
+  /// Snapshot taken before the walk rewires any operand.
+  const UseCountAnalysis useCount;
+  StackificationPlan &plan;
+};
+} // namespace
 
 void TreeWalker::processBlock(Block &block) {
   // Snapshot the operations: processing moves and clones them.
@@ -149,6 +299,12 @@ bool TreeWalker::canStackify(Operation *defOp, Operation *useOp) {
   return defOp->getNumResults() == 1 &&
          useCount.hasSingleUse(defOp->getResult(0)) &&
          isSafeToMove(defOp, useOp);
+}
+
+void stackifyRegion(Region &region, StackificationPlan &plan) {
+  TreeWalker walker(region, plan);
+  for (Block &block : llvm::reverse(region))
+    walker.processBlock(block);
 }
 
 } // namespace mlir::wasmstack

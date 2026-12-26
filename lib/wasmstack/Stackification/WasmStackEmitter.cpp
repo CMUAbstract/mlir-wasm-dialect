@@ -6,8 +6,7 @@
 //
 //===----------------------------------------------------------------------===//
 //
-// This file implements the WasmStackEmitter class which emits WasmStack
-// operations from stackified WasmSSA/WAMI operations.
+// Emits WasmStack operations from stackified WasmSSA/WAMI operations.
 //
 //===----------------------------------------------------------------------===//
 
@@ -15,6 +14,7 @@
 #include "LoweringUtils.h"
 #include "WAMI/WAMIOps.h"
 #include "mlir/IR/BuiltinOps.h"
+#include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/Sequence.h"
 #include "llvm/ADT/SmallVectorExtras.h"
 #include "llvm/ADT/Twine.h"
@@ -22,6 +22,131 @@
 #include "llvm/Support/SaveAndRestore.h"
 
 namespace mlir::wasmstack {
+
+namespace {
+/// Emits WasmStack operations from stackified WasmSSA/WAMI operations.
+class WasmStackEmitter {
+public:
+  WasmStackEmitter(OpBuilder &builder, const LocalAllocator &allocator,
+                   const StackificationPlan &plan)
+      : builder(builder), allocator(allocator), plan(plan) {}
+
+  LogicalResult emitFunction(wasmssa::FuncOp srcFunc);
+
+private:
+  void emitOperation(Operation *op);
+
+  /// Emits `op` and drops its stack-resident results when none of them is
+  /// used.
+  void emitOperationAndDropUnused(Operation *op);
+
+  /// Emits `entry` and every block reached by following terminators.
+  void emitBlocksFollowingTerminators(Block &entry);
+
+  /// Emits `terminator` and returns the next block of the linearized path, or
+  /// nullptr when the path ends.
+  Block *emitTerminatorAndGetNext(Operation *terminator);
+
+  /// Emits the blocks of `src` into a new entry block of `dst`.
+  void emitNestedRegion(Region &src, Region &dst);
+
+  /// Block arguments arrive on the stack: local-backed ones are popped into
+  /// their local, the others stay on the stack.
+  void spillOrKeepIncomingBlockArguments(Block &block);
+
+  /// Pushes `value` unless it is already on the stack, where the operation
+  /// being emitted consumes it. Returns false on failure.
+  bool emitOperand(Value value);
+  bool emitOperands(ValueRange values);
+
+  /// Pushes both operands of binary `op`; a repeated operand is pushed the
+  /// second time from its local.
+  bool emitBinaryOperands(Operation *op, StringRef repeatedOperandError);
+
+  template <typename LocalAccessOp>
+  void emitLocalAccess(Location loc, unsigned localIdx) {
+    LocalAccessOp::create(builder, loc, localIdx,
+                          allocator.getLocalType(localIdx));
+  }
+
+  /// Applies the stackification plan to `result`, which is on top of the
+  /// stack: tee-backed results stay there and are mirrored to their local,
+  /// local-only results are popped into their local, all others stay.
+  void materializeResult(Location loc, Value result);
+
+  /// WebAssembly pushes multi-value results with the last result on top.
+  void materializeResultsTopOfStackFirst(Location loc, ResultRange results);
+
+  void fail(Operation *op, const Twine &message);
+
+  std::string generateLabel(StringRef prefix);
+  std::string getLabelForExitLevel(unsigned exitLevel, Operation *contextOp);
+
+  template <typename DstOp, typename SrcOp> void emitBlockLike(SrcOp srcOp);
+  void emitIf(wasmssa::IfOp ifOp);
+
+  /// Emits DstOp annotated with `type`, producing the single result of `op`.
+  template <typename DstOp> void emitTypedOp(Operation *op, Type type);
+  template <typename DstOp> void emitBinaryOp(Operation *op);
+  template <typename DstOp> void emitCompareOp(Operation *op);
+  template <typename DstOp> void emitUnaryOp(Operation *op);
+  template <typename DstOp> void emitTestOp(Operation *op);
+  template <typename DstOp> void emitCastOp(Operation *op);
+
+  /// Lowers wasmssa.local_get/local_set/local_tee to DstOp.
+  template <typename DstOp> void emitSourceLocalAccess(Operation *op);
+
+  void emitConst(wasmssa::ConstOp constOp);
+  void emitSelect(wami::SelectOp selectOp);
+  void emitUnrealizedCast(UnrealizedConversionCastOp castOp);
+  void emitIntFloatConversion(Operation *srcOp, bool isSigned);
+  template <typename SignedOp, typename UnsignedOp>
+  void createSignedOrUnsigned(Location loc, bool isSigned, Type inputType,
+                              Type resultType);
+  template <typename Op> void createMemoryAccess(Location loc, Type type);
+  void emitLoad(wami::LoadOp loadOp);
+  void emitStore(wami::StoreOp storeOp);
+  void emitGlobalGet(wasmssa::GlobalGetOp globalGetOp);
+  void emitGlobalSet(wasmssa::GlobalSetOp globalSetOp);
+  void emitCall(wasmssa::FuncCallOp callOp);
+
+  void emitRefFunc(wami::RefFuncOp refFuncOp);
+  void emitRefNull(wami::RefNullOp refNullOp);
+  void emitContNew(wami::ContNewOp contNewOp);
+  void emitContBind(wami::ContBindOp contBindOp);
+  void emitSuspend(wami::SuspendOp suspendOp);
+  template <typename DstOp, typename SrcOp> void emitResumeLike(SrcOp srcOp);
+  void emitBarrier(wami::BarrierOp barrierOp);
+
+  /// Pushes the arguments and then the continuation of a resume-like `op`.
+  /// They are read from locals to enforce a deterministic stack order even
+  /// when the producers were materialized earlier in a different order.
+  bool emitResumeOperandsFromLocals(Operation *op, Value cont, ValueRange args);
+
+  /// Converts WAMI handler attributes, resolving exit levels to labels.
+  /// Returns null on failure.
+  ArrayAttr translateHandlers(Operation *op, ArrayAttr srcHandlers);
+
+  OpBuilder &builder;
+  const LocalAllocator &allocator;
+  const StackificationPlan &plan;
+
+  /// Values currently on the value stack of the region being emitted.
+  DenseSet<Value> emittedToStack;
+
+  /// Set by fail(): emission stops and no further error is reported.
+  bool hasFailed = false;
+
+  unsigned labelCounter = 0;
+
+  struct Label {
+    std::string name;
+    bool isLoop;
+  };
+  /// Labels of the enclosing block/loop/if operations, innermost last.
+  SmallVector<Label> labelStack;
+};
+} // namespace
 
 static bool isNoOpCastPair(Type srcType, Type dstType) {
   if (srcType == dstType)
@@ -62,16 +187,13 @@ LogicalResult WasmStackEmitter::emitFunction(wasmssa::FuncOp srcFunc) {
        llvm::seq(allocator.getNumParams(), allocator.getNumLocals()))
     LocalOp::create(builder, loc, localIdx, allocator.getLocalType(localIdx));
 
-  if (srcFunc.getBody().empty())
-    return success();
-
   // Parameters already live in their locals, so unlike other incoming block
   // arguments they need no local.set.
   Block &entry = srcFunc.getBody().front();
   for (BlockArgument param : entry.getArguments())
     emittedToStack.insert(param);
   emitBlocksFollowingTerminators(entry);
-  return failure(failed);
+  return failure(hasFailed);
 }
 
 void WasmStackEmitter::emitBlocksFollowingTerminators(Block &entry) {
@@ -79,12 +201,12 @@ void WasmStackEmitter::emitBlocksFollowingTerminators(Block &entry) {
   for (Block *block = &entry; block;) {
     for (Operation &op : block->without_terminator()) {
       emitOperationAndDropUnused(&op);
-      if (failed)
+      if (hasFailed)
         return;
     }
 
     block = emitTerminatorAndGetNext(block->getTerminator());
-    if (failed || !block || !visited.insert(block).second)
+    if (hasFailed || !block || !visited.insert(block).second)
       return;
     spillOrKeepIncomingBlockArguments(*block);
   }
@@ -103,7 +225,7 @@ void WasmStackEmitter::spillOrKeepIncomingBlockArguments(Block &block) {
 void WasmStackEmitter::emitOperationAndDropUnused(Operation *op) {
   bool hasUnusedResults = op->getNumResults() > 0 && op->use_empty();
   emitOperation(op);
-  if (failed || !hasUnusedResults)
+  if (hasFailed || !hasUnusedResults)
     return;
 
   // The last result is on top of the stack.
@@ -113,14 +235,14 @@ void WasmStackEmitter::emitOperationAndDropUnused(Operation *op) {
 }
 
 void WasmStackEmitter::fail(Operation *op, const Twine &message) {
-  if (failed)
+  if (hasFailed)
     return;
-  failed = true;
+  hasFailed = true;
   op->emitError(message);
 }
 
 bool WasmStackEmitter::emitOperand(Value value) {
-  if (failed)
+  if (hasFailed)
     return false;
   if (emittedToStack.erase(value))
     return true;
@@ -143,7 +265,8 @@ bool WasmStackEmitter::emitOperands(ValueRange values) {
 
 bool WasmStackEmitter::emitBinaryOperands(Operation *op,
                                           StringRef repeatedOperandError) {
-  assert(op->getNumOperands() == 2 && op->getNumResults() == 1);
+  assert(op->getNumOperands() == 2 && op->getNumResults() == 1 &&
+         "not a binary op");
   Value lhs = op->getOperand(0);
   Value rhs = op->getOperand(1);
   if (lhs != rhs)
@@ -197,19 +320,22 @@ template <typename DstOp> void WasmStackEmitter::emitCompareOp(Operation *op) {
 }
 
 template <typename DstOp> void WasmStackEmitter::emitUnaryOp(Operation *op) {
-  assert(op->getNumOperands() == 1 && op->getNumResults() == 1);
+  assert(op->getNumOperands() == 1 && op->getNumResults() == 1 &&
+         "not a unary op");
   if (emitOperand(op->getOperand(0)))
     emitTypedOp<DstOp>(op, op->getResult(0).getType());
 }
 
 template <typename DstOp> void WasmStackEmitter::emitTestOp(Operation *op) {
-  assert(op->getNumOperands() == 1 && op->getNumResults() == 1);
+  assert(op->getNumOperands() == 1 && op->getNumResults() == 1 &&
+         "not a unary op");
   if (emitOperand(op->getOperand(0)))
     emitTypedOp<DstOp>(op, op->getOperand(0).getType());
 }
 
 template <typename DstOp> void WasmStackEmitter::emitCastOp(Operation *op) {
-  assert(op->getNumOperands() == 1 && op->getNumResults() == 1);
+  assert(op->getNumOperands() == 1 && op->getNumResults() == 1 &&
+         "not a unary op");
   Value input = op->getOperand(0);
   Value result = op->getResult(0);
   if (!emitOperand(input))
@@ -236,7 +362,7 @@ void WasmStackEmitter::emitSourceLocalAccess(Operation *op) {
 }
 
 void WasmStackEmitter::emitOperation(Operation *op) {
-  if (failed)
+  if (hasFailed)
     return;
 
   llvm::TypeSwitch<Operation *, void>(op)
@@ -284,12 +410,10 @@ void WasmStackEmitter::emitOperation(Operation *op) {
       .Case<wasmssa::CeilOp>([&](auto) { emitUnaryOp<FCeilOp>(op); })
       .Case<wasmssa::FloorOp>([&](auto) { emitUnaryOp<FFloorOp>(op); })
       .Case<wasmssa::TruncOp>([&](auto) { emitUnaryOp<FTruncOp>(op); })
-      .Case<wasmssa::ConvertSOp>(
-          [&](auto) { emitConvertOp(op, /*isSigned=*/true); })
-      .Case<wasmssa::ConvertUOp>(
-          [&](auto) { emitConvertOp(op, /*isSigned=*/false); })
-      .Case<wami::TruncSOp>([&](auto) { emitTruncOp(op, /*isSigned=*/true); })
-      .Case<wami::TruncUOp>([&](auto) { emitTruncOp(op, /*isSigned=*/false); })
+      .Case<wasmssa::ConvertSOp, wami::TruncSOp>(
+          [&](auto) { emitIntFloatConversion(op, /*isSigned=*/true); })
+      .Case<wasmssa::ConvertUOp, wami::TruncUOp>(
+          [&](auto) { emitIntFloatConversion(op, /*isSigned=*/false); })
       .Case<wasmssa::PromoteOp>([&](auto) { emitCastOp<F64PromoteF32Op>(op); })
       .Case<wasmssa::DemoteOp>([&](auto) { emitCastOp<F32DemoteF64Op>(op); })
       .Case<wasmssa::ExtendSI32Op>(
@@ -313,8 +437,10 @@ void WasmStackEmitter::emitOperation(Operation *op) {
       .Case([&](wami::ContNewOp contNewOp) { emitContNew(contNewOp); })
       .Case([&](wami::ContBindOp contBindOp) { emitContBind(contBindOp); })
       .Case([&](wami::SuspendOp suspendOp) { emitSuspend(suspendOp); })
-      .Case([&](wami::ResumeOp resumeOp) { emitResume(resumeOp); })
-      .Case([&](wami::ResumeThrowOp throwOp) { emitResumeThrow(throwOp); })
+      .Case([&](wami::ResumeOp resume) { emitResumeLike<ResumeOp>(resume); })
+      .Case([&](wami::ResumeThrowOp resume) {
+        emitResumeLike<ResumeThrowOp>(resume);
+      })
       .Case([&](wami::BarrierOp barrierOp) { emitBarrier(barrierOp); })
       .Case([&](wasmssa::GlobalGetOp getOp) { emitGlobalGet(getOp); })
       .Case([&](wasmssa::GlobalSetOp setOp) { emitGlobalSet(setOp); })
@@ -329,8 +455,7 @@ void WasmStackEmitter::emitOperation(Operation *op) {
 
 void WasmStackEmitter::emitConst(wasmssa::ConstOp constOp) {
   Location loc = constOp.getLoc();
-  if (::mlir::failed(
-          emitWasmStackConst(builder, loc, constOp.getValueAttr()))) {
+  if (failed(emitWasmStackConst(builder, loc, constOp.getValueAttr()))) {
     fail(constOp, "unsupported wasmssa.const type");
     return;
   }
@@ -409,12 +534,12 @@ void WasmStackEmitter::emitNestedRegion(Region &src, Region &dst) {
 }
 
 template <typename DstOp, typename SrcOp>
-void WasmStackEmitter::emitBlockLike(SrcOp srcOp, StringRef labelPrefix,
-                                     bool isLoop) {
+void WasmStackEmitter::emitBlockLike(SrcOp srcOp) {
   if (!emitOperands(srcOp.getInputs()))
     return;
 
-  std::string label = generateLabel(labelPrefix);
+  bool isLoop = std::is_same_v<DstOp, LoopOp>;
+  std::string label = generateLabel(isLoop ? "loop" : "block");
   auto dstOp = DstOp::create(
       builder, srcOp.getLoc(), builder.getStringAttr(label),
       toWasmStackTypeAttrs(builder, srcOp.getInputs()),
@@ -442,7 +567,7 @@ void WasmStackEmitter::emitIf(wasmssa::IfOp ifOp) {
   // regions count it.
   labelStack.push_back({label, /*isLoop=*/false});
   emitNestedRegion(ifOp.getIf(), wasmIf.getThenBody());
-  if (!failed && !ifOp.getElse().empty())
+  if (!hasFailed && !ifOp.getElse().empty())
     emitNestedRegion(ifOp.getElse(), wasmIf.getElseBody());
   labelStack.pop_back();
 }
@@ -451,12 +576,12 @@ Block *WasmStackEmitter::emitTerminatorAndGetNext(Operation *terminator) {
   Location loc = terminator->getLoc();
 
   if (auto loopOp = dyn_cast<wasmssa::LoopOp>(terminator)) {
-    emitBlockLike<LoopOp>(loopOp, "loop", /*isLoop=*/true);
+    emitBlockLike<LoopOp>(loopOp);
     return loopOp.getTarget();
   }
 
   if (auto blockOp = dyn_cast<wasmssa::BlockOp>(terminator)) {
-    emitBlockLike<BlockOp>(blockOp, "block", /*isLoop=*/false);
+    emitBlockLike<BlockOp>(blockOp);
     return blockOp.getTarget();
   }
 
@@ -473,7 +598,7 @@ Block *WasmStackEmitter::emitTerminatorAndGetNext(Operation *terminator) {
       return nullptr;
     std::string label =
         getLabelForExitLevel(branchIfOp.getExitLevel(), terminator);
-    if (failed)
+    if (hasFailed)
       return nullptr;
     BrIfOp::create(builder, loc, builder.getAttr<FlatSymbolRefAttr>(label));
     return branchIfOp.getElseSuccessor();
@@ -506,7 +631,7 @@ void WasmStackEmitter::createSignedOrUnsigned(Location loc, bool isSigned,
     UnsignedOp::create(builder, loc, inputType, resultType);
 }
 
-void WasmStackEmitter::emitConvertOp(Operation *srcOp, bool isSigned) {
+void WasmStackEmitter::emitIntFloatConversion(Operation *srcOp, bool isSigned) {
   Location loc = srcOp->getLoc();
   Value input = srcOp->getOperand(0);
   Value result = srcOp->getResult(0);
@@ -528,22 +653,9 @@ void WasmStackEmitter::emitConvertOp(Operation *srcOp, bool isSigned) {
   else if (out.isF64() && in.isInteger(64))
     createSignedOrUnsigned<F64ConvertI64SOp, F64ConvertI64UOp>(loc, isSigned,
                                                                in, out);
-  materializeResult(loc, result);
-}
-
-void WasmStackEmitter::emitTruncOp(Operation *srcOp, bool isSigned) {
-  Location loc = srcOp->getLoc();
-  Value input = srcOp->getOperand(0);
-  Value result = srcOp->getResult(0);
-  Type in = input.getType();
-  Type out = result.getType();
-
-  if (!emitOperand(input))
-    return;
-
   // arith.fptosi/fptoui have undefined behavior for out-of-range values, so
   // saturating truncation is a valid and safer lowering than trapping.
-  if (out.isInteger(32) && in.isF32())
+  else if (out.isInteger(32) && in.isF32())
     createSignedOrUnsigned<I32TruncSatF32SOp, I32TruncSatF32UOp>(loc, isSigned,
                                                                  in, out);
   else if (out.isInteger(32) && in.isF64())
@@ -559,10 +671,10 @@ void WasmStackEmitter::emitTruncOp(Operation *srcOp, bool isSigned) {
 }
 
 template <typename Op>
-void WasmStackEmitter::createMemoryAccess(Location loc, Type type,
-                                          unsigned alignment) {
-  Op::create(builder, loc, builder.getI32IntegerAttr(0),
-             builder.getI32IntegerAttr(alignment), TypeAttr::get(type));
+void WasmStackEmitter::createMemoryAccess(Location loc, Type type) {
+  unsigned naturalAlignment = type.getIntOrFloatBitWidth() / 8;
+  Op::create(builder, loc, /*offset=*/builder.getI32IntegerAttr(0),
+             builder.getI32IntegerAttr(naturalAlignment), TypeAttr::get(type));
 }
 
 void WasmStackEmitter::emitLoad(wami::LoadOp loadOp) {
@@ -574,13 +686,13 @@ void WasmStackEmitter::emitLoad(wami::LoadOp loadOp) {
     return;
 
   if (type.isInteger(32))
-    createMemoryAccess<I32LoadOp>(loc, type, 4);
+    createMemoryAccess<I32LoadOp>(loc, type);
   else if (type.isInteger(64))
-    createMemoryAccess<I64LoadOp>(loc, type, 8);
+    createMemoryAccess<I64LoadOp>(loc, type);
   else if (type.isF32())
-    createMemoryAccess<F32LoadOp>(loc, type, 4);
+    createMemoryAccess<F32LoadOp>(loc, type);
   else if (type.isF64())
-    createMemoryAccess<F64LoadOp>(loc, type, 8);
+    createMemoryAccess<F64LoadOp>(loc, type);
   materializeResult(loc, result);
 }
 
@@ -593,13 +705,13 @@ void WasmStackEmitter::emitStore(wami::StoreOp storeOp) {
     return;
 
   if (type.isInteger(32))
-    createMemoryAccess<I32StoreOp>(loc, type, 4);
+    createMemoryAccess<I32StoreOp>(loc, type);
   else if (type.isInteger(64))
-    createMemoryAccess<I64StoreOp>(loc, type, 8);
+    createMemoryAccess<I64StoreOp>(loc, type);
   else if (type.isF32())
-    createMemoryAccess<F32StoreOp>(loc, type, 4);
+    createMemoryAccess<F32StoreOp>(loc, type);
   else if (type.isF64())
-    createMemoryAccess<F64StoreOp>(loc, type, 8);
+    createMemoryAccess<F64StoreOp>(loc, type);
 }
 
 void WasmStackEmitter::emitGlobalGet(wasmssa::GlobalGetOp globalGetOp) {
@@ -709,7 +821,7 @@ ArrayAttr WasmStackEmitter::translateHandlers(Operation *op,
       return {};
     }
     std::string label = getLabelForExitLevel(onLabel.getLevel(), op);
-    if (failed)
+    if (hasFailed)
       return {};
     handlers.push_back(OnLabelHandlerAttr::get(
         ctx, onLabel.getTag(), FlatSymbolRefAttr::get(ctx, label)));
@@ -717,28 +829,16 @@ ArrayAttr WasmStackEmitter::translateHandlers(Operation *op,
   return builder.getArrayAttr(handlers);
 }
 
-void WasmStackEmitter::emitResume(wami::ResumeOp resumeOp) {
-  Location loc = resumeOp.getLoc();
-  if (!emitResumeOperandsFromLocals(resumeOp, resumeOp.getCont(),
-                                    resumeOp.getArgs()))
+template <typename DstOp, typename SrcOp>
+void WasmStackEmitter::emitResumeLike(SrcOp srcOp) {
+  Location loc = srcOp.getLoc();
+  if (!emitResumeOperandsFromLocals(srcOp, srcOp.getCont(), srcOp.getArgs()))
     return;
-  ArrayAttr handlers = translateHandlers(resumeOp, resumeOp.getHandlers());
+  ArrayAttr handlers = translateHandlers(srcOp, srcOp.getHandlers());
   if (!handlers)
     return;
-  ResumeOp::create(builder, loc, resumeOp.getContTypeAttr(), handlers);
-  materializeResultsTopOfStackFirst(loc, resumeOp->getResults());
-}
-
-void WasmStackEmitter::emitResumeThrow(wami::ResumeThrowOp resumeThrowOp) {
-  if (!emitResumeOperandsFromLocals(resumeThrowOp, resumeThrowOp.getCont(),
-                                    resumeThrowOp.getArgs()))
-    return;
-  ArrayAttr handlers =
-      translateHandlers(resumeThrowOp, resumeThrowOp.getHandlers());
-  if (!handlers)
-    return;
-  ResumeThrowOp::create(builder, resumeThrowOp.getLoc(),
-                        resumeThrowOp.getContTypeAttr(), handlers);
+  DstOp::create(builder, loc, srcOp.getContTypeAttr(), handlers);
+  materializeResultsTopOfStackFirst(loc, srcOp->getResults());
 }
 
 void WasmStackEmitter::emitBarrier(wami::BarrierOp barrierOp) {
@@ -746,7 +846,7 @@ void WasmStackEmitter::emitBarrier(wami::BarrierOp barrierOp) {
   Block &entry = barrierOp.getBody().front();
   for (Operation &op : entry.without_terminator()) {
     emitOperationAndDropUnused(&op);
-    if (failed)
+    if (hasFailed)
       return;
   }
 
@@ -758,6 +858,13 @@ void WasmStackEmitter::emitBarrier(wami::BarrierOp barrierOp) {
       barrierOp.getResultTypes());
   BarrierOp::create(builder, loc, TypeAttr::get(barrierType));
   materializeResultsTopOfStackFirst(loc, barrierOp->getResults());
+}
+
+LogicalResult emitWasmStackFunction(OpBuilder &builder,
+                                    const LocalAllocator &allocator,
+                                    const StackificationPlan &plan,
+                                    wasmssa::FuncOp srcFunc) {
+  return WasmStackEmitter(builder, allocator, plan).emitFunction(srcFunc);
 }
 
 } // namespace mlir::wasmstack

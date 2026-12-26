@@ -4,7 +4,6 @@ add_mlir_dialect_library(
   WasmStackTypes.cpp
   WasmStackOps.cpp
   WasmStackPasses.cpp
-  Stackification/StackificationAnalysis.cpp
   Stackification/LocalAllocator.cpp
   Stackification/TreeWalker.cpp
   Stackification/WasmStackEmitter.cpp

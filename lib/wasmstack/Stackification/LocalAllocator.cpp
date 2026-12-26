@@ -30,8 +30,7 @@ LocalAllocator::LocalAllocator(wasmssa::FuncOp funcOp,
       localTypes.push_back(localStorageType(value));
   };
 
-  if (!funcOp.getBody().empty())
-    llvm::for_each(funcOp.getBody().front().getArguments(), assignNextIndex);
+  llvm::for_each(funcOp.getBody().front().getArguments(), assignNextIndex);
   numParams = localTypes.size();
   llvm::for_each(localOrder, assignNextIndex);
   llvm::for_each(teeOrder, assignNextIndex);
