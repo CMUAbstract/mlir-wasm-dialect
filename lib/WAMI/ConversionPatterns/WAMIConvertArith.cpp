@@ -6,11 +6,13 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include "../WasmNumericTypes.h"
 #include "WAMIConversionPatterns.h"
 #include "WAMIConversionUtils.h"
 
 #include "WAMI/WAMIOps.h"
 #include "mlir/Dialect/Arith/IR/Arith.h"
+#include "mlir/Dialect/UB/IR/UBOps.h"
 #include "mlir/Dialect/WasmSSA/IR/WasmSSA.h"
 
 namespace mlir::wami {
@@ -86,6 +88,35 @@ static LogicalResult replaceWithSignedCmp(arith::CmpIOp op,
   Value rhs = signExtend(adaptor.getRhs(), type, op.getLoc(), rewriter);
   rewriter.replaceOpWithNewOp<WasmCmpOp>(op, rewriter.getI32Type(), lhs, rhs);
   return success();
+}
+
+/// Replaces `op` with the negation of a comparison that is false if an operand
+/// is NaN, so that the result is true for NaN.
+template <typename WasmCmpOp>
+static LogicalResult
+replaceWithNegatedCmp(arith::CmpFOp op, arith::CmpFOp::Adaptor adaptor,
+                      ConversionPatternRewriter &rewriter) {
+  Value cmp = WasmCmpOp::create(rewriter, op.getLoc(), rewriter.getI32Type(),
+                                adaptor.getLhs(), adaptor.getRhs());
+  rewriter.replaceOpWithNewOp<wasmssa::EqzOp>(op, cmp);
+  return success();
+}
+
+/// WebAssembly ne is true if an operand is NaN, lt and gt are false.
+static Value createIsLessOrGreater(Value lhs, Value rhs, Location loc,
+                                   ConversionPatternRewriter &rewriter) {
+  Type i32Type = rewriter.getI32Type();
+  Value isLess = wasmssa::LtOp::create(rewriter, loc, i32Type, lhs, rhs);
+  Value isGreater = wasmssa::GtOp::create(rewriter, loc, i32Type, lhs, rhs);
+  return wasmssa::OrOp::create(rewriter, loc, i32Type, isLess, isGreater);
+}
+
+static Value extendToI64(Value value, bool isSigned, Location loc,
+                         ConversionPatternRewriter &rewriter) {
+  Type i64Type = rewriter.getI64Type();
+  if (isSigned)
+    return wasmssa::ExtendSI32Op::create(rewriter, loc, i64Type, value);
+  return wasmssa::ExtendUI32Op::create(rewriter, loc, i64Type, value);
 }
 
 static constexpr char unsupportedResultType[] = "unsupported result type";
@@ -306,6 +337,21 @@ struct ConstantOpLowering : public OpConversionPattern<arith::ConstantOp> {
   }
 };
 
+struct PoisonOpLowering : public OpConversionPattern<ub::PoisonOp> {
+  using OpConversionPattern<ub::PoisonOp>::OpConversionPattern;
+
+  LogicalResult
+  matchAndRewrite(ub::PoisonOp op, OpAdaptor adaptor,
+                  ConversionPatternRewriter &rewriter) const override {
+    Type resultType = getTypeConverter()->convertType(op.getType());
+    if (!resultType || !isWasmNumericType(resultType))
+      return rewriter.notifyMatchFailure(op, unsupportedResultType);
+    rewriter.replaceOp(op,
+                       createZeroConstant(resultType, op.getLoc(), rewriter));
+    return success();
+  }
+};
+
 struct CmpIOpLowering : public OpConversionPattern<arith::CmpIOp> {
   using OpConversionPattern<arith::CmpIOp>::OpConversionPattern;
 
@@ -346,7 +392,19 @@ struct CmpFOpLowering : public OpConversionPattern<arith::CmpFOp> {
   LogicalResult
   matchAndRewrite(arith::CmpFOp op, OpAdaptor adaptor,
                   ConversionPatternRewriter &rewriter) const override {
+    Location loc = op.getLoc();
+    Type i32Type = rewriter.getI32Type();
+    Value lhs = adaptor.getLhs();
+    Value rhs = adaptor.getRhs();
     switch (op.getPredicate()) {
+    case arith::CmpFPredicate::AlwaysFalse:
+      rewriter.replaceOpWithNewOp<wasmssa::ConstOp>(
+          op, rewriter.getI32IntegerAttr(0));
+      return success();
+    case arith::CmpFPredicate::AlwaysTrue:
+      rewriter.replaceOpWithNewOp<wasmssa::ConstOp>(
+          op, rewriter.getI32IntegerAttr(1));
+      return success();
     case arith::CmpFPredicate::OEQ:
       return replaceWithCmp<wasmssa::EqOp>(op, adaptor, rewriter);
     case arith::CmpFPredicate::UNE:
@@ -359,22 +417,39 @@ struct CmpFOpLowering : public OpConversionPattern<arith::CmpFOp> {
       return replaceWithCmp<wasmssa::GtOp>(op, adaptor, rewriter);
     case arith::CmpFPredicate::OGE:
       return replaceWithCmp<wasmssa::GeOp>(op, adaptor, rewriter);
-    case arith::CmpFPredicate::ONE: {
-      // WebAssembly ne is true if an operand is NaN, lt and gt are false.
-      Location loc = op.getLoc();
-      Type i32Type = rewriter.getI32Type();
-      Value isLess = wasmssa::LtOp::create(rewriter, loc, i32Type,
-                                           adaptor.getLhs(), adaptor.getRhs());
-      Value isGreater = wasmssa::GtOp::create(
-          rewriter, loc, i32Type, adaptor.getLhs(), adaptor.getRhs());
-      rewriter.replaceOpWithNewOp<wasmssa::OrOp>(op, i32Type, isLess,
-                                                 isGreater);
+    case arith::CmpFPredicate::ULT:
+      return replaceWithNegatedCmp<wasmssa::GeOp>(op, adaptor, rewriter);
+    case arith::CmpFPredicate::ULE:
+      return replaceWithNegatedCmp<wasmssa::GtOp>(op, adaptor, rewriter);
+    case arith::CmpFPredicate::UGT:
+      return replaceWithNegatedCmp<wasmssa::LeOp>(op, adaptor, rewriter);
+    case arith::CmpFPredicate::UGE:
+      return replaceWithNegatedCmp<wasmssa::LtOp>(op, adaptor, rewriter);
+    case arith::CmpFPredicate::ONE:
+      rewriter.replaceOp(op, createIsLessOrGreater(lhs, rhs, loc, rewriter));
+      return success();
+    case arith::CmpFPredicate::UEQ:
+      rewriter.replaceOpWithNewOp<wasmssa::EqzOp>(
+          op, createIsLessOrGreater(lhs, rhs, loc, rewriter));
+      return success();
+    case arith::CmpFPredicate::ORD: {
+      Value lhsIsNumber =
+          wasmssa::EqOp::create(rewriter, loc, i32Type, lhs, lhs);
+      Value rhsIsNumber =
+          wasmssa::EqOp::create(rewriter, loc, i32Type, rhs, rhs);
+      rewriter.replaceOpWithNewOp<wasmssa::AndOp>(op, i32Type, lhsIsNumber,
+                                                  rhsIsNumber);
       return success();
     }
-    default:
-      return rewriter.notifyMatchFailure(op,
-                                         "unsupported comparison predicate");
+    case arith::CmpFPredicate::UNO: {
+      Value lhsIsNaN = wasmssa::NeOp::create(rewriter, loc, i32Type, lhs, lhs);
+      Value rhsIsNaN = wasmssa::NeOp::create(rewriter, loc, i32Type, rhs, rhs);
+      rewriter.replaceOpWithNewOp<wasmssa::OrOp>(op, i32Type, lhsIsNaN,
+                                                 rhsIsNaN);
+      return success();
     }
+    }
+    llvm_unreachable("unknown comparison predicate");
   }
 };
 
@@ -469,6 +544,99 @@ struct TruncFOpLowering : public OpConversionPattern<arith::TruncFOp> {
   }
 };
 
+struct BitcastOpLowering : public OpConversionPattern<arith::BitcastOp> {
+  using OpConversionPattern<arith::BitcastOp>::OpConversionPattern;
+
+  LogicalResult
+  matchAndRewrite(arith::BitcastOp op, OpAdaptor adaptor,
+                  ConversionPatternRewriter &rewriter) const override {
+    Type sourceType = op.getIn().getType();
+    Type resultType = op.getType();
+    if (!isWasmNumericType(sourceType) || !isWasmNumericType(resultType))
+      return rewriter.notifyMatchFailure(
+          op, "bitcast is supported between i32/f32 and between i64/f64");
+    if (sourceType == resultType)
+      rewriter.replaceOp(op, adaptor.getIn());
+    else
+      rewriter.replaceOpWithNewOp<wasmssa::ReinterpretOp>(op, resultType,
+                                                          adaptor.getIn());
+    return success();
+  }
+};
+
+struct RemFOpLowering : public OpConversionPattern<arith::RemFOp> {
+  using OpConversionPattern<arith::RemFOp>::OpConversionPattern;
+
+  LogicalResult
+  matchAndRewrite(arith::RemFOp op, OpAdaptor adaptor,
+                  ConversionPatternRewriter &rewriter) const override {
+    Type type = op.getType();
+    if (!isWasmNumericType(type))
+      return rewriter.notifyMatchFailure(op, unsupportedResultType);
+    FunctionType signature = rewriter.getFunctionType({type, type}, {type});
+    FailureOr<SmallVector<Value>> results =
+        createRuntimeCall(rewriter, op, type.isF32() ? "fmodf" : "fmod",
+                          signature, {adaptor.getLhs(), adaptor.getRhs()});
+    if (failed(results))
+      return failure();
+    rewriter.replaceOp(op, *results);
+    return success();
+  }
+};
+
+struct AddUIExtendedOpLowering
+    : public OpConversionPattern<arith::AddUIExtendedOp> {
+  using OpConversionPattern<arith::AddUIExtendedOp>::OpConversionPattern;
+
+  LogicalResult
+  matchAndRewrite(arith::AddUIExtendedOp op, OpAdaptor adaptor,
+                  ConversionPatternRewriter &rewriter) const override {
+    Location loc = op.getLoc();
+    Type type = op.getSum().getType();
+    if (!isWasmNumericType(type))
+      return rewriter.notifyMatchFailure(
+          op, "extended addition is supported on i32 and i64");
+    Value sum = wasmssa::AddOp::create(rewriter, loc, type, adaptor.getLhs(),
+                                       adaptor.getRhs());
+    Value overflow = wasmssa::LtUIOp::create(
+        rewriter, loc, rewriter.getI32Type(), sum, adaptor.getLhs());
+    rewriter.replaceOp(op, {sum, overflow});
+    return success();
+  }
+};
+
+template <typename ArithOp, bool isSigned>
+struct MulExtendedOpLowering : public OpConversionPattern<ArithOp> {
+  using OpConversionPattern<ArithOp>::OpConversionPattern;
+
+  LogicalResult
+  matchAndRewrite(ArithOp op, typename ArithOp::Adaptor adaptor,
+                  ConversionPatternRewriter &rewriter) const override {
+    if (!op.getLow().getType().isInteger(32))
+      return rewriter.notifyMatchFailure(
+          op, "extended multiplication is supported on i32 only; wider "
+              "operands need a wide-integer expansion first");
+    Location loc = op.getLoc();
+    Type i32Type = rewriter.getI32Type();
+    Type i64Type = rewriter.getI64Type();
+    Value lhs = extendToI64(adaptor.getLhs(), isSigned, loc, rewriter);
+    Value rhs = extendToI64(adaptor.getRhs(), isSigned, loc, rewriter);
+    Value product = wasmssa::MulOp::create(rewriter, loc, i64Type, lhs, rhs);
+    Value low = wasmssa::WrapOp::create(rewriter, loc, i32Type, product);
+    Value shift =
+        wasmssa::ConstOp::create(rewriter, loc, rewriter.getI64IntegerAttr(32));
+    Value highBits =
+        wasmssa::ShRUOp::create(rewriter, loc, i64Type, product, shift);
+    Value high = wasmssa::WrapOp::create(rewriter, loc, i32Type, highBits);
+    rewriter.replaceOp(op, {low, high});
+    return success();
+  }
+};
+using MulSIExtendedOpLowering =
+    MulExtendedOpLowering<arith::MulSIExtendedOp, /*isSigned=*/true>;
+using MulUIExtendedOpLowering =
+    MulExtendedOpLowering<arith::MulUIExtendedOp, /*isSigned=*/false>;
+
 } // namespace
 
 void populateWAMIConvertArithPatterns(TypeConverter &typeConverter,
@@ -484,7 +652,9 @@ void populateWAMIConvertArithPatterns(TypeConverter &typeConverter,
       ExtUIOpLowering, ExtSIOpLowering, TruncIOpLowering, IndexCastOpLowering,
       IndexCastUIOpLowering, SelectOpLowering, SIToFPOpLowering,
       UIToFPOpLowering, ExtFOpLowering, TruncFOpLowering, FPToSIOpLowering,
-      FPToUIOpLowering, NegFOpLowering>(typeConverter, patterns.getContext());
+      FPToUIOpLowering, NegFOpLowering, PoisonOpLowering, BitcastOpLowering,
+      RemFOpLowering, AddUIExtendedOpLowering, MulSIExtendedOpLowering,
+      MulUIExtendedOpLowering>(typeConverter, patterns.getContext());
 }
 
 } // namespace mlir::wami

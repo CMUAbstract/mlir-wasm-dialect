@@ -17,6 +17,7 @@
 #include "mlir/Dialect/Math/IR/Math.h"
 #include "mlir/Dialect/MemRef/IR/MemRef.h"
 #include "mlir/Dialect/SCF/IR/SCF.h"
+#include "mlir/Dialect/UB/IR/UBOps.h"
 #include "mlir/Dialect/WasmSSA/IR/WasmSSA.h"
 #include "mlir/IR/BuiltinOps.h"
 #include "mlir/IR/PatternMatch.h"
@@ -35,11 +36,19 @@ namespace mlir::wami {
 using PopulatePatternsFn =
     function_ref<void(TypeConverter &, RewritePatternSet &)>;
 
-/// Converts every op of `SourceDialects` in `module` with the patterns added
-/// by `populatePatterns`. All other source and target dialects stay legal, so
-/// that their ops (which may be cloned or created by patterns) are accepted by
-/// the conversion framework.
-template <typename... SourceDialects>
+template <typename DialectOrOp>
+static void addIllegalSource(ConversionTarget &target) {
+  if constexpr (std::is_base_of_v<Dialect, DialectOrOp>)
+    target.addIllegalDialect<DialectOrOp>();
+  else
+    target.addIllegalOp<DialectOrOp>();
+}
+
+/// Converts every op of `Sources`, each a dialect or a single op, in `module`
+/// with the patterns added by `populatePatterns`. All other source and target
+/// dialects stay legal, so that their ops (which may be cloned or created by
+/// patterns) are accepted by the conversion framework.
+template <typename... Sources>
 static LogicalResult convertDialects(ModuleOp module,
                                      PopulatePatternsFn populatePatterns) {
   MLIRContext *context = module.getContext();
@@ -49,9 +58,9 @@ static LogicalResult convertDialects(ModuleOp module,
   target.addLegalDialect<wasmssa::WasmSSADialect, WAMIDialect,
                          arith::ArithDialect, math::MathDialect,
                          func::FuncDialect, scf::SCFDialect,
-                         memref::MemRefDialect>();
+                         memref::MemRefDialect, ub::UBDialect>();
   target.addLegalOp<UnrealizedConversionCastOp>();
-  target.addIllegalDialect<SourceDialects...>();
+  (addIllegalSource<Sources>(target), ...);
 
   RewritePatternSet patterns(context);
   populatePatterns(typeConverter, patterns);
@@ -77,7 +86,7 @@ struct WAMIConvertArith final : impl::WAMIConvertArithBase<WAMIConvertArith> {
   using WAMIConvertArithBase::WAMIConvertArithBase;
 
   void runOnOperation() override {
-    if (failed(convertDialects<arith::ArithDialect>(
+    if (failed(convertDialects<arith::ArithDialect, ub::PoisonOp>(
             getOperation(), populateWAMIConvertArithPatterns)))
       signalPassFailure();
   }
@@ -97,7 +106,7 @@ struct WAMIConvertFunc final : impl::WAMIConvertFuncBase<WAMIConvertFunc> {
   using WAMIConvertFuncBase::WAMIConvertFuncBase;
 
   void runOnOperation() override {
-    if (failed(convertDialects<func::FuncDialect>(
+    if (failed(convertDialects<func::FuncDialect, ub::UnreachableOp>(
             getOperation(), populateWAMIConvertFuncPatterns)))
       signalPassFailure();
   }
@@ -145,10 +154,11 @@ struct WAMIConvertAll final : impl::WAMIConvertAllBase<WAMIConvertAll> {
       populateWAMIConvertMemrefPatterns(typeConverter, patterns,
                                         baseAddressAnalysis);
     };
-    if (failed(convertDialects<arith::ArithDialect, math::MathDialect,
-                               func::FuncDialect, scf::SCFDialect,
-                               memref::MemRefDialect>(module,
-                                                      populateAllPatterns)) ||
+    if (failed(
+            convertDialects<arith::ArithDialect, math::MathDialect,
+                            func::FuncDialect, scf::SCFDialect,
+                            memref::MemRefDialect, ub::PoisonOp,
+                            ub::UnreachableOp>(module, populateAllPatterns)) ||
         failed(reconcileAllUnrealizedCasts(module)))
       signalPassFailure();
   }
