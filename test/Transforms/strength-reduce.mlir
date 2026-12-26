@@ -3,6 +3,10 @@
 func.func private @use_i32(i32) -> ()
 func.func private @use_i64(i64) -> ()
 func.func private @use_index(index) -> ()
+wasmssa.import_func "malloc" from "env" as @malloc : (i32) -> i32
+
+// Loop bounds are cast from i8 where the test needs a bound that is only known
+// at run time but provably stays in the index range once scaled and shifted.
 
 //===----------------------------------------------------------------------===//
 // Test 1: Basic single multiply (lb=0, step=1)
@@ -16,7 +20,8 @@ func.func private @use_index(index) -> ()
 // CHECK:           %[[CAST:.*]] = arith.index_cast %[[I]] : index to i32
 // CHECK:           call @use_i32(%[[CAST]])
 // CHECK:         }
-func.func @basic_single_multiply(%n: index) {
+func.func @basic_single_multiply(%n_i8: i8) {
+  %n = arith.index_cast %n_i8 : i8 to index
   %c0 = arith.constant 0 : index
   %c1 = arith.constant 1 : index
   %c4 = arith.constant 4 : i32
@@ -41,7 +46,8 @@ func.func @basic_single_multiply(%n: index) {
 // CHECK:           %[[CAST:.*]] = arith.index_cast %[[I]] : index to i32
 // CHECK:           call @use_i32(%[[CAST]])
 // CHECK:         }
-func.func @nonzero_lower_bound(%n: index) {
+func.func @nonzero_lower_bound(%n_i8: i8) {
+  %n = arith.index_cast %n_i8 : i8 to index
   %c5 = arith.constant 5 : index
   %c1 = arith.constant 1 : index
   %c4 = arith.constant 4 : i32
@@ -66,7 +72,8 @@ func.func @nonzero_lower_bound(%n: index) {
 // CHECK:           %[[CAST:.*]] = arith.index_cast %[[I]] : index to i32
 // CHECK:           call @use_i32(%[[CAST]])
 // CHECK:         }
-func.func @nonunit_step(%n: index) {
+func.func @nonunit_step(%n_i8: i8) {
+  %n = arith.index_cast %n_i8 : i8 to index
   %c0 = arith.constant 0 : index
   %c3 = arith.constant 3 : index
   %c4 = arith.constant 4 : i32
@@ -120,7 +127,8 @@ func.func @nested_loops(%n: index) {
 // CHECK:           %[[CAST:.*]] = arith.index_cast %[[I]] : index to i32
 // CHECK:           call @use_i32(%[[CAST]])
 // CHECK:         }
-func.func @factor_on_left(%n: index) {
+func.func @factor_on_left(%n_i8: i8) {
+  %n = arith.index_cast %n_i8 : i8 to index
   %c0 = arith.constant 0 : index
   %c1 = arith.constant 1 : index
   %c4 = arith.constant 4 : i32
@@ -142,7 +150,8 @@ func.func @factor_on_left(%n: index) {
 // CHECK:           call @use_i32
 // CHECK:           arith.addi %[[EXISTING]],
 // CHECK:           scf.yield
-func.func @existing_iter_args(%n: index) {
+func.func @existing_iter_args(%n_i8: i8) {
+  %n = arith.index_cast %n_i8 : i8 to index
   %c0 = arith.constant 0 : index
   %c1 = arith.constant 1 : index
   %c4 = arith.constant 4 : i32
@@ -169,7 +178,8 @@ func.func @existing_iter_args(%n: index) {
 // CHECK-NOT:       arith.muli
 // CHECK:           call @use_index(%[[I]])
 // CHECK:         }
-func.func @direct_iv_multiply(%n: index) {
+func.func @direct_iv_multiply(%n_i8: i8) {
+  %n = arith.index_cast %n_i8 : i8 to index
   %c0 = arith.constant 0 : index
   %c1 = arith.constant 1 : index
   %c4 = arith.constant 4 : index
@@ -192,7 +202,8 @@ func.func @direct_iv_multiply(%n: index) {
 // CHECK-NOT:       arith.muli
 // CHECK:           call @use_index(%[[I]])
 // CHECK:         }
-func.func @direct_iv_nonzero_lb(%n: index) {
+func.func @direct_iv_nonzero_lb(%n_i8: i8) {
+  %n = arith.index_cast %n_i8 : i8 to index
   %c5 = arith.constant 5 : index
   %c1 = arith.constant 1 : index
   %c4 = arith.constant 4 : index
@@ -215,7 +226,8 @@ func.func @direct_iv_nonzero_lb(%n: index) {
 // CHECK:           %[[CAST:.*]] = arith.index_cast %[[I]] : index to i32
 // CHECK:           call @use_i32(%[[CAST]])
 // CHECK:         }
-func.func @basic_shift_left(%n: index) {
+func.func @basic_shift_left(%n_i8: i8) {
+  %n = arith.index_cast %n_i8 : i8 to index
   %c0 = arith.constant 0 : index
   %c1 = arith.constant 1 : index
   %c2 = arith.constant 2 : i32
@@ -241,7 +253,8 @@ func.func @basic_shift_left(%n: index) {
 // CHECK:           %[[CAST:.*]] = arith.index_cast %[[I]] : index to i32
 // CHECK:           call @use_i32(%[[CAST]])
 // CHECK:         }
-func.func @shift_left_nonzero_lb_step(%n: index) {
+func.func @shift_left_nonzero_lb_step(%n_i8: i8) {
+  %n = arith.index_cast %n_i8 : i8 to index
   %c2_idx = arith.constant 2 : index
   %c3 = arith.constant 3 : index
   %c2 = arith.constant 2 : i32
@@ -318,7 +331,8 @@ func.func @extui_chain(%n: index) {
 // CHECK:           %[[CAST:.*]] = arith.index_cast %[[I]] : index to i32
 // CHECK:           call @use_i32(%[[CAST]])
 // CHECK:         }
-func.func @addi_basic(%n: index) {
+func.func @addi_basic(%n_i8: i8) {
+  %n = arith.index_cast %n_i8 : i8 to index
   %c0 = arith.constant 0 : index
   %c1 = arith.constant 1 : index
   %c4 = arith.constant 4 : i32
@@ -348,7 +362,8 @@ func.func @addi_basic(%n: index) {
 // CHECK:           %[[CAST:.*]] = arith.index_cast %[[I]] : index to i32
 // CHECK:           call @use_i32(%[[CAST]])
 // CHECK:         }
-func.func @addi_nonzero_lb(%n: index) {
+func.func @addi_nonzero_lb(%n_i8: i8) {
+  %n = arith.index_cast %n_i8 : i8 to index
   %c5 = arith.constant 5 : index
   %c1 = arith.constant 1 : index
   %c4 = arith.constant 4 : i32
@@ -374,7 +389,8 @@ func.func @addi_nonzero_lb(%n: index) {
 // CHECK:           %[[ADDR:.*]] = arith.addi %[[CAST]], %{{.*}} : i32
 // CHECK:           call @use_i32(%[[ADDR]])
 // CHECK:         }
-func.func @addi_mixed_uses(%n: index) {
+func.func @addi_mixed_uses(%n_i8: i8) {
+  %n = arith.index_cast %n_i8 : i8 to index
   %c0 = arith.constant 0 : index
   %c1 = arith.constant 1 : index
   %c4 = arith.constant 4 : i32
@@ -402,7 +418,8 @@ func.func @addi_mixed_uses(%n: index) {
 // CHECK:           call @use_i32
 // CHECK:           call @use_i32
 // CHECK:         }
-func.func @addi_multiple_offsets(%n: index) {
+func.func @addi_multiple_offsets(%n_i8: i8) {
+  %n = arith.index_cast %n_i8 : i8 to index
   %c0 = arith.constant 0 : index
   %c1 = arith.constant 1 : index
   %c4 = arith.constant 4 : i32
@@ -433,7 +450,8 @@ func.func @addi_multiple_offsets(%n: index) {
 // CHECK:           %[[CAST:.*]] = arith.index_cast %[[I]] : index to i32
 // CHECK:           call @use_i32(%[[CAST]])
 // CHECK:         }
-func.func @addi_shli(%n: index) {
+func.func @addi_shli(%n_i8: i8) {
+  %n = arith.index_cast %n_i8 : i8 to index
   %c0 = arith.constant 0 : index
   %c1 = arith.constant 1 : index
   %c2 = arith.constant 2 : i32
@@ -460,7 +478,8 @@ func.func @addi_shli(%n: index) {
 // CHECK-NOT:       arith.addi
 // CHECK:           call @use_index(%[[I]])
 // CHECK:         }
-func.func @addi_direct_iv(%n: index) {
+func.func @addi_direct_iv(%n_i8: i8) {
+  %n = arith.index_cast %n_i8 : i8 to index
   %c0 = arith.constant 0 : index
   %c1 = arith.constant 1 : index
   %c4 = arith.constant 4 : index
@@ -488,7 +507,8 @@ func.func @addi_direct_iv(%n: index) {
 // CHECK:           arith.index_cast
 // CHECK:           call @use_i32
 // CHECK:         }
-func.func @distribute_cast_addi_mul(%n: index) {
+func.func @distribute_cast_addi_mul(%n_i8: i8) {
+  %n = arith.index_cast %n_i8 : i8 to index
   %c0 = arith.constant 0 : index
   %c1 = arith.constant 1 : index
   %c8 = arith.constant 8 : i32
@@ -517,7 +537,8 @@ func.func @distribute_cast_addi_mul(%n: index) {
 // CHECK:           arith.index_cast
 // CHECK:           call @use_i32
 // CHECK:         }
-func.func @distribute_cast_addi_shli(%n: index) {
+func.func @distribute_cast_addi_shli(%n_i8: i8) {
+  %n = arith.index_cast %n_i8 : i8 to index
   %c0 = arith.constant 0 : index
   %c1 = arith.constant 1 : index
   %c3 = arith.constant 3 : i32
@@ -545,7 +566,8 @@ func.func @distribute_cast_addi_shli(%n: index) {
 // CHECK:           arith.index_cast
 // CHECK:           call @use_i32
 // CHECK:         }
-func.func @distribute_subi(%n: index) {
+func.func @distribute_subi(%n_i8: i8) {
+  %n = arith.index_cast %n_i8 : i8 to index
   %c0 = arith.constant 0 : index
   %c1 = arith.constant 1 : index
   %c8 = arith.constant 8 : i32
@@ -601,7 +623,8 @@ func.func @distribute_extsi_chain(%n: index) {
 // CHECK:           arith.addi
 // CHECK:           call @use_i32
 // CHECK:         }
-func.func @distribute_jacobi(%n: index, %base: i32) {
+func.func @distribute_jacobi(%n_i8: i8, %base: i32) {
+  %n = arith.index_cast %n_i8 : i8 to index
   %c0 = arith.constant 0 : index
   %c1 = arith.constant 1 : index
   %c8 = arith.constant 8 : i32
@@ -643,7 +666,10 @@ func.func @distribute_jacobi(%n: index, %base: i32) {
 // CHECK:           arith.index_cast
 // CHECK:           call @use_i32
 // CHECK:         }
-func.func @distribute_with_outer_addi(%n: index, %base: i32) {
+func.func @distribute_with_outer_addi(%n_i8: i8) {
+  %n = arith.index_cast %n_i8 : i8 to index
+  %size = wasmssa.const 1024 : i32
+  %base = wasmssa.call @malloc(%size) : (i32) -> i32
   %c0 = arith.constant 0 : index
   %c1 = arith.constant 1 : index
   %c8 = arith.constant 8 : i32
@@ -666,7 +692,8 @@ func.func @distribute_with_outer_addi(%n: index, %base: i32) {
 // CHECK-NOT:       arith.muli
 // CHECK:           call @use_i32
 // CHECK:         }
-func.func @distribute_nested_addi_subi(%n: index, %outer_inv: index) {
+func.func @distribute_nested_addi_subi(%n_i8: i8, %outer_inv: index) {
+  %n = arith.index_cast %n_i8 : i8 to index
   %c0 = arith.constant 0 : index
   %c1 = arith.constant 1 : index
   %c8 = arith.constant 8 : i32
@@ -689,7 +716,8 @@ func.func @distribute_nested_addi_subi(%n: index, %outer_inv: index) {
 // CHECK-NOT:       arith.muli
 // CHECK:           call @use_i32
 // CHECK:         }
-func.func @distribute_nested_subi_addi(%n: index, %outer_inv: index) {
+func.func @distribute_nested_subi_addi(%n_i8: i8, %outer_inv: index) {
+  %n = arith.index_cast %n_i8 : i8 to index
   %c0 = arith.constant 0 : index
   %c1 = arith.constant 1 : index
   %c8 = arith.constant 8 : i32
@@ -799,7 +827,8 @@ func.func @iv_direct_use(%n: index) {
 // CHECK:           %[[CAST:.*]] = arith.index_cast %[[I]] : index to i32
 // CHECK:           call @use_i32(%[[CAST]])
 // CHECK:         }
-func.func @no_multiply(%n: index) {
+func.func @no_multiply(%n_i8: i8) {
+  %n = arith.index_cast %n_i8 : i8 to index
   %c0 = arith.constant 0 : index
   %c1 = arith.constant 1 : index
   %c4 = arith.constant 4 : i32
@@ -990,13 +1019,16 @@ func.func @accum_nonzero_lb_step(%n: index) {
 //===----------------------------------------------------------------------===//
 
 // CHECK-LABEL: func.func @standalone_offset_absorption
-// CHECK-SAME:    (%[[N:.*]]: index, %[[BASE:.*]]: index)
+// CHECK:         %[[N:.*]] = arith.index_cast %{{.*}} : i8 to index
+// CHECK:         %[[BASE:.*]] = arith.constant 100 : index
 // CHECK:         %[[NEW_UB:.*]] = arith.addi %[[N]], %[[BASE]] : index
 // CHECK:         scf.for %[[I:.*]] = %[[BASE]] to %[[NEW_UB]] step %{{.*}} {
 // CHECK-NOT:       arith.addi
 // CHECK:           call @use_index(%[[I]])
 // CHECK:         }
-func.func @standalone_offset_absorption(%n: index, %base: index) {
+func.func @standalone_offset_absorption(%n_i8: i8) {
+  %n = arith.index_cast %n_i8 : i8 to index
+  %base = arith.constant 100 : index
   %c0 = arith.constant 0 : index
   %c1 = arith.constant 1 : index
   scf.for %i = %c0 to %n step %c1 {
@@ -1281,6 +1313,95 @@ func.func @index_cast_sign_extension() {
     %ext = arith.index_cast %i8 : i8 to index
     %mul = arith.muli %ext, %c4 : index
     func.call @use_index(%mul) : (index) -> ()
+  }
+  return
+}
+
+//===----------------------------------------------------------------------===//
+// Test 52: Negative — n * 4 may wrap around, for example for n = -2^29 - 1
+//===----------------------------------------------------------------------===//
+
+// CHECK-LABEL: func.func @unknown_bound
+// CHECK-SAME:    (%[[N:.*]]: index)
+// CHECK:         scf.for %{{.*}} = %{{.*}} to %[[N]] step %{{.*}} iter_args
+func.func @unknown_bound(%n: index) {
+  %c0 = arith.constant 0 : index
+  %c1 = arith.constant 1 : index
+  %c4 = arith.constant 4 : index
+  scf.for %i = %c0 to %n step %c1 {
+    %mul = arith.muli %i, %c4 : index
+    func.call @use_index(%mul) : (index) -> ()
+  }
+  return
+}
+
+//===----------------------------------------------------------------------===//
+// Test 53: Negative — a shifted bound may wrap around
+//===----------------------------------------------------------------------===//
+
+// CHECK-LABEL: func.func @wrapping_offsets
+// CHECK-SAME:    (%[[N:.*]]: index, %[[BASE:.*]]: i32)
+// CHECK:         %[[C10:.*]] = arith.constant 10 : index
+// CHECK:         scf.for %{{.*}} = %{{.*}} to %[[C10]] step
+// CHECK:           arith.addi
+// CHECK:         scf.for %{{.*}} = %{{.*}} to %[[N]] step
+// CHECK:           arith.addi
+// CHECK:         scf.for %{{.*}} = %{{.*}} to %[[C10]] step
+// CHECK:           arith.addi %{{.*}}, %[[BASE]] : i32
+func.func @wrapping_offsets(%n: index, %base: i32) {
+  %c0 = arith.constant 0 : index
+  %c1 = arith.constant 1 : index
+  %c10 = arith.constant 10 : index
+  %c4 = arith.constant 4 : i32
+  %big = arith.constant 2147483640 : i32
+  scf.for %i = %c0 to %c10 step %c1 {
+    %cast = arith.index_cast %i : index to i32
+    %sum = arith.addi %cast, %big : i32
+    func.call @use_i32(%sum) : (i32) -> ()
+  }
+  scf.for %i = %c0 to %n step %c1 {
+    %cast = arith.index_cast %i : index to i32
+    %sum = arith.addi %cast, %c4 : i32
+    func.call @use_i32(%sum) : (i32) -> ()
+  }
+  scf.for %i = %c0 to %c10 step %c1 {
+    %cast = arith.index_cast %i : index to i32
+    %sum = arith.addi %cast, %base : i32
+    func.call @use_i32(%sum) : (i32) -> ()
+  }
+  return
+}
+
+//===----------------------------------------------------------------------===//
+// Test 54: The address of a row in an allocation is absorbed into the bounds
+//===----------------------------------------------------------------------===//
+
+// CHECK-LABEL: func.func @allocation_row
+// CHECK:         %[[BASE:.*]] = wasmssa.call @malloc
+// CHECK:         scf.for {{.*}} iter_args(%[[ROW:.*]] = %[[BASE]]) -> (i32) {
+// CHECK:           %[[LB:.*]] = arith.index_cast %[[ROW]] : i32 to index
+// CHECK:           scf.for %[[J:.*]] = %[[LB]] to %{{.*}} step %{{.*}} {
+// CHECK-NEXT:        %[[CAST:.*]] = arith.index_cast %[[J]] : index to i32
+// CHECK-NEXT:        call @use_i32(%[[CAST]])
+func.func @allocation_row() {
+  %c0 = arith.constant 0 : index
+  %c1 = arith.constant 1 : index
+  %c10 = arith.constant 10 : index
+  %c4 = arith.constant 4 : i32
+  %c40 = arith.constant 40 : i32
+  %size = wasmssa.const 400 : i32
+  %base = wasmssa.call @malloc(%size) : (i32) -> i32
+  scf.for %i = %c0 to %c10 step %c1 {
+    func.call @use_index(%i) : (index) -> ()
+    %i_i32 = arith.index_cast %i : index to i32
+    %row_bytes = arith.muli %i_i32, %c40 : i32
+    %row = arith.addi %base, %row_bytes : i32
+    scf.for %j = %c0 to %c10 step %c1 {
+      %j_i32 = arith.index_cast %j : index to i32
+      %column_bytes = arith.muli %j_i32, %c4 : i32
+      %address = arith.addi %row, %column_bytes : i32
+      func.call @use_i32(%address) : (i32) -> ()
+    }
   }
   return
 }
