@@ -333,8 +333,6 @@ static void lowerResumeSingleSlot(wasmssa::FuncCallOp callOp,
   Location loc = callOp.getLoc();
   const RuntimeSlot &slot = runtime.slots.front();
   Value oldCont = loadSlotCont(b, loc, slot);
-  // This load is dead; it is kept so that the emitted module stays the same.
-  loadSlotState(b, loc, slot);
   wasmssa::FuncCallOp helperCall =
       emitResumeHelperCall(b, callOp, runtime, oldCont);
   Value ready = createSlotStateConst(b, loc, SlotState::Ready);
