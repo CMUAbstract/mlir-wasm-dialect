@@ -98,6 +98,9 @@ public:
   uint32_t getSymbolIndex(StringRef name) const {
     return registered(lookup(symbolIndexMap, name));
   }
+  uint32_t getDataSymbolIndex(uint32_t segmentIndex) const {
+    return firstDataSymbolIndex + segmentIndex;
+  }
   /// Type index of a declared `wasmstack.type.cont`.
   std::optional<uint32_t> tryGetContTypeIndex(StringRef name) const {
     return lookup(contTypeIndexMap, name);
@@ -154,6 +157,7 @@ private:
 
   SmallVector<SymbolInfo> symbols;
   llvm::StringMap<uint32_t> symbolIndexMap;
+  uint32_t firstDataSymbolIndex = 0;
 };
 
 } // namespace mlir::wasmstack

@@ -354,9 +354,7 @@ static std::optional<uint32_t> emitDataSection(SectionSink &sink,
     if (tracker) {
       tracker->addDataRelocation(
           wc::RelocType::R_WASM_MEMORY_ADDR_SLEB, section.size(),
-          indexSpace.getSymbolIndex(
-              IndexSpace::dataSegmentSymbolName(segmentIndex)),
-          segment.getOffset());
+          indexSpace.getDataSymbolIndex(segmentIndex), segment.getOffset());
       section.writeFixedSLEB128(0);
     } else {
       section.writeSLEB128(static_cast<int32_t>(segment.getOffset()));

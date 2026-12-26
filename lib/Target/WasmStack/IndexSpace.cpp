@@ -170,13 +170,17 @@ void IndexSpace::buildSymbolTable(ModuleOp module) {
   for (GlobalOp global : body.getOps<GlobalOp>())
     addSymbol({wasm::SymtabKind::Global, global.getSymName().str(),
                getGlobalIndex(global.getSymName()), exportedFlag(global)});
+
+  // Segment names are made up here and may equal the name of a declared
+  // symbol, so they are not entered in `symbolIndexMap`.
+  firstDataSymbolIndex = symbols.size();
   for (auto [segmentIndex, data] : llvm::enumerate(body.getOps<DataOp>())) {
     SymbolInfo symbol{wasm::SymtabKind::Data,
                       dataSegmentSymbolName(segmentIndex), /*elementIndex=*/0,
                       wasm::WASM_SYMBOL_BINDING_LOCAL};
     symbol.dataSegment = segmentIndex;
     symbol.dataSize = data.getData().size();
-    addSymbol(std::move(symbol));
+    symbols.push_back(std::move(symbol));
   }
 }
 
