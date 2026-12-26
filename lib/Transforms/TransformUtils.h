@@ -14,6 +14,7 @@
 #include "mlir/Dialect/MemRef/IR/MemRef.h"
 #include "mlir/IR/BuiltinOps.h"
 #include "mlir/IR/PatternMatch.h"
+#include "mlir/IR/TypeUtilities.h"
 
 #include "llvm/ADT/DenseSet.h"
 
@@ -50,13 +51,18 @@ inline std::optional<int64_t> getConstantIntThroughCasts(Value v) {
 
 /// Returns the operand of the cast defining `v` if additions and
 /// multiplications distribute over that cast, and a null value otherwise.
-/// They do not distribute over extsi, extui and index_casts that sign-extend a
-/// narrow integer, because the narrow operation may wrap around.
+/// They do not distribute over extsi, extui and index_casts that sign-extend,
+/// because the narrow operation may wrap around.
 inline Value getDistributiveCastOperand(Value v) {
   if (auto cast = v.getDefiningOp<arith::IndexCastOp>()) {
     // An index has 32 bits in WebAssembly.
-    auto inType = dyn_cast<IntegerType>(cast.getIn().getType());
-    return inType && inType.getWidth() < 32 ? Value() : cast.getIn();
+    auto getWidth = [](Type type) {
+      type = getElementTypeOrSelf(type);
+      return type.isIndex() ? 32 : type.getIntOrFloatBitWidth();
+    };
+    return getWidth(cast.getIn().getType()) < getWidth(cast.getType())
+               ? Value()
+               : cast.getIn();
   }
   if (auto cast = v.getDefiningOp<UnrealizedConversionCastOp>())
     if (cast.getNumOperands() == 1)

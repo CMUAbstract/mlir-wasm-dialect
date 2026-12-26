@@ -55,6 +55,11 @@ static Value stripCasts(Value v) {
 }
 
 static bool isIVOrCast(Value v, scf::ForOp forOp) {
+  // The IV does not wrap around, so even a sign extension of it advances by the
+  // step.
+  if (auto cast = v.getDefiningOp<arith::IndexCastOp>();
+      cast && cast.getIn() == forOp.getInductionVar())
+    return true;
   return stripCasts(v) == forOp.getInductionVar();
 }
 
