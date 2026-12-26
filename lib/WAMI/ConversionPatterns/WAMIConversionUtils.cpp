@@ -9,7 +9,6 @@
 #include "WAMIConversionUtils.h"
 
 #include "mlir/Dialect/Arith/IR/Arith.h"
-#include "llvm/ADT/SmallVectorExtras.h"
 
 namespace mlir::wami {
 
@@ -60,12 +59,6 @@ normalizeOperandsToTypes(ValueRange inputs, TypeRange targetTypes, Location loc,
   for (auto [input, targetType] : llvm::zip_equal(inputs, targetTypes))
     normalized.push_back(normalizeToType(input, targetType, loc, rewriter));
   return normalized;
-}
-
-SmallVector<Type> convertEachType(const TypeConverter &typeConverter,
-                                  TypeRange types) {
-  return llvm::map_to_vector(
-      types, [&](Type type) { return typeConverter.convertType(type); });
 }
 
 } // namespace mlir::wami

@@ -30,11 +30,6 @@ SmallVector<Value>
 normalizeOperandsToTypes(ValueRange inputs, TypeRange targetTypes, Location loc,
                          ConversionPatternRewriter &rewriter);
 
-/// Converts each type on its own. Unlike TypeConverter::convertTypes, an
-/// unsupported type yields a null entry instead of failing the whole range.
-SmallVector<Type> convertEachType(const TypeConverter &typeConverter,
-                                  TypeRange types);
-
 } // namespace mlir::wami
 
 #endif // LIB_WAMI_CONVERSIONPATTERNS_WAMICONVERSIONUTILS_H

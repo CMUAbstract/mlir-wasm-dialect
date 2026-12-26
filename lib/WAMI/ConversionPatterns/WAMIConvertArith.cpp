@@ -24,6 +24,7 @@ static LogicalResult replaceWithCmp(ArithCmpOp op,
   return success();
 }
 
+static constexpr char unsupportedResultType[] = "unsupported result type";
 static constexpr char unsupportedExtension[] = "unsupported extension";
 static constexpr char unsupportedTruncation[] = "unsupported truncation";
 static constexpr char unsupportedIndexCast[] = "unsupported index cast";
@@ -54,6 +55,9 @@ struct UnaryOpLowering : public OpConversionPattern<SrcOp> {
                   ConversionPatternRewriter &rewriter) const override {
     auto resultType =
         this->getTypeConverter()->convertType(op.getResult().getType());
+    if (!resultType)
+      return rewriter.notifyMatchFailure(op, unsupportedResultType);
+
     rewriter.replaceOpWithNewOp<TgtOp>(op, resultType,
                                        adaptor.getOperands().front());
     return success();
@@ -109,7 +113,7 @@ struct IntMinMaxOpLowering : public OpConversionPattern<ArithOp> {
     Value rhs = adaptor.getRhs();
     Type resultType = this->getTypeConverter()->convertType(op.getType());
     if (!resultType)
-      return rewriter.notifyMatchFailure(op, "unsupported result type");
+      return rewriter.notifyMatchFailure(op, unsupportedResultType);
 
     Value lhsIsResult = WasmCmpOp::create(rewriter, op.getLoc(),
                                           rewriter.getI32Type(), lhs, rhs);
@@ -315,7 +319,7 @@ struct ExtFOpLowering : public OpConversionPattern<arith::ExtFOp> {
                   ConversionPatternRewriter &rewriter) const override {
     Type srcType = adaptor.getIn().getType();
     Type dstType = getTypeConverter()->convertType(op.getResult().getType());
-    if (!srcType.isF32() || !dstType.isF64())
+    if (!srcType.isF32() || !dstType || !dstType.isF64())
       return rewriter.notifyMatchFailure(op, "unsupported float extension");
 
     rewriter.replaceOpWithNewOp<wasmssa::PromoteOp>(op, dstType,
@@ -332,7 +336,7 @@ struct TruncFOpLowering : public OpConversionPattern<arith::TruncFOp> {
                   ConversionPatternRewriter &rewriter) const override {
     Type srcType = adaptor.getIn().getType();
     Type dstType = getTypeConverter()->convertType(op.getResult().getType());
-    if (!srcType.isF64() || !dstType.isF32())
+    if (!srcType.isF64() || !dstType || !dstType.isF32())
       return rewriter.notifyMatchFailure(op, "unsupported float truncation");
 
     rewriter.replaceOpWithNewOp<wasmssa::DemoteOp>(op, dstType,
