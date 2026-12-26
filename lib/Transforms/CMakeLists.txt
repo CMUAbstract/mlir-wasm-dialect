@@ -10,6 +10,7 @@ add_mlir_library(
   ScfLoopUnroll.cpp
   StrengthReduce.cpp
   StrengthReduceAccumulatorOffsets.cpp
+  ControlFlow/ScfIndexSwitchToIf.cpp
   TypeLegalization/UbPoisonToZero.cpp
   ADDITIONAL_HEADER_DIRS
   ${PROJECT_SOURCE_DIR}/include/Transforms
