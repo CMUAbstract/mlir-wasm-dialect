@@ -1,0 +1,52 @@
+// RUN: wasm-opt %s --convert-cir-to-core | FileCheck %s
+
+// Builtin operations on vectors are performed on one lane after the other.
+
+!s32i = !cir.int<s, 32>
+!u8i = !cir.int<u, 8>
+!v2i = !cir.vector<2 x !s32i>
+!v2u8 = !cir.vector<2 x !u8i>
+!v2f = !cir.vector<2 x !cir.float>
+
+module attributes {dlti.dl_spec = #dlti.dl_spec<!cir.ptr<!cir.void> = #cir.ptr_spec<size = 32, abi = 32, preferred = 32, index = 32>>} {
+
+// CHECK-LABEL: func.func @integer_builtins(
+// CHECK-COUNT-2: math.absi %{{.*}} : i32
+// CHECK-NOT:     math.absi
+// CHECK-COUNT-2: arith.addi %{{.*}} : i32
+cir.func @integer_builtins(%p: !cir.ptr<!v2i>) {
+  %0 = cir.load %p : !cir.ptr<!v2i>, !v2i
+  %1 = cir.abs %0 : !v2i
+  %2 = cir.add.sat %0, %1 : !v2i
+  cir.store %2, %p : !v2i, !cir.ptr<!v2i>
+  cir.return
+}
+
+// Reversing a byte takes three swaps.
+// CHECK-LABEL: func.func @bitreverse(
+// CHECK-COUNT-6: arith.ori %{{.*}} : i8
+// CHECK-NOT:     arith.ori
+cir.func @bitreverse(%p: !cir.ptr<!v2u8>) {
+  %0 = cir.load %p : !cir.ptr<!v2u8>, !v2u8
+  %1 = cir.bitreverse %0 : !v2u8
+  cir.store %1, %p : !v2u8, !cir.ptr<!v2u8>
+  cir.return
+}
+
+// CHECK-LABEL: func.func @float_builtins(
+// CHECK-COUNT-2: math.sqrt %{{.*}} : f32
+// CHECK-NOT:     math.sqrt
+// CHECK-COUNT-2: math.copysign %{{.*}} : f32
+// CHECK-NOT:     math.copysign
+// CHECK-COUNT-2: math.fma %{{.*}} : f32
+// CHECK-NOT:     math.fma
+cir.func @float_builtins(%p: !cir.ptr<!v2f>) {
+  %0 = cir.load %p : !cir.ptr<!v2f>, !v2f
+  %1 = cir.sqrt %0 : !v2f
+  %2 = cir.copysign %1, %0 : !v2f
+  %3 = cir.fma %0, %1, %2 : !v2f
+  cir.store %3, %p : !v2f, !cir.ptr<!v2f>
+  cir.return
+}
+
+}

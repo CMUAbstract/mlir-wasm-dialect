@@ -11,6 +11,7 @@
 #include "ConversionPatterns/CIRConversionPatterns.h"
 #include "ConversionPatterns/CIRConvertVarArgs.h"
 #include "Diagnostics.h"
+#include "Preparation/LanewiseOperations.h"
 #include "WAMI/WAMIDialect.h"
 
 #include "mlir/Dialect/Arith/IR/Arith.h"
@@ -45,6 +46,7 @@ static void populateCIRToCorePatterns(ConversionContext &context,
   populateCIRConvertFloatBuiltinsPatterns(context, patterns);
   populateCIRConvertBuiltinsPatterns(context, patterns);
   populateCIRConvertComplexPatterns(context, patterns);
+  populateCIRConvertVectorsPatterns(context, patterns);
 }
 
 /// The conversion driver never visits unreachable blocks, which would leave
@@ -96,6 +98,8 @@ struct ConvertCIRToCore final : impl::ConvertCIRToCoreBase<ConvertCIRToCore> {
 
     ConversionContext context(module);
     if (failed(requireWasm32Pointers(context, module)))
+      return signalPassFailure();
+    if (failed(splitLanewiseOperations(context)))
       return signalPassFailure();
 
     ConversionTarget target(getContext());

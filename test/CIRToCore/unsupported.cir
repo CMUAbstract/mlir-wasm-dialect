@@ -43,6 +43,21 @@ cir.func @integer_wider_than_128_bits(%p: !cir.ptr<!s129i>) {
 
 // -----
 
+!s32i = !cir.int<s, 32>
+!s64i = !cir.int<s, 64>
+module attributes {dlti.dl_spec = #dlti.dl_spec<!cir.ptr<!cir.void> = #cir.ptr_spec<size = 32, abi = 32, preferred = 32, index = 32>>} {
+cir.func @vector_bitcast_to_a_different_size(%p: !cir.ptr<!cir.vector<4 x !s32i>>) -> !s64i {
+  %0 = cir.load %p : !cir.ptr<!cir.vector<4 x !s32i>>, !cir.vector<4 x !s32i>
+// expected-error@+3 {{convert-cir-to-core: unsupported vector cast from '!cir.vector<4 x !cir.int<s, 32>>'}}
+// expected-error@+2 {{convert-cir-to-core: unsupported bitcast between types of different sizes '!cir.vector<4 x !cir.int<s, 32>>' and '!cir.int<s, 64>'}}
+// expected-error@+1 {{failed to legalize operation 'cir.cast'}}
+  %1 = cir.cast bitcast %0 : !cir.vector<4 x !s32i> -> !s64i
+  cir.return %1 : !s64i
+}
+}
+
+// -----
+
 module attributes {dlti.dl_spec = #dlti.dl_spec<!cir.ptr<!cir.void> = #cir.ptr_spec<size = 32, abi = 32, preferred = 32, index = 32>>} {
 cir.func @ordered_complex_comparison(%p: !cir.ptr<!cir.complex<!cir.float>>) -> !cir.bool {
   %0 = cir.load %p : !cir.ptr<!cir.complex<!cir.float>>, !cir.complex<!cir.float>
@@ -82,6 +97,19 @@ cir.func @spawn() {
 // expected-error@+2 {{convert-cir-to-core: unsupported nonlocal jump through @vfork}}
 // expected-error@+1 {{failed to legalize operation 'cir.call'}}
   %0 = cir.call @vfork() {returns_twice} : () -> !s32i
+  cir.return
+}
+}
+
+// -----
+
+!s32i = !cir.int<s, 32>
+module attributes {dlti.dl_spec = #dlti.dl_spec<!cir.ptr<!cir.void> = #cir.ptr_spec<size = 32, abi = 32, preferred = 32, index = 32>>} {
+cir.func @packed_lanes_narrower_than_a_byte(%p: !cir.ptr<!cir.vector<4 x !cir.int<s, 4>>>, %i: !s32i) {
+  %0 = cir.load %p : !cir.ptr<!cir.vector<4 x !cir.int<s, 4>>>, !cir.vector<4 x !cir.int<s, 4>>
+// expected-error@+2 {{convert-cir-to-core: unsupported bit-packed vector '!cir.vector<4 x !cir.int<s, 4>>'}}
+// expected-error@+1 {{failed to legalize operation 'cir.vec.extract'}}
+  %1 = cir.vec.extract %0[%i : !s32i] : !cir.vector<4 x !cir.int<s, 4>>
   cir.return
 }
 }
@@ -152,6 +180,22 @@ cir.func @library_function_name_clash(%x: !f, %e: !s32i) {
 // expected-error@+2 {{convert-cir-to-core: unsupported call of library function @ldexp, whose name the module uses differently}}
 // expected-error@+1 {{failed to legalize operation 'cir.ldexp'}}
   %0 = cir.ldexp %x, %e : !f, !s32i
+  cir.return
+}
+}
+
+// -----
+
+// The lanes of a vector are rejected like scalars.
+
+!f128 = !cir.long_double<!cir.f128>
+!v2q = !cir.vector<2 x !f128>
+module attributes {dlti.dl_spec = #dlti.dl_spec<!cir.ptr<!cir.void> = #cir.ptr_spec<size = 32, abi = 32, preferred = 32, index = 32>>} {
+cir.func @lane_operation(%p: !cir.ptr<!v2q>) {
+  %0 = cir.load %p : !cir.ptr<!v2q>, !v2q
+// expected-error@+2 {{convert-cir-to-core: unsupported 'cir.fminimum' on '!cir.long_double<!cir.f128>'}}
+// expected-error@+1 {{failed to legalize operation 'cir.fminimum'}}
+  %1 = cir.fminimum %0, %0 : !v2q
   cir.return
 }
 }

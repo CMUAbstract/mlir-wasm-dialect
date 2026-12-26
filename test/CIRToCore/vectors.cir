@@ -1,0 +1,801 @@
+// RUN: wasm-opt %s --convert-cir-to-core | FileCheck %s
+
+// CHECK: wami.global private constant @__wami_constant_0 size 8 align 8 initializer "\01\00\00\00\FE\FF\FF\FF"
+
+!s8i = !cir.int<s, 8>
+!s32i = !cir.int<s, 32>
+!u32i = !cir.int<u, 32>
+!s64i = !cir.int<s, 64>
+!v2s = !cir.vector<2 x !s32i>
+!v2u = !cir.vector<2 x !u32i>
+!v2f = !cir.vector<2 x !cir.float>
+!v2d = !cir.vector<2 x !cir.double>
+!v3s = !cir.vector<3 x !s32i>
+
+module attributes {dlti.dl_spec = #dlti.dl_spec<!cir.ptr<!cir.void> = #cir.ptr_spec<size = 32, abi = 32, preferred = 32, index = 32>>} {
+
+// CHECK-LABEL: func.func @create(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: i32, [[ARG1:%[^ ,:)]+]]: i32, [[ARG2:%[^ ,:)]+]]: i32) {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[ARG0]], [[ARG1]], [[ARG2]] : i32, i32, i32)
+// CHECK-NEXT:    [[BB1]]([[V0:%[^ ,:)]+]]: i32, [[V1:%[^ ,:)]+]]: i32, [[V2:%[^ ,:)]+]]: i32):
+// CHECK-NEXT:    [[V3:%[^ ,:)]+]] = wami.alloca size 8 align 8 : i32
+// CHECK-NEXT:    wami.store [[V3]], [[V0]] : i32
+// CHECK-NEXT:    [[V4:%[^ ,:)]+]] = arith.constant 4 : i32
+// CHECK-NEXT:    [[V5:%[^ ,:)]+]] = arith.addi [[V3]], [[V4]] : i32
+// CHECK-NEXT:    wami.store [[V5]], [[V1]] : i32
+// CHECK-NEXT:    [[V6:%[^ ,:)]+]] = arith.constant 8 : i32
+// CHECK-NEXT:    wami.memory_copy [[V2]], [[V3]], [[V6]]
+// CHECK-NEXT:    return
+// CHECK-NEXT:  }
+cir.func @create(%a: !s32i, %b: !s32i, %p: !cir.ptr<!v2s>) {
+  %0 = cir.vec.create(%a, %b : !s32i, !s32i) : !v2s
+  cir.store align(8) %0, %p : !v2s, !cir.ptr<!v2s>
+  cir.return
+}
+
+// CHECK-LABEL: func.func @splat(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: f64, [[ARG1:%[^ ,:)]+]]: i32) {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[ARG0]], [[ARG1]] : f64, i32)
+// CHECK-NEXT:    [[BB1]]([[V0:%[^ ,:)]+]]: f64, [[V1:%[^ ,:)]+]]: i32):
+// CHECK-NEXT:    [[V2:%[^ ,:)]+]] = wami.alloca size 16 align 16 : i32
+// CHECK-NEXT:    wami.store [[V2]], [[V0]] : f64
+// CHECK-NEXT:    [[V3:%[^ ,:)]+]] = arith.constant 8 : i32
+// CHECK-NEXT:    [[V4:%[^ ,:)]+]] = arith.addi [[V2]], [[V3]] : i32
+// CHECK-NEXT:    wami.store [[V4]], [[V0]] : f64
+// CHECK-NEXT:    [[V5:%[^ ,:)]+]] = arith.constant 16 : i32
+// CHECK-NEXT:    wami.memory_copy [[V1]], [[V2]], [[V5]]
+// CHECK-NEXT:    return
+// CHECK-NEXT:  }
+cir.func @splat(%a: !cir.double, %p: !cir.ptr<!v2d>) {
+  %0 = cir.vec.splat %a : !cir.double, !v2d
+  cir.store align(16) %0, %p : !v2d, !cir.ptr<!v2d>
+  cir.return
+}
+
+// CHECK-LABEL: func.func @constant(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: i32) {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[ARG0]] : i32)
+// CHECK-NEXT:    [[BB1]]([[V0:%[^ ,:)]+]]: i32):
+// CHECK-NEXT:    [[V1:%[^ ,:)]+]] = wami.symbol_address @__wami_constant_0 : i32
+// CHECK-NEXT:    [[V2:%[^ ,:)]+]] = arith.constant 8 : i32
+// CHECK-NEXT:    wami.memory_copy [[V0]], [[V1]], [[V2]]
+// CHECK-NEXT:    return
+// CHECK-NEXT:  }
+cir.func @constant(%p: !cir.ptr<!v2s>) {
+  %0 = cir.const #cir.const_vector<[#cir.int<1> : !s32i, #cir.int<-2> : !s32i]> : !v2s
+  cir.store align(8) %0, %p : !v2s, !cir.ptr<!v2s>
+  cir.return
+}
+
+// CHECK-LABEL: func.func @extract(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: i32, [[ARG1:%[^ ,:)]+]]: i64) -> i32 {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[ARG0]], [[ARG1]] : i32, i64)
+// CHECK-NEXT:    [[BB1]]([[V0:%[^ ,:)]+]]: i32, [[V1:%[^ ,:)]+]]: i64):
+// CHECK-NEXT:    [[V2:%[^ ,:)]+]] = arith.constant 1 : i32
+// CHECK-NEXT:    [[V3:%[^ ,:)]+]] = wami.alloca size 8 align 8 : i32
+// CHECK-NEXT:    [[V4:%[^ ,:)]+]] = arith.constant 8 : i32
+// CHECK-NEXT:    wami.memory_copy [[V3]], [[V0]], [[V4]]
+// CHECK-NEXT:    [[V5:%[^ ,:)]+]] = arith.constant 4 : i32
+// CHECK-NEXT:    [[V6:%[^ ,:)]+]] = arith.addi [[V3]], [[V5]] : i32
+// CHECK-NEXT:    [[V7:%[^ ,:)]+]] = wami.load [[V6]] : i32
+// CHECK-NEXT:    [[V8:%[^ ,:)]+]] = arith.trunci [[V1]] : i64 to i32
+// CHECK-NEXT:    [[V9:%[^ ,:)]+]] = arith.constant 1 : i32
+// CHECK-NEXT:    [[V10:%[^ ,:)]+]] = arith.andi [[V8]], [[V9]] : i32
+// CHECK-NEXT:    [[V11:%[^ ,:)]+]] = arith.constant 4 : i32
+// CHECK-NEXT:    [[V12:%[^ ,:)]+]] = arith.muli [[V10]], [[V11]] : i32
+// CHECK-NEXT:    [[V13:%[^ ,:)]+]] = arith.addi [[V3]], [[V12]] : i32
+// CHECK-NEXT:    [[V14:%[^ ,:)]+]] = wami.load [[V13]] : i32
+// CHECK-NEXT:    [[V15:%[^ ,:)]+]] = arith.addi [[V7]], [[V14]] : i32
+// CHECK-NEXT:    return [[V15]] : i32
+// CHECK-NEXT:  }
+cir.func @extract(%p: !cir.ptr<!v2s>, %i: !s64i) -> !s32i {
+  %one = cir.const #cir.int<1> : !s32i
+  %0 = cir.load align(8) %p : !cir.ptr<!v2s>, !v2s
+  %1 = cir.vec.extract %0[%one : !s32i] : !v2s
+  %2 = cir.vec.extract %0[%i : !s64i] : !v2s
+  %3 = cir.add %1, %2 : !s32i
+  cir.return %3 : !s32i
+}
+
+// CHECK-LABEL: func.func @insert_leaves_the_operand_alone(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: i32, [[ARG1:%[^ ,:)]+]]: i32, [[ARG2:%[^ ,:)]+]]: i32) {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[ARG0]], [[ARG1]], [[ARG2]] : i32, i32, i32)
+// CHECK-NEXT:    [[BB1]]([[V0:%[^ ,:)]+]]: i32, [[V1:%[^ ,:)]+]]: i32, [[V2:%[^ ,:)]+]]: i32):
+// CHECK-NEXT:    [[V3:%[^ ,:)]+]] = wami.alloca size 16 align 16 : i32
+// CHECK-NEXT:    [[V4:%[^ ,:)]+]] = arith.constant 16 : i32
+// CHECK-NEXT:    wami.memory_copy [[V3]], [[V0]], [[V4]]
+// CHECK-NEXT:    [[V5:%[^ ,:)]+]] = wami.alloca size 16 align 16 : i32
+// CHECK-NEXT:    [[V6:%[^ ,:)]+]] = arith.constant 16 : i32
+// CHECK-NEXT:    wami.memory_copy [[V5]], [[V3]], [[V6]]
+// CHECK-NEXT:    [[V7:%[^ ,:)]+]] = arith.constant 2 : i32
+// CHECK-NEXT:    [[V8:%[^ ,:)]+]] = arith.minui [[V2]], [[V7]] : i32
+// CHECK-NEXT:    [[V9:%[^ ,:)]+]] = arith.constant 4 : i32
+// CHECK-NEXT:    [[V10:%[^ ,:)]+]] = arith.muli [[V8]], [[V9]] : i32
+// CHECK-NEXT:    [[V11:%[^ ,:)]+]] = arith.addi [[V5]], [[V10]] : i32
+// CHECK-NEXT:    wami.store [[V11]], [[V1]] : i32
+// CHECK-NEXT:    [[V12:%[^ ,:)]+]] = arith.constant 16 : i32
+// CHECK-NEXT:    wami.memory_copy [[V0]], [[V5]], [[V12]]
+// CHECK-NEXT:    return
+// CHECK-NEXT:  }
+cir.func @insert_leaves_the_operand_alone(%p: !cir.ptr<!v3s>, %a: !s32i, %i: !s32i) {
+  %0 = cir.load align(16) %p : !cir.ptr<!v3s>, !v3s
+  %1 = cir.vec.insert %a, %0[%i : !s32i] : !v3s
+  cir.store align(16) %1, %p : !v3s, !cir.ptr<!v3s>
+  cir.return
+}
+
+// CHECK-LABEL: func.func @shuffle(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: i32, [[ARG1:%[^ ,:)]+]]: i32, [[ARG2:%[^ ,:)]+]]: i32) {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[ARG0]], [[ARG1]], [[ARG2]] : i32, i32, i32)
+// CHECK-NEXT:    [[BB1]]([[V0:%[^ ,:)]+]]: i32, [[V1:%[^ ,:)]+]]: i32, [[V2:%[^ ,:)]+]]: i32):
+// CHECK-NEXT:    [[V3:%[^ ,:)]+]] = wami.alloca size 8 align 8 : i32
+// CHECK-NEXT:    [[V4:%[^ ,:)]+]] = arith.constant 8 : i32
+// CHECK-NEXT:    wami.memory_copy [[V3]], [[V0]], [[V4]]
+// CHECK-NEXT:    [[V5:%[^ ,:)]+]] = wami.alloca size 8 align 8 : i32
+// CHECK-NEXT:    [[V6:%[^ ,:)]+]] = arith.constant 8 : i32
+// CHECK-NEXT:    wami.memory_copy [[V5]], [[V1]], [[V6]]
+// CHECK-NEXT:    [[V7:%[^ ,:)]+]] = wami.alloca size 16 align 16 : i32
+// CHECK-NEXT:    [[V8:%[^ ,:)]+]] = arith.constant 4 : i32
+// CHECK-NEXT:    [[V9:%[^ ,:)]+]] = arith.addi [[V5]], [[V8]] : i32
+// CHECK-NEXT:    [[V10:%[^ ,:)]+]] = wami.load [[V9]] : i32
+// CHECK-NEXT:    wami.store [[V7]], [[V10]] : i32
+// CHECK-NEXT:    [[V11:%[^ ,:)]+]] = arith.constant 8 : i32
+// CHECK-NEXT:    [[V12:%[^ ,:)]+]] = arith.addi [[V7]], [[V11]] : i32
+// CHECK-NEXT:    [[V13:%[^ ,:)]+]] = wami.load [[V3]] : i32
+// CHECK-NEXT:    wami.store [[V12]], [[V13]] : i32
+// CHECK-NEXT:    [[V14:%[^ ,:)]+]] = arith.constant 16 : i32
+// CHECK-NEXT:    wami.memory_copy [[V2]], [[V7]], [[V14]]
+// CHECK-NEXT:    return
+// CHECK-NEXT:  }
+cir.func @shuffle(%p: !cir.ptr<!v2s>, %q: !cir.ptr<!v2s>, %r: !cir.ptr<!v3s>) {
+  %0 = cir.load align(8) %p : !cir.ptr<!v2s>, !v2s
+  %1 = cir.load align(8) %q : !cir.ptr<!v2s>, !v2s
+  %2 = cir.vec.shuffle(%0, %1 : !v2s) [#cir.int<3> : !s64i, #cir.int<-1> : !s64i, #cir.int<0> : !s64i] : !v3s
+  cir.store align(16) %2, %r : !v3s, !cir.ptr<!v3s>
+  cir.return
+}
+
+// CHECK-LABEL: func.func @shuffle_dynamic(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: i32, [[ARG1:%[^ ,:)]+]]: i32) {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[ARG0]], [[ARG1]] : i32, i32)
+// CHECK-NEXT:    [[BB1]]([[V0:%[^ ,:)]+]]: i32, [[V1:%[^ ,:)]+]]: i32):
+// CHECK-NEXT:    [[V2:%[^ ,:)]+]] = wami.alloca size 8 align 8 : i32
+// CHECK-NEXT:    [[V3:%[^ ,:)]+]] = arith.constant 8 : i32
+// CHECK-NEXT:    wami.memory_copy [[V2]], [[V0]], [[V3]]
+// CHECK-NEXT:    [[V4:%[^ ,:)]+]] = wami.alloca size 8 align 8 : i32
+// CHECK-NEXT:    [[V5:%[^ ,:)]+]] = arith.constant 8 : i32
+// CHECK-NEXT:    wami.memory_copy [[V4]], [[V1]], [[V5]]
+// CHECK-NEXT:    [[V6:%[^ ,:)]+]] = wami.load [[V4]] : i32
+// CHECK-NEXT:    [[V7:%[^ ,:)]+]] = arith.constant 1 : i32
+// CHECK-NEXT:    [[V8:%[^ ,:)]+]] = arith.andi [[V6]], [[V7]] : i32
+// CHECK-NEXT:    [[V9:%[^ ,:)]+]] = arith.constant 4 : i32
+// CHECK-NEXT:    [[V10:%[^ ,:)]+]] = arith.muli [[V8]], [[V9]] : i32
+// CHECK-NEXT:    [[V11:%[^ ,:)]+]] = arith.addi [[V2]], [[V10]] : i32
+// CHECK-NEXT:    [[V12:%[^ ,:)]+]] = wami.load [[V11]] : f32
+// CHECK-NEXT:    [[V13:%[^ ,:)]+]] = arith.constant 4 : i32
+// CHECK-NEXT:    [[V14:%[^ ,:)]+]] = arith.addi [[V4]], [[V13]] : i32
+// CHECK-NEXT:    [[V15:%[^ ,:)]+]] = wami.load [[V14]] : i32
+// CHECK-NEXT:    [[V16:%[^ ,:)]+]] = arith.constant 1 : i32
+// CHECK-NEXT:    [[V17:%[^ ,:)]+]] = arith.andi [[V15]], [[V16]] : i32
+// CHECK-NEXT:    [[V18:%[^ ,:)]+]] = arith.constant 4 : i32
+// CHECK-NEXT:    [[V19:%[^ ,:)]+]] = arith.muli [[V17]], [[V18]] : i32
+// CHECK-NEXT:    [[V20:%[^ ,:)]+]] = arith.addi [[V2]], [[V19]] : i32
+// CHECK-NEXT:    [[V21:%[^ ,:)]+]] = wami.load [[V20]] : f32
+// CHECK-NEXT:    [[V22:%[^ ,:)]+]] = wami.alloca size 8 align 8 : i32
+// CHECK-NEXT:    wami.store [[V22]], [[V12]] : f32
+// CHECK-NEXT:    [[V23:%[^ ,:)]+]] = arith.constant 4 : i32
+// CHECK-NEXT:    [[V24:%[^ ,:)]+]] = arith.addi [[V22]], [[V23]] : i32
+// CHECK-NEXT:    wami.store [[V24]], [[V21]] : f32
+// CHECK-NEXT:    [[V25:%[^ ,:)]+]] = arith.constant 8 : i32
+// CHECK-NEXT:    wami.memory_copy [[V0]], [[V22]], [[V25]]
+// CHECK-NEXT:    return
+// CHECK-NEXT:  }
+cir.func @shuffle_dynamic(%p: !cir.ptr<!v2f>, %q: !cir.ptr<!v2s>) {
+  %0 = cir.load align(8) %p : !cir.ptr<!v2f>, !v2f
+  %1 = cir.load align(8) %q : !cir.ptr<!v2s>, !v2s
+  %2 = cir.vec.shuffle.dynamic %0 : !v2f, %1 : !v2s
+  cir.store align(8) %2, %p : !v2f, !cir.ptr<!v2f>
+  cir.return
+}
+
+// CHECK-LABEL: func.func @elementwise_binary(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: i32) {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[ARG0]] : i32)
+// CHECK-NEXT:    [[BB1]]([[V0:%[^ ,:)]+]]: i32):
+// CHECK-NEXT:    [[V1:%[^ ,:)]+]] = wami.alloca size 8 align 8 : i32
+// CHECK-NEXT:    [[V2:%[^ ,:)]+]] = arith.constant 8 : i32
+// CHECK-NEXT:    wami.memory_copy [[V1]], [[V0]], [[V2]]
+// CHECK-NEXT:    [[V3:%[^ ,:)]+]] = arith.constant 0 : i32
+// CHECK-NEXT:    [[V4:%[^ ,:)]+]] = wami.load [[V1]] : i32
+// CHECK-NEXT:    [[V5:%[^ ,:)]+]] = arith.constant 0 : i32
+// CHECK-NEXT:    [[V6:%[^ ,:)]+]] = wami.load [[V1]] : i32
+// CHECK-NEXT:    [[V7:%[^ ,:)]+]] = arith.divui [[V4]], [[V6]] : i32
+// CHECK-NEXT:    [[V8:%[^ ,:)]+]] = arith.constant 1 : i32
+// CHECK-NEXT:    [[V9:%[^ ,:)]+]] = arith.constant 4 : i32
+// CHECK-NEXT:    [[V10:%[^ ,:)]+]] = arith.addi [[V1]], [[V9]] : i32
+// CHECK-NEXT:    [[V11:%[^ ,:)]+]] = wami.load [[V10]] : i32
+// CHECK-NEXT:    [[V12:%[^ ,:)]+]] = arith.constant 1 : i32
+// CHECK-NEXT:    [[V13:%[^ ,:)]+]] = arith.constant 4 : i32
+// CHECK-NEXT:    [[V14:%[^ ,:)]+]] = arith.addi [[V1]], [[V13]] : i32
+// CHECK-NEXT:    [[V15:%[^ ,:)]+]] = wami.load [[V14]] : i32
+// CHECK-NEXT:    [[V16:%[^ ,:)]+]] = arith.divui [[V11]], [[V15]] : i32
+// CHECK-NEXT:    [[V17:%[^ ,:)]+]] = wami.alloca size 8 align 8 : i32
+// CHECK-NEXT:    wami.store [[V17]], [[V7]] : i32
+// CHECK-NEXT:    [[V18:%[^ ,:)]+]] = arith.constant 4 : i32
+// CHECK-NEXT:    [[V19:%[^ ,:)]+]] = arith.addi [[V17]], [[V18]] : i32
+// CHECK-NEXT:    wami.store [[V19]], [[V16]] : i32
+// CHECK-NEXT:    [[V20:%[^ ,:)]+]] = arith.constant 8 : i32
+// CHECK-NEXT:    wami.memory_copy [[V0]], [[V17]], [[V20]]
+// CHECK-NEXT:    return
+// CHECK-NEXT:  }
+cir.func @elementwise_binary(%p: !cir.ptr<!v2u>) {
+  %0 = cir.load align(8) %p : !cir.ptr<!v2u>, !v2u
+  %1 = cir.div %0, %0 : !v2u
+  cir.store align(8) %1, %p : !v2u, !cir.ptr<!v2u>
+  cir.return
+}
+
+// CHECK-LABEL: func.func @elementwise_unary(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: i32) {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[ARG0]] : i32)
+// CHECK-NEXT:    [[BB1]]([[V0:%[^ ,:)]+]]: i32):
+// CHECK-NEXT:    [[V1:%[^ ,:)]+]] = wami.alloca size 8 align 8 : i32
+// CHECK-NEXT:    [[V2:%[^ ,:)]+]] = arith.constant 8 : i32
+// CHECK-NEXT:    wami.memory_copy [[V1]], [[V0]], [[V2]]
+// CHECK-NEXT:    [[V3:%[^ ,:)]+]] = arith.constant 0 : i32
+// CHECK-NEXT:    [[V4:%[^ ,:)]+]] = wami.load [[V1]] : f32
+// CHECK-NEXT:    [[V5:%[^ ,:)]+]] = arith.negf [[V4]] : f32
+// CHECK-NEXT:    [[V6:%[^ ,:)]+]] = arith.constant 1 : i32
+// CHECK-NEXT:    [[V7:%[^ ,:)]+]] = arith.constant 4 : i32
+// CHECK-NEXT:    [[V8:%[^ ,:)]+]] = arith.addi [[V1]], [[V7]] : i32
+// CHECK-NEXT:    [[V9:%[^ ,:)]+]] = wami.load [[V8]] : f32
+// CHECK-NEXT:    [[V10:%[^ ,:)]+]] = arith.negf [[V9]] : f32
+// CHECK-NEXT:    [[V11:%[^ ,:)]+]] = wami.alloca size 8 align 8 : i32
+// CHECK-NEXT:    wami.store [[V11]], [[V5]] : f32
+// CHECK-NEXT:    [[V12:%[^ ,:)]+]] = arith.constant 4 : i32
+// CHECK-NEXT:    [[V13:%[^ ,:)]+]] = arith.addi [[V11]], [[V12]] : i32
+// CHECK-NEXT:    wami.store [[V13]], [[V10]] : f32
+// CHECK-NEXT:    [[V14:%[^ ,:)]+]] = arith.constant 8 : i32
+// CHECK-NEXT:    wami.memory_copy [[V0]], [[V11]], [[V14]]
+// CHECK-NEXT:    return
+// CHECK-NEXT:  }
+cir.func @elementwise_unary(%p: !cir.ptr<!v2f>) {
+  %0 = cir.load align(8) %p : !cir.ptr<!v2f>, !v2f
+  %1 = cir.fneg %0 : !v2f
+  cir.store align(8) %1, %p : !v2f, !cir.ptr<!v2f>
+  cir.return
+}
+
+// CHECK-LABEL: func.func @shift_keeps_its_direction(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: i32) {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[ARG0]] : i32)
+// CHECK-NEXT:    [[BB1]]([[V0:%[^ ,:)]+]]: i32):
+// CHECK-NEXT:    [[V1:%[^ ,:)]+]] = wami.alloca size 8 align 8 : i32
+// CHECK-NEXT:    [[V2:%[^ ,:)]+]] = arith.constant 8 : i32
+// CHECK-NEXT:    wami.memory_copy [[V1]], [[V0]], [[V2]]
+// CHECK-NEXT:    [[V3:%[^ ,:)]+]] = arith.constant 0 : i32
+// CHECK-NEXT:    [[V4:%[^ ,:)]+]] = wami.load [[V1]] : i32
+// CHECK-NEXT:    [[V5:%[^ ,:)]+]] = arith.constant 0 : i32
+// CHECK-NEXT:    [[V6:%[^ ,:)]+]] = wami.load [[V1]] : i32
+// CHECK-NEXT:    [[V7:%[^ ,:)]+]] = arith.shli [[V4]], [[V6]] : i32
+// CHECK-NEXT:    [[V8:%[^ ,:)]+]] = arith.constant 1 : i32
+// CHECK-NEXT:    [[V9:%[^ ,:)]+]] = arith.constant 4 : i32
+// CHECK-NEXT:    [[V10:%[^ ,:)]+]] = arith.addi [[V1]], [[V9]] : i32
+// CHECK-NEXT:    [[V11:%[^ ,:)]+]] = wami.load [[V10]] : i32
+// CHECK-NEXT:    [[V12:%[^ ,:)]+]] = arith.constant 1 : i32
+// CHECK-NEXT:    [[V13:%[^ ,:)]+]] = arith.constant 4 : i32
+// CHECK-NEXT:    [[V14:%[^ ,:)]+]] = arith.addi [[V1]], [[V13]] : i32
+// CHECK-NEXT:    [[V15:%[^ ,:)]+]] = wami.load [[V14]] : i32
+// CHECK-NEXT:    [[V16:%[^ ,:)]+]] = arith.shli [[V11]], [[V15]] : i32
+// CHECK-NEXT:    [[V17:%[^ ,:)]+]] = wami.alloca size 8 align 8 : i32
+// CHECK-NEXT:    wami.store [[V17]], [[V7]] : i32
+// CHECK-NEXT:    [[V18:%[^ ,:)]+]] = arith.constant 4 : i32
+// CHECK-NEXT:    [[V19:%[^ ,:)]+]] = arith.addi [[V17]], [[V18]] : i32
+// CHECK-NEXT:    wami.store [[V19]], [[V16]] : i32
+// CHECK-NEXT:    [[V20:%[^ ,:)]+]] = arith.constant 0 : i32
+// CHECK-NEXT:    [[V21:%[^ ,:)]+]] = wami.load [[V17]] : i32
+// CHECK-NEXT:    [[V22:%[^ ,:)]+]] = arith.constant 0 : i32
+// CHECK-NEXT:    [[V23:%[^ ,:)]+]] = wami.load [[V1]] : i32
+// CHECK-NEXT:    [[V24:%[^ ,:)]+]] = arith.shrsi [[V21]], [[V23]] : i32
+// CHECK-NEXT:    [[V25:%[^ ,:)]+]] = arith.constant 1 : i32
+// CHECK-NEXT:    [[V26:%[^ ,:)]+]] = arith.constant 4 : i32
+// CHECK-NEXT:    [[V27:%[^ ,:)]+]] = arith.addi [[V17]], [[V26]] : i32
+// CHECK-NEXT:    [[V28:%[^ ,:)]+]] = wami.load [[V27]] : i32
+// CHECK-NEXT:    [[V29:%[^ ,:)]+]] = arith.constant 1 : i32
+// CHECK-NEXT:    [[V30:%[^ ,:)]+]] = arith.constant 4 : i32
+// CHECK-NEXT:    [[V31:%[^ ,:)]+]] = arith.addi [[V1]], [[V30]] : i32
+// CHECK-NEXT:    [[V32:%[^ ,:)]+]] = wami.load [[V31]] : i32
+// CHECK-NEXT:    [[V33:%[^ ,:)]+]] = arith.shrsi [[V28]], [[V32]] : i32
+// CHECK-NEXT:    [[V34:%[^ ,:)]+]] = wami.alloca size 8 align 8 : i32
+// CHECK-NEXT:    wami.store [[V34]], [[V24]] : i32
+// CHECK-NEXT:    [[V35:%[^ ,:)]+]] = arith.constant 4 : i32
+// CHECK-NEXT:    [[V36:%[^ ,:)]+]] = arith.addi [[V34]], [[V35]] : i32
+// CHECK-NEXT:    wami.store [[V36]], [[V33]] : i32
+// CHECK-NEXT:    [[V37:%[^ ,:)]+]] = arith.constant 8 : i32
+// CHECK-NEXT:    wami.memory_copy [[V0]], [[V34]], [[V37]]
+// CHECK-NEXT:    return
+// CHECK-NEXT:  }
+cir.func @shift_keeps_its_direction(%p: !cir.ptr<!v2s>) {
+  %0 = cir.load align(8) %p : !cir.ptr<!v2s>, !v2s
+  %1 = cir.shift(left, %0 : !v2s, %0 : !v2s) -> !v2s
+  %2 = cir.shift(right, %1 : !v2s, %0 : !v2s) -> !v2s
+  cir.store align(8) %2, %p : !v2s, !cir.ptr<!v2s>
+  cir.return
+}
+
+// CHECK-LABEL: func.func @compare_integers(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: i32, [[ARG1:%[^ ,:)]+]]: i32) {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[ARG0]], [[ARG1]] : i32, i32)
+// CHECK-NEXT:    [[BB1]]([[V0:%[^ ,:)]+]]: i32, [[V1:%[^ ,:)]+]]: i32):
+// CHECK-NEXT:    [[V2:%[^ ,:)]+]] = wami.alloca size 8 align 8 : i32
+// CHECK-NEXT:    [[V3:%[^ ,:)]+]] = arith.constant 8 : i32
+// CHECK-NEXT:    wami.memory_copy [[V2]], [[V0]], [[V3]]
+// CHECK-NEXT:    [[V4:%[^ ,:)]+]] = arith.constant 0 : i32
+// CHECK-NEXT:    [[V5:%[^ ,:)]+]] = wami.load [[V2]] : i32
+// CHECK-NEXT:    [[V6:%[^ ,:)]+]] = arith.constant 0 : i32
+// CHECK-NEXT:    [[V7:%[^ ,:)]+]] = wami.load [[V2]] : i32
+// CHECK-NEXT:    [[V8:%[^ ,:)]+]] = arith.cmpi ult, [[V5]], [[V7]] : i32
+// CHECK-NEXT:    [[V9:%[^ ,:)]+]] = arith.constant -1 : i32
+// CHECK-NEXT:    [[V10:%[^ ,:)]+]] = arith.constant 0 : i32
+// CHECK-NEXT:    [[V11:%[^ ,:)]+]] = arith.select [[V8]], [[V9]], [[V10]] : i32
+// CHECK-NEXT:    [[V12:%[^ ,:)]+]] = arith.constant 1 : i32
+// CHECK-NEXT:    [[V13:%[^ ,:)]+]] = arith.constant 4 : i32
+// CHECK-NEXT:    [[V14:%[^ ,:)]+]] = arith.addi [[V2]], [[V13]] : i32
+// CHECK-NEXT:    [[V15:%[^ ,:)]+]] = wami.load [[V14]] : i32
+// CHECK-NEXT:    [[V16:%[^ ,:)]+]] = arith.constant 1 : i32
+// CHECK-NEXT:    [[V17:%[^ ,:)]+]] = arith.constant 4 : i32
+// CHECK-NEXT:    [[V18:%[^ ,:)]+]] = arith.addi [[V2]], [[V17]] : i32
+// CHECK-NEXT:    [[V19:%[^ ,:)]+]] = wami.load [[V18]] : i32
+// CHECK-NEXT:    [[V20:%[^ ,:)]+]] = arith.cmpi ult, [[V15]], [[V19]] : i32
+// CHECK-NEXT:    [[V21:%[^ ,:)]+]] = arith.constant -1 : i32
+// CHECK-NEXT:    [[V22:%[^ ,:)]+]] = arith.constant 0 : i32
+// CHECK-NEXT:    [[V23:%[^ ,:)]+]] = arith.select [[V20]], [[V21]], [[V22]] : i32
+// CHECK-NEXT:    [[V24:%[^ ,:)]+]] = wami.alloca size 8 align 8 : i32
+// CHECK-NEXT:    wami.store [[V24]], [[V11]] : i32
+// CHECK-NEXT:    [[V25:%[^ ,:)]+]] = arith.constant 4 : i32
+// CHECK-NEXT:    [[V26:%[^ ,:)]+]] = arith.addi [[V24]], [[V25]] : i32
+// CHECK-NEXT:    wami.store [[V26]], [[V23]] : i32
+// CHECK-NEXT:    [[V27:%[^ ,:)]+]] = arith.constant 8 : i32
+// CHECK-NEXT:    wami.memory_copy [[V1]], [[V24]], [[V27]]
+// CHECK-NEXT:    return
+// CHECK-NEXT:  }
+cir.func @compare_integers(%p: !cir.ptr<!v2u>, %q: !cir.ptr<!v2s>) {
+  %0 = cir.load align(8) %p : !cir.ptr<!v2u>, !v2u
+  %1 = cir.vec.cmp(lt, %0, %0) : !v2u, !v2s
+  cir.store align(8) %1, %q : !v2s, !cir.ptr<!v2s>
+  cir.return
+}
+
+// CHECK-LABEL: func.func @compare_floats(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: i32, [[ARG1:%[^ ,:)]+]]: i32) {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[ARG0]], [[ARG1]] : i32, i32)
+// CHECK-NEXT:    [[BB1]]([[V0:%[^ ,:)]+]]: i32, [[V1:%[^ ,:)]+]]: i32):
+// CHECK-NEXT:    [[V2:%[^ ,:)]+]] = wami.alloca size 16 align 16 : i32
+// CHECK-NEXT:    [[V3:%[^ ,:)]+]] = arith.constant 16 : i32
+// CHECK-NEXT:    wami.memory_copy [[V2]], [[V0]], [[V3]]
+// CHECK-NEXT:    [[V4:%[^ ,:)]+]] = arith.constant 0 : i32
+// CHECK-NEXT:    [[V5:%[^ ,:)]+]] = wami.load [[V2]] : f64
+// CHECK-NEXT:    [[V6:%[^ ,:)]+]] = arith.constant 0 : i32
+// CHECK-NEXT:    [[V7:%[^ ,:)]+]] = wami.load [[V2]] : f64
+// CHECK-NEXT:    [[V8:%[^ ,:)]+]] = arith.cmpf une, [[V5]], [[V7]] : f64
+// CHECK-NEXT:    [[V9:%[^ ,:)]+]] = arith.constant -1 : i64
+// CHECK-NEXT:    [[V10:%[^ ,:)]+]] = arith.constant 0 : i64
+// CHECK-NEXT:    [[V11:%[^ ,:)]+]] = arith.select [[V8]], [[V9]], [[V10]] : i64
+// CHECK-NEXT:    [[V12:%[^ ,:)]+]] = arith.constant 1 : i32
+// CHECK-NEXT:    [[V13:%[^ ,:)]+]] = arith.constant 8 : i32
+// CHECK-NEXT:    [[V14:%[^ ,:)]+]] = arith.addi [[V2]], [[V13]] : i32
+// CHECK-NEXT:    [[V15:%[^ ,:)]+]] = wami.load [[V14]] : f64
+// CHECK-NEXT:    [[V16:%[^ ,:)]+]] = arith.constant 1 : i32
+// CHECK-NEXT:    [[V17:%[^ ,:)]+]] = arith.constant 8 : i32
+// CHECK-NEXT:    [[V18:%[^ ,:)]+]] = arith.addi [[V2]], [[V17]] : i32
+// CHECK-NEXT:    [[V19:%[^ ,:)]+]] = wami.load [[V18]] : f64
+// CHECK-NEXT:    [[V20:%[^ ,:)]+]] = arith.cmpf une, [[V15]], [[V19]] : f64
+// CHECK-NEXT:    [[V21:%[^ ,:)]+]] = arith.constant -1 : i64
+// CHECK-NEXT:    [[V22:%[^ ,:)]+]] = arith.constant 0 : i64
+// CHECK-NEXT:    [[V23:%[^ ,:)]+]] = arith.select [[V20]], [[V21]], [[V22]] : i64
+// CHECK-NEXT:    [[V24:%[^ ,:)]+]] = wami.alloca size 16 align 16 : i32
+// CHECK-NEXT:    wami.store [[V24]], [[V11]] : i64
+// CHECK-NEXT:    [[V25:%[^ ,:)]+]] = arith.constant 8 : i32
+// CHECK-NEXT:    [[V26:%[^ ,:)]+]] = arith.addi [[V24]], [[V25]] : i32
+// CHECK-NEXT:    wami.store [[V26]], [[V23]] : i64
+// CHECK-NEXT:    [[V27:%[^ ,:)]+]] = arith.constant 16 : i32
+// CHECK-NEXT:    wami.memory_copy [[V1]], [[V24]], [[V27]]
+// CHECK-NEXT:    return
+// CHECK-NEXT:  }
+cir.func @compare_floats(%p: !cir.ptr<!v2d>, %q: !cir.ptr<!cir.vector<2 x !s64i>>) {
+  %0 = cir.load align(16) %p : !cir.ptr<!v2d>, !v2d
+  %1 = cir.vec.fcmp(une, %0, %0) : !v2d, !cir.vector<2 x !s64i>
+  cir.store align(16) %1, %q : !cir.vector<2 x !s64i>, !cir.ptr<!cir.vector<2 x !s64i>>
+  cir.return
+}
+
+// CHECK-LABEL: func.func @ternary(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: i32, [[ARG1:%[^ ,:)]+]]: i32) {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[ARG0]], [[ARG1]] : i32, i32)
+// CHECK-NEXT:    [[BB1]]([[V0:%[^ ,:)]+]]: i32, [[V1:%[^ ,:)]+]]: i32):
+// CHECK-NEXT:    [[V2:%[^ ,:)]+]] = wami.alloca size 8 align 8 : i32
+// CHECK-NEXT:    [[V3:%[^ ,:)]+]] = arith.constant 8 : i32
+// CHECK-NEXT:    wami.memory_copy [[V2]], [[V0]], [[V3]]
+// CHECK-NEXT:    [[V4:%[^ ,:)]+]] = wami.alloca size 8 align 8 : i32
+// CHECK-NEXT:    [[V5:%[^ ,:)]+]] = arith.constant 8 : i32
+// CHECK-NEXT:    wami.memory_copy [[V4]], [[V1]], [[V5]]
+// CHECK-NEXT:    [[V6:%[^ ,:)]+]] = arith.constant 0 : i32
+// CHECK-NEXT:    [[V7:%[^ ,:)]+]] = wami.load [[V4]] : f32
+// CHECK-NEXT:    [[V8:%[^ ,:)]+]] = arith.negf [[V7]] : f32
+// CHECK-NEXT:    [[V9:%[^ ,:)]+]] = arith.constant 1 : i32
+// CHECK-NEXT:    [[V10:%[^ ,:)]+]] = arith.constant 4 : i32
+// CHECK-NEXT:    [[V11:%[^ ,:)]+]] = arith.addi [[V4]], [[V10]] : i32
+// CHECK-NEXT:    [[V12:%[^ ,:)]+]] = wami.load [[V11]] : f32
+// CHECK-NEXT:    [[V13:%[^ ,:)]+]] = arith.negf [[V12]] : f32
+// CHECK-NEXT:    [[V14:%[^ ,:)]+]] = wami.alloca size 8 align 8 : i32
+// CHECK-NEXT:    wami.store [[V14]], [[V8]] : f32
+// CHECK-NEXT:    [[V15:%[^ ,:)]+]] = arith.constant 4 : i32
+// CHECK-NEXT:    [[V16:%[^ ,:)]+]] = arith.addi [[V14]], [[V15]] : i32
+// CHECK-NEXT:    wami.store [[V16]], [[V13]] : f32
+// CHECK-NEXT:    [[V17:%[^ ,:)]+]] = arith.constant 0 : i32
+// CHECK-NEXT:    [[V18:%[^ ,:)]+]] = wami.load [[V2]] : i32
+// CHECK-NEXT:    [[V19:%[^ ,:)]+]] = arith.constant 0 : i32
+// CHECK-NEXT:    [[V20:%[^ ,:)]+]] = wami.load [[V4]] : f32
+// CHECK-NEXT:    [[V21:%[^ ,:)]+]] = arith.constant 0 : i32
+// CHECK-NEXT:    [[V22:%[^ ,:)]+]] = wami.load [[V14]] : f32
+// CHECK-NEXT:    [[V23:%[^ ,:)]+]] = arith.constant 0 : i32
+// CHECK-NEXT:    [[V24:%[^ ,:)]+]] = arith.cmpi ne, [[V18]], [[V23]] : i32
+// CHECK-NEXT:    [[V25:%[^ ,:)]+]] = arith.select [[V24]], [[V20]], [[V22]] : f32
+// CHECK-NEXT:    [[V26:%[^ ,:)]+]] = arith.constant 1 : i32
+// CHECK-NEXT:    [[V27:%[^ ,:)]+]] = arith.constant 4 : i32
+// CHECK-NEXT:    [[V28:%[^ ,:)]+]] = arith.addi [[V2]], [[V27]] : i32
+// CHECK-NEXT:    [[V29:%[^ ,:)]+]] = wami.load [[V28]] : i32
+// CHECK-NEXT:    [[V30:%[^ ,:)]+]] = arith.constant 1 : i32
+// CHECK-NEXT:    [[V31:%[^ ,:)]+]] = arith.constant 4 : i32
+// CHECK-NEXT:    [[V32:%[^ ,:)]+]] = arith.addi [[V4]], [[V31]] : i32
+// CHECK-NEXT:    [[V33:%[^ ,:)]+]] = wami.load [[V32]] : f32
+// CHECK-NEXT:    [[V34:%[^ ,:)]+]] = arith.constant 1 : i32
+// CHECK-NEXT:    [[V35:%[^ ,:)]+]] = arith.constant 4 : i32
+// CHECK-NEXT:    [[V36:%[^ ,:)]+]] = arith.addi [[V14]], [[V35]] : i32
+// CHECK-NEXT:    [[V37:%[^ ,:)]+]] = wami.load [[V36]] : f32
+// CHECK-NEXT:    [[V38:%[^ ,:)]+]] = arith.constant 0 : i32
+// CHECK-NEXT:    [[V39:%[^ ,:)]+]] = arith.cmpi ne, [[V29]], [[V38]] : i32
+// CHECK-NEXT:    [[V40:%[^ ,:)]+]] = arith.select [[V39]], [[V33]], [[V37]] : f32
+// CHECK-NEXT:    [[V41:%[^ ,:)]+]] = wami.alloca size 8 align 8 : i32
+// CHECK-NEXT:    wami.store [[V41]], [[V25]] : f32
+// CHECK-NEXT:    [[V42:%[^ ,:)]+]] = arith.constant 4 : i32
+// CHECK-NEXT:    [[V43:%[^ ,:)]+]] = arith.addi [[V41]], [[V42]] : i32
+// CHECK-NEXT:    wami.store [[V43]], [[V40]] : f32
+// CHECK-NEXT:    [[V44:%[^ ,:)]+]] = arith.constant 8 : i32
+// CHECK-NEXT:    wami.memory_copy [[V1]], [[V41]], [[V44]]
+// CHECK-NEXT:    return
+// CHECK-NEXT:  }
+cir.func @ternary(%p: !cir.ptr<!v2s>, %q: !cir.ptr<!v2f>) {
+  %0 = cir.load align(8) %p : !cir.ptr<!v2s>, !v2s
+  %1 = cir.load align(8) %q : !cir.ptr<!v2f>, !v2f
+  %2 = cir.fneg %1 : !v2f
+  %3 = cir.vec.ternary(%0, %1, %2) : !v2s, !v2f
+  cir.store align(8) %3, %q : !v2f, !cir.ptr<!v2f>
+  cir.return
+}
+
+// CHECK-LABEL: func.func @lane_casts(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: i32, [[ARG1:%[^ ,:)]+]]: i32) {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[ARG0]], [[ARG1]] : i32, i32)
+// CHECK-NEXT:    [[BB1]]([[V0:%[^ ,:)]+]]: i32, [[V1:%[^ ,:)]+]]: i32):
+// CHECK-NEXT:    [[V2:%[^ ,:)]+]] = wami.alloca size 8 align 8 : i32
+// CHECK-NEXT:    [[V3:%[^ ,:)]+]] = arith.constant 8 : i32
+// CHECK-NEXT:    wami.memory_copy [[V2]], [[V0]], [[V3]]
+// CHECK-NEXT:    [[V4:%[^ ,:)]+]] = arith.constant 0 : i32
+// CHECK-NEXT:    [[V5:%[^ ,:)]+]] = wami.load [[V2]] : i32
+// CHECK-NEXT:    [[V6:%[^ ,:)]+]] = arith.sitofp [[V5]] : i32 to f64
+// CHECK-NEXT:    [[V7:%[^ ,:)]+]] = arith.constant 1 : i32
+// CHECK-NEXT:    [[V8:%[^ ,:)]+]] = arith.constant 4 : i32
+// CHECK-NEXT:    [[V9:%[^ ,:)]+]] = arith.addi [[V2]], [[V8]] : i32
+// CHECK-NEXT:    [[V10:%[^ ,:)]+]] = wami.load [[V9]] : i32
+// CHECK-NEXT:    [[V11:%[^ ,:)]+]] = arith.sitofp [[V10]] : i32 to f64
+// CHECK-NEXT:    [[V12:%[^ ,:)]+]] = wami.alloca size 16 align 16 : i32
+// CHECK-NEXT:    wami.store [[V12]], [[V6]] : f64
+// CHECK-NEXT:    [[V13:%[^ ,:)]+]] = arith.constant 8 : i32
+// CHECK-NEXT:    [[V14:%[^ ,:)]+]] = arith.addi [[V12]], [[V13]] : i32
+// CHECK-NEXT:    wami.store [[V14]], [[V11]] : f64
+// CHECK-NEXT:    [[V15:%[^ ,:)]+]] = arith.constant 16 : i32
+// CHECK-NEXT:    wami.memory_copy [[V1]], [[V12]], [[V15]]
+// CHECK-NEXT:    return
+// CHECK-NEXT:  }
+cir.func @lane_casts(%p: !cir.ptr<!v2s>, %q: !cir.ptr<!v2d>) {
+  %0 = cir.load align(8) %p : !cir.ptr<!v2s>, !v2s
+  %1 = cir.cast int_to_float %0 : !v2s -> !v2d
+  cir.store align(16) %1, %q : !v2d, !cir.ptr<!v2d>
+  cir.return
+}
+
+// CHECK-LABEL: func.func @bitcasts(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: i64, [[ARG1:%[^ ,:)]+]]: i32) -> i64 {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[ARG0]], [[ARG1]] : i64, i32)
+// CHECK-NEXT:    [[BB1]]([[V0:%[^ ,:)]+]]: i64, [[V1:%[^ ,:)]+]]: i32):
+// CHECK-NEXT:    [[V2:%[^ ,:)]+]] = wami.alloca size 8 align 8 : i32
+// CHECK-NEXT:    wami.store [[V2]], [[V0]] : i64
+// CHECK-NEXT:    [[V3:%[^ ,:)]+]] = arith.constant 8 : i32
+// CHECK-NEXT:    wami.memory_copy [[V1]], [[V2]], [[V3]]
+// CHECK-NEXT:    [[V4:%[^ ,:)]+]] = wami.load [[V2]] : i64
+// CHECK-NEXT:    return [[V4]] : i64
+// CHECK-NEXT:  }
+cir.func @bitcasts(%a: !s64i, %p: !cir.ptr<!cir.vector<8 x !s8i>>) -> !s64i {
+  %0 = cir.cast bitcast %a : !s64i -> !v2s
+  %1 = cir.cast bitcast %0 : !v2s -> !cir.vector<8 x !s8i>
+  cir.store align(8) %1, %p : !cir.vector<8 x !s8i>, !cir.ptr<!cir.vector<8 x !s8i>>
+  %2 = cir.cast bitcast %1 : !cir.vector<8 x !s8i> -> !s64i
+  cir.return %2 : !s64i
+}
+
+// CHECK-LABEL: func.func @bool_vector_copy(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: i32, [[ARG1:%[^ ,:)]+]]: i32) {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[ARG0]], [[ARG1]] : i32, i32)
+// CHECK-NEXT:    [[BB1]]([[V0:%[^ ,:)]+]]: i32, [[V1:%[^ ,:)]+]]: i32):
+// CHECK-NEXT:    [[V2:%[^ ,:)]+]] = wami.alloca size 1 align 1 : i32
+// CHECK-NEXT:    [[V3:%[^ ,:)]+]] = arith.constant 1 : i32
+// CHECK-NEXT:    wami.memory_copy [[V2]], [[V0]], [[V3]]
+// CHECK-NEXT:    [[V4:%[^ ,:)]+]] = arith.constant 1 : i32
+// CHECK-NEXT:    wami.memory_copy [[V1]], [[V2]], [[V4]]
+// CHECK-NEXT:    return
+// CHECK-NEXT:  }
+cir.func @bool_vector_copy(%p: !cir.ptr<!cir.vector<4 x !cir.bool>>, %q: !cir.ptr<!cir.vector<4 x !cir.bool>>) {
+  %0 = cir.load align(1) %p : !cir.ptr<!cir.vector<4 x !cir.bool>>, !cir.vector<4 x !cir.bool>
+  cir.store align(1) %0, %q : !cir.vector<4 x !cir.bool>, !cir.ptr<!cir.vector<4 x !cir.bool>>
+  cir.return
+}
+
+// CHECK-LABEL: func.func @bool_lanes(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: i32, [[ARG1:%[^ ,:)]+]]: i32, [[ARG2:%[^ ,:)]+]]: i32) -> i32 {
+// CHECK-NEXT:    [[V0:%[^ ,:)]+]] = arith.trunci [[ARG1]] : i32 to i1
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[ARG0]], [[V0]], [[ARG2]] : i32, i1, i32)
+// CHECK-NEXT:    [[BB1]]([[V1:%[^ ,:)]+]]: i32, [[V2:%[^ ,:)]+]]: i1, [[V3:%[^ ,:)]+]]: i32):
+// CHECK-NEXT:    [[V4:%[^ ,:)]+]] = arith.constant 8 : i32
+// CHECK-NEXT:    [[V5:%[^ ,:)]+]] = wami.alloca size 2 align 2 : i32
+// CHECK-NEXT:    [[V6:%[^ ,:)]+]] = arith.constant 2 : i32
+// CHECK-NEXT:    wami.memory_copy [[V5]], [[V1]], [[V6]]
+// CHECK-NEXT:    [[V7:%[^ ,:)]+]] = wami.alloca size 2 align 2 : i32
+// CHECK-NEXT:    [[V8:%[^ ,:)]+]] = arith.constant 2 : i32
+// CHECK-NEXT:    wami.memory_copy [[V7]], [[V5]], [[V8]]
+// CHECK-NEXT:    [[V9:%[^ ,:)]+]] = arith.constant 0 : i8
+// CHECK-NEXT:    [[V10:%[^ ,:)]+]] = arith.constant 1 : i32
+// CHECK-NEXT:    [[V11:%[^ ,:)]+]] = arith.addi [[V7]], [[V10]] : i32
+// CHECK-NEXT:    [[V12:%[^ ,:)]+]] = arith.constant 1 : i8
+// CHECK-NEXT:    [[V13:%[^ ,:)]+]] = arith.shli [[V12]], [[V9]] : i8
+// CHECK-NEXT:    [[V14:%[^ ,:)]+]] = wami.scalar_load [[V11]] : i8
+// CHECK-NEXT:    [[V15:%[^ ,:)]+]] = arith.constant -1 : i8
+// CHECK-NEXT:    [[V16:%[^ ,:)]+]] = arith.xori [[V13]], [[V15]] : i8
+// CHECK-NEXT:    [[V17:%[^ ,:)]+]] = arith.andi [[V14]], [[V16]] : i8
+// CHECK-NEXT:    [[V18:%[^ ,:)]+]] = arith.extui [[V2]] : i1 to i8
+// CHECK-NEXT:    [[V19:%[^ ,:)]+]] = arith.shli [[V18]], [[V9]] : i8
+// CHECK-NEXT:    [[V20:%[^ ,:)]+]] = arith.ori [[V17]], [[V19]] : i8
+// CHECK-NEXT:    wami.scalar_store [[V11]], [[V20]] : i8
+// CHECK-NEXT:    [[V21:%[^ ,:)]+]] = arith.constant 8 : i32
+// CHECK-NEXT:    [[V22:%[^ ,:)]+]] = arith.minui [[V3]], [[V21]] : i32
+// CHECK-NEXT:    [[V23:%[^ ,:)]+]] = arith.constant 3 : i32
+// CHECK-NEXT:    [[V24:%[^ ,:)]+]] = arith.shrui [[V22]], [[V23]] : i32
+// CHECK-NEXT:    [[V25:%[^ ,:)]+]] = arith.constant 7 : i32
+// CHECK-NEXT:    [[V26:%[^ ,:)]+]] = arith.andi [[V22]], [[V25]] : i32
+// CHECK-NEXT:    [[V27:%[^ ,:)]+]] = arith.trunci [[V26]] : i32 to i8
+// CHECK-NEXT:    [[V28:%[^ ,:)]+]] = arith.addi [[V7]], [[V24]] : i32
+// CHECK-NEXT:    [[V29:%[^ ,:)]+]] = wami.scalar_load [[V28]] : i8
+// CHECK-NEXT:    [[V30:%[^ ,:)]+]] = arith.shrui [[V29]], [[V27]] : i8
+// CHECK-NEXT:    [[V31:%[^ ,:)]+]] = arith.trunci [[V30]] : i8 to i1
+// CHECK-NEXT:    [[V32:%[^ ,:)]+]] = arith.extui [[V31]] : i1 to i32
+// CHECK-NEXT:    return [[V32]] : i32
+// CHECK-NEXT:  }
+cir.func @bool_lanes(%p: !cir.ptr<!cir.vector<9 x !cir.bool>>, %b: !cir.bool, %i: !s32i) -> !cir.bool {
+  %last = cir.const #cir.int<8> : !s32i
+  %0 = cir.load align(2) %p : !cir.ptr<!cir.vector<9 x !cir.bool>>, !cir.vector<9 x !cir.bool>
+  %1 = cir.vec.insert %b, %0[%last : !s32i] : !cir.vector<9 x !cir.bool>
+  %2 = cir.vec.extract %1[%i : !s32i] : !cir.vector<9 x !cir.bool>
+  cir.return %2 : !cir.bool
+}
+
+// CHECK-LABEL: func.func @constant_bools(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: i32) {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[ARG0]] : i32)
+// CHECK-NEXT:    [[BB1]]([[V0:%[^ ,:)]+]]: i32):
+// CHECK-NEXT:    [[V1:%[^ ,:)]+]] = arith.constant true
+// CHECK-NEXT:    [[V2:%[^ ,:)]+]] = arith.constant false
+// CHECK-NEXT:    [[V3:%[^ ,:)]+]] = wami.alloca size 1 align 1 : i32
+// CHECK-NEXT:    [[V4:%[^ ,:)]+]] = arith.constant 0 : i32
+// CHECK-NEXT:    [[V5:%[^ ,:)]+]] = arith.constant 1 : i32
+// CHECK-NEXT:    wami.memory_fill [[V3]], [[V4]], [[V5]]
+// CHECK-NEXT:    [[V6:%[^ ,:)]+]] = arith.constant 0 : i8
+// CHECK-NEXT:    [[V7:%[^ ,:)]+]] = arith.constant 1 : i8
+// CHECK-NEXT:    [[V8:%[^ ,:)]+]] = arith.shli [[V7]], [[V6]] : i8
+// CHECK-NEXT:    [[V9:%[^ ,:)]+]] = wami.scalar_load [[V3]] : i8
+// CHECK-NEXT:    [[V10:%[^ ,:)]+]] = arith.constant -1 : i8
+// CHECK-NEXT:    [[V11:%[^ ,:)]+]] = arith.xori [[V8]], [[V10]] : i8
+// CHECK-NEXT:    [[V12:%[^ ,:)]+]] = arith.andi [[V9]], [[V11]] : i8
+// CHECK-NEXT:    [[V13:%[^ ,:)]+]] = arith.extui [[V1]] : i1 to i8
+// CHECK-NEXT:    [[V14:%[^ ,:)]+]] = arith.shli [[V13]], [[V6]] : i8
+// CHECK-NEXT:    [[V15:%[^ ,:)]+]] = arith.ori [[V12]], [[V14]] : i8
+// CHECK-NEXT:    wami.scalar_store [[V3]], [[V15]] : i8
+// CHECK-NEXT:    [[V16:%[^ ,:)]+]] = arith.constant 1 : i8
+// CHECK-NEXT:    [[V17:%[^ ,:)]+]] = arith.constant 1 : i8
+// CHECK-NEXT:    [[V18:%[^ ,:)]+]] = arith.shli [[V17]], [[V16]] : i8
+// CHECK-NEXT:    [[V19:%[^ ,:)]+]] = wami.scalar_load [[V3]] : i8
+// CHECK-NEXT:    [[V20:%[^ ,:)]+]] = arith.constant -1 : i8
+// CHECK-NEXT:    [[V21:%[^ ,:)]+]] = arith.xori [[V18]], [[V20]] : i8
+// CHECK-NEXT:    [[V22:%[^ ,:)]+]] = arith.andi [[V19]], [[V21]] : i8
+// CHECK-NEXT:    [[V23:%[^ ,:)]+]] = arith.extui [[V2]] : i1 to i8
+// CHECK-NEXT:    [[V24:%[^ ,:)]+]] = arith.shli [[V23]], [[V16]] : i8
+// CHECK-NEXT:    [[V25:%[^ ,:)]+]] = arith.ori [[V22]], [[V24]] : i8
+// CHECK-NEXT:    wami.scalar_store [[V3]], [[V25]] : i8
+// CHECK-NEXT:    [[V26:%[^ ,:)]+]] = arith.constant 1 : i32
+// CHECK-NEXT:    wami.memory_copy [[V0]], [[V3]], [[V26]]
+// CHECK-NEXT:    return
+// CHECK-NEXT:  }
+cir.func @constant_bools(%p: !cir.ptr<!cir.vector<2 x !cir.bool>>) {
+  %0 = cir.const #cir.const_vector<[#cir.bool<true> : !cir.bool, #cir.bool<false> : !cir.bool]> : !cir.vector<2 x !cir.bool>
+  cir.store align(1) %0, %p : !cir.vector<2 x !cir.bool>, !cir.ptr<!cir.vector<2 x !cir.bool>>
+  cir.return
+}
+
+// CHECK-LABEL: func.func @lanes_to_bools(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: i32, [[ARG1:%[^ ,:)]+]]: i32) {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[ARG0]], [[ARG1]] : i32, i32)
+// CHECK-NEXT:    [[BB1]]([[V0:%[^ ,:)]+]]: i32, [[V1:%[^ ,:)]+]]: i32):
+// CHECK-NEXT:    [[V2:%[^ ,:)]+]] = wami.alloca size 8 align 8 : i32
+// CHECK-NEXT:    [[V3:%[^ ,:)]+]] = arith.constant 8 : i32
+// CHECK-NEXT:    wami.memory_copy [[V2]], [[V0]], [[V3]]
+// CHECK-NEXT:    [[V4:%[^ ,:)]+]] = arith.constant 0 : i32
+// CHECK-NEXT:    [[V5:%[^ ,:)]+]] = wami.load [[V2]] : i32
+// CHECK-NEXT:    [[V6:%[^ ,:)]+]] = arith.constant 0 : i32
+// CHECK-NEXT:    [[V7:%[^ ,:)]+]] = arith.cmpi ne, [[V5]], [[V6]] : i32
+// CHECK-NEXT:    [[V8:%[^ ,:)]+]] = arith.constant 1 : i32
+// CHECK-NEXT:    [[V9:%[^ ,:)]+]] = arith.constant 4 : i32
+// CHECK-NEXT:    [[V10:%[^ ,:)]+]] = arith.addi [[V2]], [[V9]] : i32
+// CHECK-NEXT:    [[V11:%[^ ,:)]+]] = wami.load [[V10]] : i32
+// CHECK-NEXT:    [[V12:%[^ ,:)]+]] = arith.constant 0 : i32
+// CHECK-NEXT:    [[V13:%[^ ,:)]+]] = arith.cmpi ne, [[V11]], [[V12]] : i32
+// CHECK-NEXT:    [[V14:%[^ ,:)]+]] = wami.alloca size 1 align 1 : i32
+// CHECK-NEXT:    [[V15:%[^ ,:)]+]] = arith.constant 0 : i32
+// CHECK-NEXT:    [[V16:%[^ ,:)]+]] = arith.constant 1 : i32
+// CHECK-NEXT:    wami.memory_fill [[V14]], [[V15]], [[V16]]
+// CHECK-NEXT:    [[V17:%[^ ,:)]+]] = arith.constant 0 : i8
+// CHECK-NEXT:    [[V18:%[^ ,:)]+]] = arith.constant 1 : i8
+// CHECK-NEXT:    [[V19:%[^ ,:)]+]] = arith.shli [[V18]], [[V17]] : i8
+// CHECK-NEXT:    [[V20:%[^ ,:)]+]] = wami.scalar_load [[V14]] : i8
+// CHECK-NEXT:    [[V21:%[^ ,:)]+]] = arith.constant -1 : i8
+// CHECK-NEXT:    [[V22:%[^ ,:)]+]] = arith.xori [[V19]], [[V21]] : i8
+// CHECK-NEXT:    [[V23:%[^ ,:)]+]] = arith.andi [[V20]], [[V22]] : i8
+// CHECK-NEXT:    [[V24:%[^ ,:)]+]] = arith.extui [[V7]] : i1 to i8
+// CHECK-NEXT:    [[V25:%[^ ,:)]+]] = arith.shli [[V24]], [[V17]] : i8
+// CHECK-NEXT:    [[V26:%[^ ,:)]+]] = arith.ori [[V23]], [[V25]] : i8
+// CHECK-NEXT:    wami.scalar_store [[V14]], [[V26]] : i8
+// CHECK-NEXT:    [[V27:%[^ ,:)]+]] = arith.constant 1 : i8
+// CHECK-NEXT:    [[V28:%[^ ,:)]+]] = arith.constant 1 : i8
+// CHECK-NEXT:    [[V29:%[^ ,:)]+]] = arith.shli [[V28]], [[V27]] : i8
+// CHECK-NEXT:    [[V30:%[^ ,:)]+]] = wami.scalar_load [[V14]] : i8
+// CHECK-NEXT:    [[V31:%[^ ,:)]+]] = arith.constant -1 : i8
+// CHECK-NEXT:    [[V32:%[^ ,:)]+]] = arith.xori [[V29]], [[V31]] : i8
+// CHECK-NEXT:    [[V33:%[^ ,:)]+]] = arith.andi [[V30]], [[V32]] : i8
+// CHECK-NEXT:    [[V34:%[^ ,:)]+]] = arith.extui [[V13]] : i1 to i8
+// CHECK-NEXT:    [[V35:%[^ ,:)]+]] = arith.shli [[V34]], [[V27]] : i8
+// CHECK-NEXT:    [[V36:%[^ ,:)]+]] = arith.ori [[V33]], [[V35]] : i8
+// CHECK-NEXT:    wami.scalar_store [[V14]], [[V36]] : i8
+// CHECK-NEXT:    [[V37:%[^ ,:)]+]] = arith.constant 1 : i32
+// CHECK-NEXT:    wami.memory_copy [[V1]], [[V14]], [[V37]]
+// CHECK-NEXT:    return
+// CHECK-NEXT:  }
+cir.func @lanes_to_bools(%p: !cir.ptr<!v2s>, %q: !cir.ptr<!cir.vector<2 x !cir.bool>>) {
+  %0 = cir.load align(8) %p : !cir.ptr<!v2s>, !v2s
+  %1 = cir.cast int_to_bool %0 : !v2s -> !cir.vector<2 x !cir.bool>
+  cir.store align(1) %1, %q : !cir.vector<2 x !cir.bool>, !cir.ptr<!cir.vector<2 x !cir.bool>>
+  cir.return
+}
+
+// CHECK-LABEL: func.func @reduce_integers(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: i32) -> i32 {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[ARG0]] : i32)
+// CHECK-NEXT:    [[BB1]]([[V0:%[^ ,:)]+]]: i32):
+// CHECK-NEXT:    [[V1:%[^ ,:)]+]] = wami.alloca size 2 align 2 : i32
+// CHECK-NEXT:    [[V2:%[^ ,:)]+]] = arith.constant 2 : i32
+// CHECK-NEXT:    wami.memory_copy [[V1]], [[V0]], [[V2]]
+// CHECK-NEXT:    [[V3:%[^ ,:)]+]] = arith.constant 0 : i32
+// CHECK-NEXT:    [[V4:%[^ ,:)]+]] = wami.scalar_load [[V1]] : i8
+// CHECK-NEXT:    [[V5:%[^ ,:)]+]] = arith.constant 1 : i32
+// CHECK-NEXT:    [[V6:%[^ ,:)]+]] = arith.constant 1 : i32
+// CHECK-NEXT:    [[V7:%[^ ,:)]+]] = arith.addi [[V1]], [[V6]] : i32
+// CHECK-NEXT:    [[V8:%[^ ,:)]+]] = wami.scalar_load [[V7]] : i8
+// CHECK-NEXT:    [[V9:%[^ ,:)]+]] = arith.addi [[V4]], [[V8]] : i8
+// CHECK-NEXT:    [[V10:%[^ ,:)]+]] = arith.constant 0 : i32
+// CHECK-NEXT:    [[V11:%[^ ,:)]+]] = wami.scalar_load [[V1]] : i8
+// CHECK-NEXT:    [[V12:%[^ ,:)]+]] = arith.constant 1 : i32
+// CHECK-NEXT:    [[V13:%[^ ,:)]+]] = arith.constant 1 : i32
+// CHECK-NEXT:    [[V14:%[^ ,:)]+]] = arith.addi [[V1]], [[V13]] : i32
+// CHECK-NEXT:    [[V15:%[^ ,:)]+]] = wami.scalar_load [[V14]] : i8
+// CHECK-NEXT:    [[V16:%[^ ,:)]+]] = arith.muli [[V11]], [[V15]] : i8
+// CHECK-NEXT:    [[V17:%[^ ,:)]+]] = arith.constant 0 : i32
+// CHECK-NEXT:    [[V18:%[^ ,:)]+]] = wami.scalar_load [[V1]] : i8
+// CHECK-NEXT:    [[V19:%[^ ,:)]+]] = arith.constant 1 : i32
+// CHECK-NEXT:    [[V20:%[^ ,:)]+]] = arith.constant 1 : i32
+// CHECK-NEXT:    [[V21:%[^ ,:)]+]] = arith.addi [[V1]], [[V20]] : i32
+// CHECK-NEXT:    [[V22:%[^ ,:)]+]] = wami.scalar_load [[V21]] : i8
+// CHECK-NEXT:    [[V23:%[^ ,:)]+]] = arith.maxsi [[V18]], [[V22]] : i8
+// CHECK-NEXT:    [[V24:%[^ ,:)]+]] = arith.addi [[V9]], [[V16]] : i8
+// CHECK-NEXT:    [[V25:%[^ ,:)]+]] = arith.addi [[V24]], [[V23]] : i8
+// CHECK-NEXT:    [[V26:%[^ ,:)]+]] = arith.extsi [[V25]] : i8 to i32
+// CHECK-NEXT:    return [[V26]] : i32
+// CHECK-NEXT:  }
+cir.func @reduce_integers(%p: !cir.ptr<!cir.vector<2 x !s8i>>) -> !s8i {
+  %0 = cir.load align(2) %p : !cir.ptr<!cir.vector<2 x !s8i>>, !cir.vector<2 x !s8i>
+  %1 = cir.vec.reduce.add(%0) : (!cir.vector<2 x !s8i>) -> !s8i
+  %2 = cir.vec.reduce.mul(%0) : (!cir.vector<2 x !s8i>) -> !s8i
+  %3 = cir.vec.reduce.smax(%0) : (!cir.vector<2 x !s8i>) -> !s8i
+  %4 = cir.add %1, %2 : !s8i
+  %5 = cir.add %4, %3 : !s8i
+  cir.return %5 : !s8i
+}
+
+// CHECK-LABEL: func.func @reduce_unsigned(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: i32) -> i32 {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[ARG0]] : i32)
+// CHECK-NEXT:    [[BB1]]([[V0:%[^ ,:)]+]]: i32):
+// CHECK-NEXT:    [[V1:%[^ ,:)]+]] = wami.alloca size 8 align 8 : i32
+// CHECK-NEXT:    [[V2:%[^ ,:)]+]] = arith.constant 8 : i32
+// CHECK-NEXT:    wami.memory_copy [[V1]], [[V0]], [[V2]]
+// CHECK-NEXT:    [[V3:%[^ ,:)]+]] = arith.constant 0 : i32
+// CHECK-NEXT:    [[V4:%[^ ,:)]+]] = wami.load [[V1]] : i32
+// CHECK-NEXT:    [[V5:%[^ ,:)]+]] = arith.constant 1 : i32
+// CHECK-NEXT:    [[V6:%[^ ,:)]+]] = arith.constant 4 : i32
+// CHECK-NEXT:    [[V7:%[^ ,:)]+]] = arith.addi [[V1]], [[V6]] : i32
+// CHECK-NEXT:    [[V8:%[^ ,:)]+]] = wami.load [[V7]] : i32
+// CHECK-NEXT:    [[V9:%[^ ,:)]+]] = arith.minui [[V4]], [[V8]] : i32
+// CHECK-NEXT:    return [[V9]] : i32
+// CHECK-NEXT:  }
+cir.func @reduce_unsigned(%p: !cir.ptr<!v2u>) -> !u32i {
+  %0 = cir.load align(8) %p : !cir.ptr<!v2u>, !v2u
+  %1 = cir.vec.reduce.umin(%0) : (!v2u) -> !u32i
+  cir.return %1 : !u32i
+}
+
+// CHECK-LABEL: func.func @reduce_floats(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: i32) -> f32 {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[ARG0]] : i32)
+// CHECK-NEXT:    [[BB1]]([[V0:%[^ ,:)]+]]: i32):
+// CHECK-NEXT:    [[V1:%[^ ,:)]+]] = wami.alloca size 8 align 8 : i32
+// CHECK-NEXT:    [[V2:%[^ ,:)]+]] = arith.constant 8 : i32
+// CHECK-NEXT:    wami.memory_copy [[V1]], [[V0]], [[V2]]
+// CHECK-NEXT:    [[V3:%[^ ,:)]+]] = arith.constant 0 : i32
+// CHECK-NEXT:    [[V4:%[^ ,:)]+]] = wami.load [[V1]] : f32
+// CHECK-NEXT:    [[V5:%[^ ,:)]+]] = arith.constant 1 : i32
+// CHECK-NEXT:    [[V6:%[^ ,:)]+]] = arith.constant 4 : i32
+// CHECK-NEXT:    [[V7:%[^ ,:)]+]] = arith.addi [[V1]], [[V6]] : i32
+// CHECK-NEXT:    [[V8:%[^ ,:)]+]] = wami.load [[V7]] : f32
+// CHECK-NEXT:    [[V9:%[^ ,:)]+]] = arith.maxnumf [[V4]], [[V8]] : f32
+// CHECK-NEXT:    return [[V9]] : f32
+// CHECK-NEXT:  }
+cir.func @reduce_floats(%p: !cir.ptr<!v2f>) -> !cir.float {
+  %0 = cir.load align(8) %p : !cir.ptr<!v2f>, !v2f
+  %1 = cir.vec.reduce.fmax(%0) : (!v2f) -> !cir.float
+  cir.return %1 : !cir.float
+}
+
+// CHECK-LABEL: func.func @reduce_bools(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: i32) -> i32 {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[ARG0]] : i32)
+// CHECK-NEXT:    [[BB1]]([[V0:%[^ ,:)]+]]: i32):
+// CHECK-NEXT:    [[V1:%[^ ,:)]+]] = wami.alloca size 1 align 1 : i32
+// CHECK-NEXT:    [[V2:%[^ ,:)]+]] = arith.constant 1 : i32
+// CHECK-NEXT:    wami.memory_copy [[V1]], [[V0]], [[V2]]
+// CHECK-NEXT:    [[V3:%[^ ,:)]+]] = arith.constant 0 : i32
+// CHECK-NEXT:    [[V4:%[^ ,:)]+]] = arith.constant 0 : i8
+// CHECK-NEXT:    [[V5:%[^ ,:)]+]] = wami.scalar_load [[V1]] : i8
+// CHECK-NEXT:    [[V6:%[^ ,:)]+]] = arith.shrui [[V5]], [[V4]] : i8
+// CHECK-NEXT:    [[V7:%[^ ,:)]+]] = arith.trunci [[V6]] : i8 to i1
+// CHECK-NEXT:    [[V8:%[^ ,:)]+]] = arith.constant 1 : i32
+// CHECK-NEXT:    [[V9:%[^ ,:)]+]] = arith.constant 1 : i8
+// CHECK-NEXT:    [[V10:%[^ ,:)]+]] = wami.scalar_load [[V1]] : i8
+// CHECK-NEXT:    [[V11:%[^ ,:)]+]] = arith.shrui [[V10]], [[V9]] : i8
+// CHECK-NEXT:    [[V12:%[^ ,:)]+]] = arith.trunci [[V11]] : i8 to i1
+// CHECK-NEXT:    [[V13:%[^ ,:)]+]] = arith.ori [[V7]], [[V12]] : i1
+// CHECK-NEXT:    [[V14:%[^ ,:)]+]] = arith.extui [[V13]] : i1 to i32
+// CHECK-NEXT:    return [[V14]] : i32
+// CHECK-NEXT:  }
+cir.func @reduce_bools(%p: !cir.ptr<!cir.vector<2 x !cir.bool>>) -> !cir.bool {
+  %0 = cir.load align(1) %p : !cir.ptr<!cir.vector<2 x !cir.bool>>, !cir.vector<2 x !cir.bool>
+  %1 = cir.vec.reduce.or(%0) : (!cir.vector<2 x !cir.bool>) -> !cir.bool
+  cir.return %1 : !cir.bool
+}
+
+}
