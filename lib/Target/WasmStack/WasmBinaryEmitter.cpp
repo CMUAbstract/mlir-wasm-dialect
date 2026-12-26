@@ -7,12 +7,12 @@
 //===----------------------------------------------------------------------===//
 
 #include "Target/WasmStack/WasmBinaryEmitter.h"
-#include "BinaryWriter.h"
-#include "IndexSpace.h"
-#include "OpcodeEmitter.h"
-#include "RelocationTracker.h"
-#include "TypeEncoding.h"
-#include "WasmBinaryConstants.h"
+#include "Target/WasmStack/BinaryWriter.h"
+#include "Target/WasmStack/IndexSpace.h"
+#include "Target/WasmStack/OpcodeEmitter.h"
+#include "Target/WasmStack/RelocationTracker.h"
+#include "Target/WasmStack/TypeEncoding.h"
+#include "Target/WasmStack/WasmBinaryConstants.h"
 #include "wasmstack/WasmStackOps.h"
 
 using namespace mlir;

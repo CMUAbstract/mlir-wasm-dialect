@@ -6,7 +6,7 @@
 //
 //===----------------------------------------------------------------------===//
 
-#include "IndexSpace.h"
+#include "Target/WasmStack/IndexSpace.h"
 #include "wasmstack/WasmStackOps.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/TypeSwitch.h"

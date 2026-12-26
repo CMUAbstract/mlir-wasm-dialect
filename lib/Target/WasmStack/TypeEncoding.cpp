@@ -6,9 +6,9 @@
 //
 //===----------------------------------------------------------------------===//
 
-#include "TypeEncoding.h"
-#include "BinaryWriter.h"
-#include "IndexSpace.h"
+#include "Target/WasmStack/TypeEncoding.h"
+#include "Target/WasmStack/BinaryWriter.h"
+#include "Target/WasmStack/IndexSpace.h"
 #include "wasmstack/WasmStackTypes.h"
 
 using namespace mlir;

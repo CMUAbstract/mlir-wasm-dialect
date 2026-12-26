@@ -6,8 +6,8 @@
 //
 //===----------------------------------------------------------------------===//
 
-#ifndef LIB_TARGET_WASMSTACK_BINARYWRITER_H
-#define LIB_TARGET_WASMSTACK_BINARYWRITER_H
+#ifndef TARGET_WASMSTACK_BINARYWRITER_H
+#define TARGET_WASMSTACK_BINARYWRITER_H
 
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringRef.h"
@@ -98,4 +98,4 @@ private:
 
 } // namespace mlir::wasmstack
 
-#endif // LIB_TARGET_WASMSTACK_BINARYWRITER_H
+#endif // TARGET_WASMSTACK_BINARYWRITER_H

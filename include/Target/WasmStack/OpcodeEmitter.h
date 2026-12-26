@@ -6,12 +6,12 @@
 //
 //===----------------------------------------------------------------------===//
 
-#ifndef LIB_TARGET_WASMSTACK_OPCODEEMITTER_H
-#define LIB_TARGET_WASMSTACK_OPCODEEMITTER_H
+#ifndef TARGET_WASMSTACK_OPCODEEMITTER_H
+#define TARGET_WASMSTACK_OPCODEEMITTER_H
 
-#include "BinaryWriter.h"
-#include "IndexSpace.h"
-#include "RelocationTracker.h"
+#include "Target/WasmStack/BinaryWriter.h"
+#include "Target/WasmStack/IndexSpace.h"
+#include "Target/WasmStack/RelocationTracker.h"
 #include "mlir/IR/BuiltinAttributes.h"
 #include <optional>
 
@@ -85,4 +85,4 @@ private:
 
 } // namespace mlir::wasmstack
 
-#endif // LIB_TARGET_WASMSTACK_OPCODEEMITTER_H
+#endif // TARGET_WASMSTACK_OPCODEEMITTER_H
