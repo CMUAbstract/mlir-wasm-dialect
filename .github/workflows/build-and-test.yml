@@ -170,6 +170,127 @@ jobs:
             ghcr.io/byeongjee/wami-toolchain:${{ github.sha }}
             ghcr.io/byeongjee/wami-toolchain:latest
 
+  # The ClangIR frontend needs an LLVM install that also holds Clang, built with
+  # the patches in llvm-patches. It is built, cached and used in one job because
+  # nothing else consumes it.
+  build-and-test-cir:
+    name: Build WAMI with ClangIR and run tests
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    env:
+      WASI_SDK_PATH: /home/runner/wasi-sdk
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Restore LLVM install with ClangIR
+        id: cache-llvm-cir
+        uses: actions/cache/restore@v5
+        with:
+          path: ${{ env.LLVM_INSTALL_DIR }}
+          key: llvm-cir-${{ env.LLVM_COMMIT }}-${{ hashFiles('llvm-patches/*.patch') }}-ubuntu-24.04-release-v1
+
+      - name: Checkout LLVM
+        if: steps.cache-llvm-cir.outputs.cache-hit != 'true'
+        uses: actions/checkout@v6
+        with:
+          repository: byeongjee/llvm-project
+          ref: ${{ env.LLVM_COMMIT }}
+          path: llvm-project
+
+      - name: Apply the LLVM patches
+        if: steps.cache-llvm-cir.outputs.cache-hit != 'true'
+        working-directory: llvm-project
+        run: |
+          for patch in "$GITHUB_WORKSPACE"/llvm-patches/*.patch; do
+            git apply "$patch"
+          done
+
+      # Static Clang and MLIR tools take several gigabytes in the build tree and
+      # again in the install prefix. The preinstalled Android and .NET SDKs are
+      # not used here.
+      - name: Free disk space
+        if: steps.cache-llvm-cir.outputs.cache-hit != 'true'
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet
+          df -h /
+
+      - name: Build LLVM/MLIR and Clang with ClangIR
+        if: steps.cache-llvm-cir.outputs.cache-hit != 'true'
+        run: |
+          cmake -G Ninja -S llvm-project/llvm -B llvm-build \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX=${{ env.LLVM_INSTALL_DIR }} \
+            -DLLVM_ENABLE_PROJECTS="clang;mlir" \
+            -DCLANG_ENABLE_CIR=ON \
+            -DLLVM_EXPERIMENTAL_TARGETS_TO_BUILD=WebAssembly \
+            -DLLVM_TARGETS_TO_BUILD=host \
+            -DLLVM_ENABLE_ASSERTIONS=ON \
+            -DLLVM_ENABLE_ZLIB=OFF \
+            -DLLVM_ENABLE_ZSTD=OFF \
+            -DLLVM_INSTALL_UTILS=ON \
+            -DLLVM_BUILD_EXAMPLES=OFF \
+            -DLLVM_BUILD_TESTS=OFF \
+            -DCLANG_INCLUDE_TESTS=OFF \
+            -DCLANG_ENABLE_STATIC_ANALYZER=OFF
+          cmake --build llvm-build --target install
+          rm -rf llvm-build llvm-project
+
+      # Saved before WAMI is built, so that a failure below does not discard it.
+      - name: Save LLVM install with ClangIR
+        if: steps.cache-llvm-cir.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: ${{ env.LLVM_INSTALL_DIR }}
+          key: ${{ steps.cache-llvm-cir.outputs.cache-primary-key }}
+
+      - name: Install WABT and lit
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y wabt
+          pip install lit
+
+      # With a wasi-sdk and Node.js, the tests also link compiled programs
+      # against wasi-libc and run them. Without, they are reported as
+      # unsupported.
+      - name: Install wasi-sdk
+        run: |
+          curl -fsSL -o wasi-sdk.tar.gz \
+            https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-25/wasi-sdk-25.0-x86_64-linux.tar.gz
+          echo "52640dde13599bf127a95499e61d6d640256119456d1af8897ab6725bcf3d89c  wasi-sdk.tar.gz" \
+            | sha256sum --check
+          mkdir -p "$WASI_SDK_PATH"
+          tar -xzf wasi-sdk.tar.gz -C "$WASI_SDK_PATH" --strip-components=1
+
+      - name: Install Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 22
+
+      - name: Configure WAMI
+        run: |
+          cmake -G Ninja -S . -B build \
+            -DMLIR_DIR=${{ env.LLVM_INSTALL_DIR }}/lib/cmake/mlir \
+            -DClang_DIR=${{ env.LLVM_INSTALL_DIR }}/lib/cmake/clang \
+            -DWAMI_ENABLE_CIR=ON \
+            -DLLVM_EXTERNAL_LIT=$(which lit) \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+
+      - name: Build WAMI
+        run: cmake --build build
+
+      - name: Run tests
+        run: PATH="$WASI_SDK_PATH/bin:$PATH" cmake --build build --target check-wasm
+
+      # The clang-tidy job has no compile commands for these sources, because
+      # its build leaves the ClangIR frontend out.
+      - name: Run clang-tidy on the ClangIR frontend
+        run: |
+          sudo apt-get install -y clang-tidy-19
+          find lib/CIRToCore -name '*.cpp' | sort | \
+            xargs run-clang-tidy-19 -quiet -p build/ -j "$(nproc)"
+
   clang-tidy:
     name: clang-tidy
     needs: build-and-test
