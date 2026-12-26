@@ -210,7 +210,7 @@ struct AffineAccumulatorPromotion final
     IRRewriter rewriter(&getContext());
     auto &aliasAnalysis = getAnalysis<AliasAnalysis>();
     for (affine::AffineForOp forOp :
-         collectOpsInReversePostOrder<affine::AffineForOp>(getOperation()))
+         collectOpsInPostOrder<affine::AffineForOp>(getOperation()))
       promoteLoop(rewriter, forOp, aliasAnalysis);
   }
 };
