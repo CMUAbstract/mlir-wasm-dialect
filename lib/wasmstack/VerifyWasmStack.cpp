@@ -40,6 +40,8 @@ struct ControlFrame {
   SmallVector<Type> branchTypes;
   SmallVector<Type> resultTypes;
   size_t stackHeightAtEntry;
+  /// Whether control cannot reach the current point of this frame, which makes
+  /// the stack polymorphic below the values pushed since.
   bool unreachable = false;
 };
 
@@ -52,8 +54,6 @@ private:
   /// Value types, bottom to top.
   SmallVector<Type, 16> valueStack;
   SmallVector<ControlFrame, 8> controlStack;
-  /// Whether the stack is polymorphic because control cannot reach here.
-  bool unreachable = false;
   Operation *currentOp = nullptr;
 
   size_t heightInFrame() const {
@@ -143,15 +143,12 @@ resolveTagSig(Operation *op, FlatSymbolRefAttr ref, const Twine &context) {
 }
 
 LogicalResult StackVerifier::popValue(Type expected) {
-  if (unreachable) {
-    if (heightInFrame() > 0)
-      valueStack.pop_back();
-    return success();
-  }
-
-  if (heightInFrame() == 0)
+  if (heightInFrame() == 0) {
+    if (controlStack.back().unreachable)
+      return success();
     return currentOp->emitError("stack underflow: expected ")
            << expected << " but stack is empty at this frame level";
+  }
 
   Type actual = valueStack.pop_back_val();
   if (!isSubtype(actual, expected))
@@ -166,7 +163,7 @@ LogicalResult StackVerifier::popAnyValue(Type &actual) {
     return success();
   }
   actual = Type();
-  if (unreachable)
+  if (controlStack.back().unreachable)
     return success();
   return currentOp->emitError(
       "stack underflow: expected a value but stack is empty");
@@ -181,8 +178,9 @@ LogicalResult StackVerifier::popValues(ArrayRef<Type> expected) {
 }
 
 void StackVerifier::markUnreachable() {
-  unreachable = true;
-  controlStack.back().unreachable = true;
+  ControlFrame &frame = controlStack.back();
+  frame.unreachable = true;
+  valueStack.truncate(frame.stackHeightAtEntry);
 }
 
 /// Verifies `body` in a new control frame whose stack starts with `params`,
@@ -206,25 +204,24 @@ LogicalResult StackVerifier::popControlFrame() {
   ControlFrame &frame = controlStack.back();
   ArrayRef<Type> results = frame.resultTypes;
 
-  if (!frame.unreachable && !unreachable) {
-    if (heightInFrame() != results.size())
-      return frame.op->emitError(
-                 "stack height mismatch at frame exit: expected ")
-             << results.size() << " values but got " << heightInFrame();
+  size_t height = heightInFrame();
+  if (height > results.size() ||
+      (height < results.size() && !frame.unreachable))
+    return frame.op->emitError("stack height mismatch at frame exit: expected ")
+           << results.size() << " values but got " << height;
 
-    ArrayRef<Type> actual =
-        ArrayRef<Type>(valueStack).take_back(results.size());
-    for (size_t i = 0; i < results.size(); ++i)
-      if (!isSubtype(actual[i], results[i]))
-        return frame.op->emitError("frame result type mismatch at index ")
-               << i << ": expected " << results[i] << " but got " << actual[i];
-  }
+  ArrayRef<Type> actual = ArrayRef<Type>(valueStack).take_back(height);
+  size_t numPolymorphic = results.size() - height;
+  for (size_t i = numPolymorphic; i < results.size(); ++i)
+    if (!isSubtype(actual[i - numPolymorphic], results[i]))
+      return frame.op->emitError("frame result type mismatch at index ")
+             << i << ": expected " << results[i] << " but got "
+             << actual[i - numPolymorphic];
 
   valueStack.resize(frame.stackHeightAtEntry);
   llvm::append_range(valueStack, results);
 
   controlStack.pop_back();
-  unreachable = !controlStack.empty() && controlStack.back().unreachable;
   return success();
 }
 
@@ -287,7 +284,6 @@ LogicalResult StackVerifier::verifyIf(IfOp op) {
 
   StringRef label = op.getLabel().value_or(StringRef());
   size_t heightBeforeArms = valueStack.size();
-  bool unreachableAtIfEntry = unreachable;
   if (failed(
           verifyFrame(op, label, params, results, results, op.getThenBody())))
     return failure();
@@ -301,7 +297,6 @@ LogicalResult StackVerifier::verifyIf(IfOp op) {
   }
 
   valueStack.resize(heightBeforeArms);
-  unreachable = unreachableAtIfEntry;
   return verifyFrame(op, label, params, results, results, op.getElseBody());
 }
 
