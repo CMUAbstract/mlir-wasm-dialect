@@ -11,8 +11,9 @@ Checks: >
   readability-redundant-smartptr-get,
   readability-container-size-empty,
 
-# Limit analysis to project headers only (exclude LLVM/MLIR headers)
-HeaderFilterRegex: '(include/(WAMI|wasmstack|Coro|Target|Transforms)/)'
+# Limit analysis to hand-written project headers: exclude LLVM/MLIR headers and,
+# by requiring a .h suffix, the TableGen-generated build/include/**/*.inc files.
+HeaderFilterRegex: 'include/(WAMI|wasmstack|Coro|Target|Transforms)/.*\.h$'
 
 CheckOptions:
   - key: readability-identifier-naming.ClassCase
