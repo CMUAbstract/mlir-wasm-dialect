@@ -247,9 +247,11 @@ void TreeWalker::processOperation(Operation *op) {
     Operation *defOp = operand.getDefiningOp();
 
     // Block arguments arrive on the stack at block entry, possibly not in the
-    // position this use needs, so they are conservatively local-backed.
+    // position this use needs, so they are conservatively local-backed. A local
+    // reference names a local and never is a stack value.
     bool isBlockArgument = !defOp;
-    if (isBlockArgument || requiresLocalBackedOperands(op) || onDemand) {
+    if (isBlockArgument || isa<wasmssa::LocalRefType>(operand.getType()) ||
+        requiresLocalBackedOperands(op) || onDemand) {
       plan.requireLocal(operand);
       continue;
     }
