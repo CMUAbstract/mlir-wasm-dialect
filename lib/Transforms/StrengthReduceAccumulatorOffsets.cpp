@@ -197,7 +197,9 @@ void absorbInvariantIntoAccumulators(IRRewriter &rewriter, scf::ForOp forOp) {
       continue;
 
     auto yieldAdd = yieldOp.getOperand(idx).getDefiningOp<arith::AddIOp>();
-    if (!yieldAdd || !getInvariantAddend(yieldAdd, iterArg, forOp))
+    // Any other user of the next value would see the shifted one.
+    if (!yieldAdd || !yieldAdd->hasOneUse() ||
+        !getInvariantAddend(yieldAdd, iterArg, forOp))
       continue;
 
     SmallVector<InvariantAdd> adds =
