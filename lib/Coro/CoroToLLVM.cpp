@@ -176,7 +176,7 @@ private:
   bool hasCoroFrame() const { return static_cast<bool>(coroHdl); }
   void emitCoroSuspendSwitch(OpBuilder &b, Location loc, Value saveToken,
                              bool isFinal, Block *onResume, Block *onDestroy);
-  void emitFrameCleanupBlock(Block *cleanupBlock, bool markDone);
+  void emitFrameCleanupBlock(Block *cleanupBlock);
 
   const CoroLLVMKindInfo &info;
   const CoroLLVMRuntimeDecls &decls;
@@ -242,8 +242,7 @@ void ImplCoroutineRewriter::emitCoroSuspendSwitch(OpBuilder &b, Location loc,
       /*branchWeights=*/ArrayRef<int32_t>());
 }
 
-void ImplCoroutineRewriter::emitFrameCleanupBlock(Block *cleanupBlock,
-                                                  bool markDone) {
+void ImplCoroutineRewriter::emitFrameCleanupBlock(Block *cleanupBlock) {
   assert(hasCoroFrame() && "coroutine prologue was not emitted");
   Location loc = implFn.getLoc();
   OpBuilder b = OpBuilder::atBlockBegin(cleanupBlock);
@@ -251,8 +250,6 @@ void ImplCoroutineRewriter::emitFrameCleanupBlock(Block *cleanupBlock,
       b, loc, LLVM::LLVMPointerType::get(b.getContext()), coroId, coroHdl);
   LLVM::CallOp::create(b, loc, decls.freeFn, frameMem);
   rt.clearFrame(b, loc);
-  if (markDone)
-    rt.storeDone(b, loc, true);
   LLVM::BrOp::create(b, loc, commonSuspendBlock);
 }
 
@@ -288,7 +285,7 @@ void ImplCoroutineRewriter::lowerYield(LLVM::CallOp yieldCall) {
     contArgs.push_back(packed);
   LLVM::BrOp::create(rb, implLoc, contArgs, contBlock);
 
-  emitFrameCleanupBlock(cleanupBlock, /*markDone=*/true);
+  emitFrameCleanupBlock(cleanupBlock);
 }
 
 LogicalResult ImplCoroutineRewriter::lowerImplReturn(LLVM::ReturnOp retOp) {
@@ -317,7 +314,7 @@ LogicalResult ImplCoroutineRewriter::lowerImplReturn(LLVM::ReturnOp retOp) {
                         cleanupBlock);
   retOp.erase();
   appendTrapBlock(trapBlock, decls, implFn.getLoc());
-  emitFrameCleanupBlock(cleanupBlock, /*markDone=*/false);
+  emitFrameCleanupBlock(cleanupBlock);
   return success();
 }
 

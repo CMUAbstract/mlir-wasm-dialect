@@ -343,6 +343,7 @@ static void buildCancelHelperBody(LLVM::LLVMFuncOp helper,
   LLVM::BrOp::create(b, loc, retBlock);
 
   b.setInsertionPointToStart(retBlock);
+  rt.storeDone(b, loc, true);
   LLVM::CallOp::create(b, loc, decls.freeFn, rt.ptr);
   LLVM::ReturnOp::create(b, loc, ValueRange());
 
