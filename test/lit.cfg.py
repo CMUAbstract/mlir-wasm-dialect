@@ -18,7 +18,7 @@ from lit.llvm.subst import FindTool
 config.name = "WASM"
 
 # Use lit's internal shell: external shell execution is deprecated upstream.
-config.test_format = lit.formats.ShTest(execute_external=False)
+config.test_format = lit.formats.ShTest()
 
 # suffixes: A list of file extensions to treat as test files.
 config.suffixes = [".mlir"]
