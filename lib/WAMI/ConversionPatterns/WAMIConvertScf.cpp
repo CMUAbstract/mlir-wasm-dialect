@@ -87,9 +87,12 @@ struct IfOpLowering : public OpConversionPattern<scf::IfOp> {
   matchAndRewrite(scf::IfOp op, OpAdaptor adaptor,
                   ConversionPatternRewriter &rewriter) const override {
     Location loc = op.getLoc();
+    SmallVector<Type> resultTypes;
+    if (failed(
+            getTypeConverter()->convertTypes(op.getResultTypes(), resultTypes)))
+      return rewriter.notifyMatchFailure(op, "unsupported result type");
+
     Value condition = ensureI32Condition(adaptor.getCondition(), loc, rewriter);
-    SmallVector<Type> resultTypes =
-        convertEachType(*getTypeConverter(), op.getResultTypes());
 
     Block *afterBlock = splitBlockForResults(rewriter, resultTypes, loc);
     auto ifOp = wasmssa::IfOp::create(rewriter, loc, condition,
@@ -151,13 +154,15 @@ struct ForOpLowering : public OpConversionPattern<scf::ForOp> {
     Location loc = op.getLoc();
     Type i32Type = rewriter.getI32Type();
     LoopOperands loop;
+    if (failed(getTypeConverter()->convertTypes(op.getResultTypes(),
+                                                loop.resultTypes)))
+      return rewriter.notifyMatchFailure(op, "unsupported result type");
+
     loop.lowerBound =
         normalizeToType(adaptor.getLowerBound(), i32Type, loc, rewriter);
     loop.upperBound =
         normalizeToType(adaptor.getUpperBound(), i32Type, loc, rewriter);
     loop.step = normalizeToType(adaptor.getStep(), i32Type, loc, rewriter);
-    loop.resultTypes =
-        convertEachType(*getTypeConverter(), op.getResultTypes());
     loop.initArgs = normalizeOperandsToTypes(adaptor.getInitArgs(),
                                              loop.resultTypes, loc, rewriter);
 
@@ -255,10 +260,13 @@ struct WhileOpLowering : public OpConversionPattern<scf::WhileOp> {
   matchAndRewrite(scf::WhileOp op, OpAdaptor adaptor,
                   ConversionPatternRewriter &rewriter) const override {
     Location loc = op.getLoc();
-    SmallVector<Type> beforeTypes =
-        convertEachType(*getTypeConverter(), op.getBefore().getArgumentTypes());
-    SmallVector<Type> resultTypes =
-        convertEachType(*getTypeConverter(), op.getResultTypes());
+    SmallVector<Type> beforeTypes, resultTypes;
+    if (failed(getTypeConverter()->convertTypes(
+            op.getBefore().getArgumentTypes(), beforeTypes)) ||
+        failed(
+            getTypeConverter()->convertTypes(op.getResultTypes(), resultTypes)))
+      return rewriter.notifyMatchFailure(op, "unsupported loop value type");
+
     SmallVector<Value> inits = normalizeOperandsToTypes(
         adaptor.getInits(), beforeTypes, loc, rewriter);
 

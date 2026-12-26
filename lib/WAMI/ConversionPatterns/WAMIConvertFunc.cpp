@@ -42,14 +42,17 @@ struct FuncOpLowering : public OpConversionPattern<func::FuncOp> {
     // block arguments are LocalRefType - this asymmetry is by design and
     // handled by the wasmssa.func verifier.
     FunctionType funcType = op.getFunctionType();
-    SmallVector<Type> newInputTypes =
-        convertEachType(*getTypeConverter(), funcType.getInputs());
+    SmallVector<Type> newInputTypes, newResultTypes;
+    if (failed(getTypeConverter()->convertTypes(funcType.getInputs(),
+                                                newInputTypes)) ||
+        failed(getTypeConverter()->convertTypes(funcType.getResults(),
+                                                newResultTypes)))
+      return rewriter.notifyMatchFailure(op, "unsupported signature type");
+
     TypeConverter::SignatureConversion signatureConverter(newInputTypes.size());
     for (auto [idx, inputType] : llvm::enumerate(newInputTypes))
       signatureConverter.addInputs(idx, wasmssa::LocalRefType::get(inputType));
-    auto newFuncType = rewriter.getFunctionType(
-        newInputTypes,
-        convertEachType(*getTypeConverter(), funcType.getResults()));
+    auto newFuncType = rewriter.getFunctionType(newInputTypes, newResultTypes);
 
     if (op.isDeclaration()) {
       createFuncImport(op, newFuncType, rewriter);
@@ -93,11 +96,13 @@ struct CallOpLowering : public OpConversionPattern<func::CallOp> {
   LogicalResult
   matchAndRewrite(func::CallOp op, OpAdaptor adaptor,
                   ConversionPatternRewriter &rewriter) const override {
-    auto callOp = wasmssa::FuncCallOp::create(
-        rewriter, op.getLoc(),
-        convertEachType(*getTypeConverter(), op.getResultTypes()),
-        op.getCallee(), adaptor.getOperands());
-    rewriter.replaceOp(op, callOp.getResults());
+    SmallVector<Type> resultTypes;
+    if (failed(
+            getTypeConverter()->convertTypes(op.getResultTypes(), resultTypes)))
+      return rewriter.notifyMatchFailure(op, "unsupported result type");
+
+    rewriter.replaceOpWithNewOp<wasmssa::FuncCallOp>(
+        op, resultTypes, op.getCallee(), adaptor.getOperands());
     return success();
   }
 };
