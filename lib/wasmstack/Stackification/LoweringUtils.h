@@ -23,6 +23,14 @@
 
 namespace mlir::wasmstack {
 
+/// Symbols that every C object resolves against the linker-provided runtime.
+namespace runtime {
+inline constexpr llvm::StringLiteral importModule = "env";
+inline constexpr llvm::StringLiteral stackPointerSymbol = "__stack_pointer";
+inline constexpr llvm::StringLiteral indirectFunctionTableSymbol =
+    "__indirect_function_table";
+} // namespace runtime
+
 /// Maps a source type to the type its values have on the stack. A local
 /// reference maps to the type of the local, `index` to the 32-bit address type;
 /// other value types are shared by all dialects.

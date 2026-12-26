@@ -26,6 +26,18 @@ def WAMI_Dialect : Dialect {
     let useDefaultAttributePrinterParser = 1;
     let extraClassDeclaration = [{
         void registerTypes();
+
+        /// Discardable attributes that carry the linkage of a function from
+        /// its producer through the conversions to wasmstack.
+        static constexpr StringLiteral getBindingAttrName() {
+            return "wasm.binding";
+        }
+        static constexpr StringLiteral getRetainAttrName() {
+            return "wasm.retain";
+        }
+        static constexpr StringLiteral getInitPriorityAttrName() {
+            return "wasm.init_priority";
+        }
     }];
 
     let dependentDialects = [

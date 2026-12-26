@@ -5,6 +5,7 @@ add_mlir_dialect_library(
   WasmStackOps.cpp
   WasmStackLinkingOps.cpp
   WasmStackPasses.cpp
+  Stackification/FunctionLinkage.cpp
   Stackification/LocalAllocator.cpp
   Stackification/NumericConversions.cpp
   Stackification/TreeWalker.cpp
@@ -25,4 +26,5 @@ add_mlir_dialect_library(
   MLIRIR
   MLIRPass
   MLIRWasmSSADialect
+  MLIRUBDialect
   MLIRWAMI)
