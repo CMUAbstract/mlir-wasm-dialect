@@ -3,9 +3,13 @@
 // RUN: wasm-objdump -x %t.o | FileCheck %s --check-prefix=OBJ
 // RUN: wasm-ld --no-entry --global-base=4096 --export=read %t.o -o %t.wasm
 // RUN: wasm-validate %t.wasm
+// RUN: sed s/@read/@read_other/ %s | wasm-opt --wami-convert-all --convert-to-wasmstack | wasm-emit --mlir-to-wasm --relocatable -o %t.other.o
+// RUN: wasm-ld --no-entry --export=read --export=read_other %t.o %t.other.o -o %t.both.wasm
+// RUN: wasm-validate %t.both.wasm
 // RUN: wasm-objdump -x -d %t.wasm | FileCheck %s
 
-// The linker keeps the data and tells the code where it put them.
+// The linker keeps the data and tells the code where it put them. Objects may
+// use the same names for their data.
 
 // OBJ: .data.0 p2align=10
 // OBJ-NEXT: .data.1 p2align=3
