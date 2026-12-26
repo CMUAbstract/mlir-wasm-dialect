@@ -243,11 +243,6 @@ static void reassociateLoop(IRRewriter &rewriter, scf::ForOp forOp) {
     }
   }
 
-  for (ArrayRef<size_t> group : groups)
-    for (size_t idx : group)
-      if (candidates[idx].op->use_empty())
-        rewriter.eraseOp(candidates[idx].op);
-
   eraseDeadAddis(rewriter, forOp.getBody());
 }
 

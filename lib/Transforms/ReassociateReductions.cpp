@@ -13,6 +13,7 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include "TransformUtils.h"
 #include "Transforms/TransformsPasses.h"
 
 #include "mlir/Dialect/Arith/IR/Arith.h"
@@ -20,39 +21,12 @@
 #include "mlir/IR/BuiltinOps.h"
 #include "mlir/IR/PatternMatch.h"
 
-#include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/SmallVector.h"
 
 namespace mlir::transforms {
 
 #define GEN_PASS_DEF_REASSOCIATEREDUCTIONS
 #include "Transforms/TransformsPasses.h.inc"
-
-/// Return true if `val` transitively depends on `arg` through the SSA
-/// def-chain within `arg`'s block.
-static bool dependsOnArg(Value val, BlockArgument arg) {
-  if (val == arg)
-    return true;
-  auto *defOp = val.getDefiningOp();
-  if (!defOp)
-    return false;
-  Block *block = arg.getOwner();
-  SmallVector<Operation *, 16> worklist{defOp};
-  llvm::DenseSet<Operation *> visited;
-  while (!worklist.empty()) {
-    auto *op = worklist.pop_back_val();
-    if (!visited.insert(op).second)
-      continue;
-    for (Value operand : op->getOperands()) {
-      if (operand == arg)
-        return true;
-      if (auto *dep = operand.getDefiningOp())
-        if (dep->getBlock() == block)
-          worklist.push_back(dep);
-    }
-  }
-  return false;
-}
 
 namespace {
 /// The associative and commutative binary ops that reduce on their own.
@@ -160,10 +134,12 @@ extractReductionChain(Value yieldVal, BlockArgument iterArg) {
     if (m->opA == iterArg || m->opB == iterArg) {
       fresh.push_back(m->opA == iterArg ? m->opB : m->opA);
       current = nullptr;
-    } else if (!dependsOnArg(m->opB, iterArg)) {
+    } else if (!dependsOnValueWithinBlock(m->opB, iterArg,
+                                          iterArg.getOwner())) {
       fresh.push_back(m->opB);
       current = m->opA;
-    } else if (!dependsOnArg(m->opA, iterArg)) {
+    } else if (!dependsOnValueWithinBlock(m->opA, iterArg,
+                                          iterArg.getOwner())) {
       fresh.push_back(m->opA);
       current = m->opB;
     } else {
@@ -191,7 +167,7 @@ static Value buildReduction(IRRewriter &rewriter, Location loc,
 static Value buildBalancedTree(IRRewriter &rewriter, Location loc,
                                const ReductionKind &kind,
                                MutableArrayRef<Value> vals) {
-  assert(!vals.empty());
+  assert(!vals.empty() && "a reduction tree needs at least one leaf");
   while (vals.size() > 1) {
     size_t n = vals.size(), out = 0;
     for (size_t i = 0; i + 1 < n; i += 2)
