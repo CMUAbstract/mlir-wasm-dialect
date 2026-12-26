@@ -47,6 +47,7 @@ private:
   std::optional<LogicalResult> tryEmitConstOp(Operation *op);
   std::optional<LogicalResult> tryEmitGlobalOp(Operation *op);
   std::optional<LogicalResult> tryEmitTypedNumericOp(Operation *op);
+  std::optional<LogicalResult> tryEmitSelectOp(Operation *op);
   std::optional<LogicalResult> tryEmitFixedOpcodeOp(Operation *op);
   std::optional<LogicalResult> tryEmitControlFlowOp(Operation *op);
   std::optional<LogicalResult> tryEmitCallOp(Operation *op);
@@ -132,7 +133,7 @@ LogicalResult OpcodeEmitter::emitOperation(Operation *op) {
     return success();
   for (auto tryEmit :
        {&OpcodeEmitter::tryEmitConstOp, &OpcodeEmitter::tryEmitGlobalOp,
-        &OpcodeEmitter::tryEmitTypedNumericOp,
+        &OpcodeEmitter::tryEmitTypedNumericOp, &OpcodeEmitter::tryEmitSelectOp,
         &OpcodeEmitter::tryEmitFixedOpcodeOp,
         &OpcodeEmitter::tryEmitControlFlowOp,
         &OpcodeEmitter::tryEmitStackSwitchingOp, &OpcodeEmitter::tryEmitCallOp})
@@ -255,6 +256,22 @@ OpcodeEmitter::tryEmitTypedNumericOp(Operation *op) {
   return success();
 }
 
+/// The untyped select is limited to numeric operands.
+std::optional<LogicalResult> OpcodeEmitter::tryEmitSelectOp(Operation *op) {
+  auto selectOp = dyn_cast<SelectOp>(op);
+  if (!selectOp)
+    return std::nullopt;
+  if (selectOp.getType().isIntOrFloat()) {
+    writer.writeByte(wc::Opcode::Select);
+    return success();
+  }
+  writer.writeByte(wc::Opcode::SelectTyped);
+  writer.writeULEB128(1); // number of result types
+  if (failed(writeValType(writer, selectOp.getType(), indexSpace)))
+    return op->emitOpError("failed to encode type ") << selectOp.getType();
+  return success();
+}
+
 static std::optional<uint8_t>
 lookupOpcode(const DenseMap<TypeID, uint8_t> &opcodes, Operation *op) {
   auto it = opcodes.find(op->getName().getTypeID());
@@ -277,7 +294,6 @@ OpcodeEmitter::tryEmitFixedOpcodeOp(Operation *op) {
       {TypeID::get<UnreachableOp>(), Unreachable},
       {TypeID::get<NopOp>(), Nop},
       {TypeID::get<DropOp>(), Drop},
-      {TypeID::get<SelectOp>(), Select},
       // Barrier is currently modeled as an identity stack fence in WasmStack
       // IR.
       {TypeID::get<BarrierOp>(), Nop},
