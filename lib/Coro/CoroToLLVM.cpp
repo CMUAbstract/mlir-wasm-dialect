@@ -13,6 +13,7 @@
 #include "mlir/Dialect/Func/IR/FuncOps.h"
 #include "mlir/Dialect/LLVMIR/LLVMDialect.h"
 #include "mlir/IR/BuiltinOps.h"
+#include "mlir/IR/SymbolTable.h"
 
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/Support/xxhash.h"
@@ -339,11 +340,12 @@ static LogicalResult collectYieldCalls(LLVM::LLVMFuncOp implFn, StringRef kind,
   return success(allYieldsMatchKind);
 }
 
-static LogicalResult rewriteImplAsCoroutine(const CoroLLVMKindInfo &info,
+static LogicalResult rewriteImplAsCoroutine(ModuleOp module,
+                                            const CoroLLVMKindInfo &info,
                                             const CoroLLVMRuntimeDecls &decls) {
   LLVM::LLVMFuncOp implFn = info.implFunc;
-  if (!implFn.use_empty())
-    return implFn.emitError("direct calls to @coro.impl.* are not supported in "
+  if (!SymbolTable::symbolKnownUseEmpty(implFn, module))
+    return implFn.emitError("direct uses of @coro.impl.* are not supported in "
                             "coro-to-llvm; use coro intrinsics only");
   if (implFn.empty())
     return implFn.emitError("coro implementation must have a body");
@@ -374,8 +376,9 @@ static LogicalResult rewriteImplAsCoroutine(const CoroLLVMKindInfo &info,
   return success();
 }
 
-static void redirectIntrinsicCallsToHelpers(ModuleOp module,
-                                            const KindInfoMap &infosByKind) {
+static LogicalResult
+redirectIntrinsicCallsToHelpers(ModuleOp module,
+                                const KindInfoMap &infosByKind) {
   SmallVector<LLVM::CallOp> calls;
   module.walk([&](LLVM::CallOp callOp) { calls.push_back(callOp); });
   for (LLVM::CallOp callOp : calls) {
@@ -387,8 +390,11 @@ static void redirectIntrinsicCallsToHelpers(ModuleOp module,
       continue;
     const CoroLLVMKindInfo &info = it->second;
 
-    if (intrinsic->op == CoroIntrinsicOp::Yield ||
-        (intrinsic->op == CoroIntrinsicOp::IsDone && !info.isDoneDecl) ||
+    if (intrinsic->op == CoroIntrinsicOp::Yield)
+      return callOp.emitError("coro.yield.")
+             << info.kind << " must be called directly inside @"
+             << buildImplSymbolForKind(info.kind);
+    if ((intrinsic->op == CoroIntrinsicOp::IsDone && !info.isDoneDecl) ||
         (intrinsic->op == CoroIntrinsicOp::Cancel && !info.cancelDecl))
       continue;
 
@@ -402,12 +408,14 @@ static void redirectIntrinsicCallsToHelpers(ModuleOp module,
       callOp.getResult().replaceAllUsesWith(helperCall.getResult());
     callOp.erase();
   }
+  return success();
 }
 
 static void eraseUnusedIntrinsicDecls(ModuleOp module) {
   for (LLVM::LLVMFuncOp fn :
        llvm::make_early_inc_range(module.getOps<LLVM::LLVMFuncOp>())) {
-    if (isCoroIntrinsicSymbol(fn.getSymName()) && fn.use_empty())
+    if (isCoroIntrinsicSymbol(fn.getSymName()) &&
+        SymbolTable::symbolKnownUseEmpty(fn, module))
       fn.erase();
   }
 }
@@ -444,11 +452,12 @@ struct CoroToLLVM final : impl::CoroToLLVMBase<CoroToLLVM> {
         return signalPassFailure();
     }
     for (auto &[kind, info] : infosByKind) {
-      if (failed(rewriteImplAsCoroutine(info, *runtimeDecls)) ||
+      if (failed(rewriteImplAsCoroutine(module, info, *runtimeDecls)) ||
           failed(buildKindHelpers(module, info, *runtimeDecls, moduleBuilder)))
         return signalPassFailure();
     }
-    redirectIntrinsicCallsToHelpers(module, infosByKind);
+    if (failed(redirectIntrinsicCallsToHelpers(module, infosByKind)))
+      return signalPassFailure();
     eraseUnusedIntrinsicDecls(module);
   }
 };
