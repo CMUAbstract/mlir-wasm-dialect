@@ -7,8 +7,14 @@
 //===----------------------------------------------------------------------===//
 
 #include "WAMIConversionUtils.h"
+#include "../WasmNumericTypes.h"
+#include "WAMI/WAMIOps.h"
 
 #include "mlir/Dialect/Arith/IR/Arith.h"
+#include "mlir/Dialect/Func/IR/FuncOps.h"
+#include "mlir/Dialect/WasmSSA/IR/WasmSSA.h"
+
+#include "llvm/ADT/TypeSwitch.h"
 
 namespace mlir::wami {
 
@@ -59,6 +65,50 @@ normalizeOperandsToTypes(ValueRange inputs, TypeRange targetTypes, Location loc,
   for (auto [input, targetType] : llvm::zip_equal(inputs, targetTypes))
     normalized.push_back(normalizeToType(input, targetType, loc, rewriter));
   return normalized;
+}
+
+Value createZeroConstant(Type type, Location loc, OpBuilder &builder) {
+  assert(isWasmNumericType(type) && "only numeric types have a zero");
+  return wasmssa::ConstOp::create(builder, loc, builder.getZeroAttr(type));
+}
+
+static std::optional<FunctionType> getFunctionSymbolType(Operation *symbol) {
+  return llvm::TypeSwitch<Operation *, std::optional<FunctionType>>(symbol)
+      .Case<func::FuncOp, wasmssa::FuncOp, FuncAliasOp>(
+          [](auto function) { return function.getFunctionType(); })
+      .Case([](wasmssa::FuncImportOp import) { return import.getType(); })
+      .Default(std::nullopt);
+}
+
+FailureOr<SmallVector<Value>>
+createRuntimeCall(ConversionPatternRewriter &rewriter, Operation *anchor,
+                  StringRef name, FunctionType signature,
+                  ValueRange arguments) {
+  Location loc = anchor->getLoc();
+  Operation *symbolTable = SymbolTable::getNearestSymbolTable(anchor);
+  Operation *callee = SymbolTable::lookupSymbolIn(symbolTable, name);
+  if (callee && getFunctionSymbolType(callee) != signature)
+    return rewriter.notifyMatchFailure(anchor, [&](Diagnostic &diagnostic) {
+      diagnostic << "runtime function '" << name
+                 << "' is already declared with another signature";
+    });
+
+  if (!callee) {
+    OpBuilder::InsertionGuard guard(rewriter);
+    rewriter.setInsertionPointToEnd(&symbolTable->getRegion(0).front());
+    auto declaration = func::FuncOp::create(rewriter, loc, name, signature);
+    declaration.setPrivate();
+    callee = declaration;
+  }
+
+  Operation *call;
+  if (isa<func::FuncOp>(callee))
+    call = func::CallOp::create(rewriter, loc, name, signature.getResults(),
+                                arguments);
+  else
+    call = wasmssa::FuncCallOp::create(rewriter, loc, signature.getResults(),
+                                       name, arguments);
+  return SmallVector<Value>(call->getResults());
 }
 
 } // namespace mlir::wami

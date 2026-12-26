@@ -9,6 +9,7 @@
 #ifndef LIB_WAMI_CONVERSIONPATTERNS_WAMICONVERSIONUTILS_H
 #define LIB_WAMI_CONVERSIONPATTERNS_WAMICONVERSIONUTILS_H
 
+#include "mlir/IR/BuiltinTypes.h"
 #include "mlir/Transforms/DialectConversion.h"
 
 namespace mlir::wami {
@@ -29,6 +30,15 @@ Value normalizeToType(Value input, Type targetType, Location loc,
 SmallVector<Value>
 normalizeOperandsToTypes(ValueRange inputs, TypeRange targetTypes, Location loc,
                          ConversionPatternRewriter &rewriter);
+
+Value createZeroConstant(Type type, Location loc, OpBuilder &builder);
+
+/// Calls the external function `name`, declaring it in the module enclosing
+/// `anchor` when it is not there yet. Fails when the module already holds a
+/// symbol of that name with another signature.
+FailureOr<SmallVector<Value>>
+createRuntimeCall(ConversionPatternRewriter &rewriter, Operation *anchor,
+                  StringRef name, FunctionType signature, ValueRange arguments);
 
 } // namespace mlir::wami
 
