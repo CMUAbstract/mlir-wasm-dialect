@@ -160,6 +160,9 @@ struct GlobalOpLowering : public OpConversionPattern<memref::GlobalOp> {
   LogicalResult
   matchAndRewrite(memref::GlobalOp op, OpAdaptor adaptor,
                   ConversionPatternRewriter &rewriter) const override {
+    if (!staticSizeInBytes(op.getType(), /*alignment=*/1))
+      return rewriter.notifyMatchFailure(op, "cannot compute memref size");
+
     Location loc = op.getLoc();
     StringRef symName = op.getSymName();
     IntegerAttr baseAddress =
