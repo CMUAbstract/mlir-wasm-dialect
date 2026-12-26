@@ -56,8 +56,7 @@ enum : uint8_t { FuncTypeTag = 0x60, ContTypeTag = 0x5D, RecGroupTag = 0x4E };
 
 enum : uint8_t { TagAttributeException = 0x00 };
 
-// The only element segment form emitted: declarative, with an element kind
-// and a vector of function indices.
+// Element segments with an element kind and a vector of function indices.
 enum : uint8_t {
   ElemSegmentActiveFuncIndices = 0x02,
   ElemSegmentDeclarativeFuncIndices = 0x03,
