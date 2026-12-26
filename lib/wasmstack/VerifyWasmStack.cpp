@@ -344,10 +344,13 @@ LogicalResult StackVerifier::verifyBrTable(BrTableOp op) {
     ArrayRef<Type> targetTypes = frame->branchTypes;
     if (targetTypes.size() != expectedTypes.size())
       return op.emitError("branch table targets have inconsistent arities");
-    for (auto [targetType, expectedType] :
-         llvm::zip_equal(targetTypes, expectedTypes))
-      if (targetType != expectedType)
-        return op.emitError("branch table targets have inconsistent types");
+
+    // Each target checks the same operands: on a polymorphic stack, targets
+    // may differ in their types.
+    SmallVector<Type, 16> operands = valueStack;
+    if (failed(popValues(targetTypes)))
+      return failure();
+    valueStack = std::move(operands);
   }
 
   if (failed(popValues(expectedTypes)))
