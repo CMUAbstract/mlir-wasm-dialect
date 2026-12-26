@@ -15,6 +15,7 @@
 #define LIB_WASMSTACK_STACKIFICATION_WASMSTACKEMITTER_H
 
 #include "LocalAllocator.h"
+#include "StackificationPlan.h"
 #include "WAMI/WAMIOps.h"
 #include "mlir/Dialect/WasmSSA/IR/WasmSSA.h"
 #include "mlir/IR/Builders.h"
@@ -28,7 +29,7 @@ namespace mlir::wasmstack {
 class WasmStackEmitter {
   OpBuilder &builder;
   const LocalAllocator &allocator;
-  const DenseSet<Value> &needsTee;
+  const StackificationPlan &plan;
 
   /// Values currently on the value stack of the region being emitted.
   DenseSet<Value> emittedToStack;
@@ -47,8 +48,8 @@ class WasmStackEmitter {
 
 public:
   WasmStackEmitter(OpBuilder &builder, const LocalAllocator &allocator,
-                   const DenseSet<Value> &needsTee)
-      : builder(builder), allocator(allocator), needsTee(needsTee) {}
+                   const StackificationPlan &plan)
+      : builder(builder), allocator(allocator), plan(plan) {}
 
   LogicalResult emitFunction(wasmssa::FuncOp srcFunc);
 

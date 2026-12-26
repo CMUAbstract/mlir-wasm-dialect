@@ -6,8 +6,8 @@
 //
 //===----------------------------------------------------------------------===//
 //
-// This file defines shared planning state used by stackification analysis and
-// local materialization.
+// This file defines the plan that stackification analysis produces and local
+// allocation and emission consume.
 //
 //===----------------------------------------------------------------------===//
 
@@ -16,41 +16,36 @@
 
 #include "mlir/IR/Value.h"
 #include "llvm/ADT/ArrayRef.h"
-#include "llvm/ADT/DenseSet.h"
-#include "llvm/ADT/SmallVector.h"
+#include "llvm/ADT/SetVector.h"
 
 namespace mlir::wasmstack {
 
-/// Stable plan describing which SSA values must be materialized as locals
-/// and which can use tee semantics.
-struct StackificationPlan {
-  DenseSet<Value> needsLocal;
-  DenseSet<Value> needsTee;
+/// The SSA values that are stored in locals, in deterministic allocation
+/// order. All other values live on the value stack only.
+class StackificationPlan {
+  /// Disjoint: local-only takes precedence over tee.
+  llvm::SetVector<Value> localValues;
+  llvm::SetVector<Value> teeValues;
 
-  /// Deterministic insertion order for local allocation.
-  SmallVector<Value> localOrder;
-  SmallVector<Value> teeOrder;
-
-  /// Require local-only materialization.
+public:
+  /// Every use of `v` reads its local.
   void requireLocal(Value v) {
-    needsTee.erase(v);
-    if (needsLocal.insert(v).second)
-      localOrder.push_back(v);
+    teeValues.remove(v);
+    localValues.insert(v);
   }
 
-  /// Require tee materialization, unless the value is already local-only.
+  /// One use of `v` consumes it from the stack and the others read its local,
+  /// unless `v` is already local-only.
   void requireTee(Value v) {
-    if (needsLocal.contains(v))
-      return;
-    if (needsTee.insert(v).second)
-      teeOrder.push_back(v);
+    if (!localValues.contains(v))
+      teeValues.insert(v);
   }
 
-  bool isLocal(Value v) const { return needsLocal.contains(v); }
-  bool isTee(Value v) const { return needsTee.contains(v); }
+  bool isLocal(Value v) const { return localValues.contains(v); }
+  bool isTee(Value v) const { return teeValues.contains(v); }
 
-  ArrayRef<Value> getLocalOrder() const { return localOrder; }
-  ArrayRef<Value> getTeeOrder() const { return teeOrder; }
+  ArrayRef<Value> getLocalOrder() const { return localValues.getArrayRef(); }
+  ArrayRef<Value> getTeeOrder() const { return teeValues.getArrayRef(); }
 };
 
 } // namespace mlir::wasmstack

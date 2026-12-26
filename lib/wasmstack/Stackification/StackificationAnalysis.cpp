@@ -17,11 +17,17 @@
 
 namespace mlir::wasmstack {
 
-//===----------------------------------------------------------------------===//
-// Dependency Analysis
-//===----------------------------------------------------------------------===//
+namespace {
+/// WebAssembly has no volatile semantics, so memory accesses can be reordered
+/// unless they have data dependencies.
+struct DepInfo {
+  bool readsMemory = false;
+  bool writesMemory = false;
+  bool hasSideEffects = false;
+};
+} // namespace
 
-DepInfo queryDependencies(Operation *op) {
+static DepInfo queryDependencies(Operation *op) {
   DepInfo info;
 
   // Cheap SSA-only operations are safe to reorder.
@@ -93,103 +99,31 @@ DepInfo queryDependencies(Operation *op) {
   info.readsMemory = true;
   info.writesMemory = true;
   info.hasSideEffects = true;
-
   return info;
 }
 
+static bool mayInterfere(const DepInfo &moved, const DepInfo &crossed) {
+  bool memoryHazard =
+      (moved.readsMemory && crossed.writesMemory) ||
+      (moved.writesMemory && (crossed.readsMemory || crossed.writesMemory));
+  return memoryHazard || moved.hasSideEffects || crossed.hasSideEffects;
+}
+
 bool isSafeToMove(Operation *defOp, Operation *insertBefore) {
-  // Can't move across basic block boundaries
   if (defOp->getBlock() != insertBefore->getBlock())
     return false;
 
   DepInfo defDeps = queryDependencies(defOp);
-
-  // Walk operations between defOp and insertBefore
-  for (Operation *op = defOp->getNextNode(); op != insertBefore;
-       op = op->getNextNode()) {
-    if (!op)
-      return false; // Reached end of block without finding insertBefore
-
-    DepInfo opDeps = queryDependencies(op);
-
-    // Check memory dependencies
-    if (defDeps.readsMemory && opDeps.writesMemory)
-      return false; // Read-after-write hazard
-    if (defDeps.writesMemory && opDeps.readsMemory)
-      return false; // Write-after-read hazard
-    if (defDeps.writesMemory && opDeps.writesMemory)
-      return false; // Write-after-write hazard
-
-    // Check side effects (calls, traps, etc.)
-    if (defDeps.hasSideEffects || opDeps.hasSideEffects)
+  Operation *crossed = defOp->getNextNode();
+  for (; crossed && crossed != insertBefore; crossed = crossed->getNextNode())
+    if (mayInterfere(defDeps, queryDependencies(crossed)))
       return false;
-  }
-  return true;
+  bool insertBeforeFollowsDef = crossed == insertBefore;
+  return insertBeforeFollowsDef;
 }
 
 bool shouldRematerialize(Operation *op) {
-  // Constants are always cheap to rematerialize
-  if (isa<wasmssa::ConstOp>(op))
-    return true;
-
-  // Local.get is cheap (in the source dialect)
-  if (isa<wasmssa::LocalGetOp>(op))
-    return true;
-
-  return false;
-}
-
-void allocateLocalsForBlockArgs(Region &region, DenseSet<Value> &needsLocal) {
-  for (Block &block : region) {
-    // Add ALL block arguments to needsLocal (conservative but correct)
-    for (BlockArgument arg : block.getArguments()) {
-      needsLocal.insert(arg);
-    }
-    // Recursively process nested regions
-    for (Operation &op : block) {
-      for (Region &nestedRegion : op.getRegions()) {
-        allocateLocalsForBlockArgs(nestedRegion, needsLocal);
-      }
-    }
-  }
-}
-
-void allocateLocalsForBlockArgsOrdered(Region &region,
-                                       DenseSet<Value> &needsLocal,
-                                       SmallVectorImpl<Value> &localOrder) {
-  for (Block &block : region) {
-    for (BlockArgument arg : block.getArguments()) {
-      if (needsLocal.insert(arg).second)
-        localOrder.push_back(arg);
-    }
-    for (Operation &op : block) {
-      for (Region &nestedRegion : op.getRegions())
-        allocateLocalsForBlockArgsOrdered(nestedRegion, needsLocal, localOrder);
-    }
-  }
-}
-
-//===----------------------------------------------------------------------===//
-// Use Count Analysis
-//===----------------------------------------------------------------------===//
-
-void UseCountAnalysis::analyze(Region &region) {
-  for (Block &block : region)
-    analyze(block);
-}
-
-void UseCountAnalysis::analyze(Block &block) {
-  for (Operation &op : block) {
-    for (Value operand : op.getOperands()) {
-      useCounts[operand]++;
-    }
-    // Recursively analyze nested regions
-    for (Region &region : op.getRegions()) {
-      for (Block &nestedBlock : region) {
-        analyze(nestedBlock);
-      }
-    }
-  }
+  return isa<wasmssa::ConstOp, wasmssa::LocalGetOp>(op);
 }
 
 } // namespace mlir::wasmstack

@@ -164,7 +164,7 @@ void WasmStackEmitter::materializeResult(Location loc, Value result) {
   std::optional<unsigned> localIdx = allocator.getLocalIndex(result);
   if (!localIdx) {
     emittedToStack.insert(result);
-  } else if (needsTee.contains(result)) {
+  } else if (plan.isTee(result)) {
     emitLocalAccess<LocalTeeOp>(loc, *localIdx);
     emittedToStack.insert(result);
   } else {

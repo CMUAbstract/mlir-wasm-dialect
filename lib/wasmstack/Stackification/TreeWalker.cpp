@@ -19,232 +19,136 @@
 
 namespace mlir::wasmstack {
 
-/// Returns true if any earlier operand (0..operandIdx-1) is not guaranteed to
-/// be already on stack at emission time. In that case, later operands must not
-/// be pre-emitted before the operation, or operand order can be inverted.
-static bool hasEarlierOnDemandOperand(Operation *op, unsigned operandIdx,
-                                      const DenseSet<Operation *> &stackified) {
-  for (unsigned j = 0; j < operandIdx; ++j) {
-    Value prev = op->getOperand(j);
-    Operation *prevDef = prev.getDefiningOp();
-    if (!prevDef || !stackified.contains(prevDef))
-      return true;
-  }
-  return false;
+/// An operand must be read on demand, from a local, when a different earlier
+/// operand is not guaranteed to be on the stack already: pre-emitting it would
+/// put it below that earlier operand. A repeated operand (`%x, %x`) is exempt
+/// and keeps its tee/local.get path.
+static bool mustMaterializeOnDemand(Operation *op, unsigned operandIdx,
+                                    const DenseSet<Operation *> &stackified) {
+  auto earlierOperands = op->getOperands().take_front(operandIdx);
+  if (llvm::is_contained(earlierOperands, op->getOperand(operandIdx)))
+    return false;
+  return llvm::any_of(earlierOperands, [&](Value earlier) {
+    Operation *earlierDef = earlier.getDefiningOp();
+    return !earlierDef || !stackified.contains(earlierDef);
+  });
 }
 
-/// Returns true if operandIdx has an identical earlier operand.
-static bool hasEarlierEquivalentOperand(Operation *op, unsigned operandIdx) {
-  Value operand = op->getOperand(operandIdx);
-  for (unsigned j = 0; j < operandIdx; ++j) {
-    if (op->getOperand(j) == operand)
-      return true;
-  }
-  return false;
-}
-
-/// Try commuting a binary commutative op to satisfy operand-order constraints.
-/// Returns true if the commute was applied.
+/// Swaps the operands of a binary commutative `op` so that operand 1 no
+/// longer has to be materialized on demand. Returns whether it did.
 static bool maybeCommuteForOrdering(Operation *op, unsigned operandIdx) {
-  if (operandIdx != 1)
-    return false;
-  if (op->getNumOperands() != 2)
-    return false;
-  if (!op->hasTrait<OpTrait::IsCommutative>())
-    return false;
-  if (op->getOperand(0) == op->getOperand(1))
+  if (operandIdx != 1 || op->getNumOperands() != 2 ||
+      !op->hasTrait<OpTrait::IsCommutative>() ||
+      op->getOperand(0) == op->getOperand(1))
     return false;
 
   Value lhs = op->getOperand(0);
-  Value rhs = op->getOperand(1);
-  op->setOperand(0, rhs);
+  op->setOperand(0, op->getOperand(1));
   op->setOperand(1, lhs);
   return true;
 }
 
-void TreeWalker::requireLocal(Value value) {
-  needsTee.erase(value);
-  if (needsLocal.insert(value).second)
-    localOrder.push_back(value);
-}
-
-void TreeWalker::requireTee(Value value) {
-  if (needsLocal.contains(value))
-    return;
-  if (needsTee.insert(value).second)
-    teeOrder.push_back(value);
+/// Values crossing a region boundary through structured control flow are read
+/// from locals instead of relying on long-lived stack values.
+static bool requiresLocalBackedOperands(Operation *op) {
+  return isa<wasmssa::BlockOp, wasmssa::LoopOp, wasmssa::IfOp,
+             wasmssa::BlockReturnOp, wasmssa::BranchIfOp>(op);
 }
 
 void TreeWalker::processRegion(Region &region) {
-  SmallVector<Block *> blocks;
-  blocks.reserve(region.getBlocks().size());
-  for (Block &block : region)
-    blocks.push_back(&block);
-
-  for (Block *block : llvm::reverse(blocks))
-    processBlock(*block);
+  for (Block &block : llvm::reverse(region))
+    processBlock(block);
 }
 
 void TreeWalker::processBlock(Block &block) {
-  // Collect operations in reverse order (bottom-up processing)
-  SmallVector<Operation *> ops;
-  for (Operation &op : block) {
-    ops.push_back(&op);
-  }
+  // Snapshot the operations: processing moves and clones them.
+  SmallVector<Operation *> ops =
+      llvm::to_vector(llvm::make_pointer_range(block));
+  // Stackified operations were processed together with their user.
+  for (Operation *op : llvm::reverse(ops))
+    if (!stackifiedOps.contains(op))
+      processOperation(op);
+}
 
-  // Process from last to first
-  // Skip operations already in stackifiedOps - they were processed when
-  // their user was processed (e.g., add processed via block_return).
-  for (auto it = ops.rbegin(); it != ops.rend(); ++it) {
-    if (!stackifiedOps.contains(*it))
-      processOperation(*it);
-  }
+void TreeWalker::stackifyBefore(Operation *defOp, Operation *user) {
+  defOp->moveBefore(user);
+  stackifiedOps.insert(defOp);
+  processOperation(defOp);
+}
+
+void TreeWalker::rematerializeForUse(Operation *defOp, Operation *user,
+                                     unsigned operandIdx) {
+  Operation *clone = OpBuilder(user).clone(*defOp);
+  user->setOperand(operandIdx, clone->getResult(0));
+  stackifiedOps.insert(clone);
+  processOperation(clone);
 }
 
 void TreeWalker::processOperation(Operation *op) {
-  // Recursively process nested regions first.
-  // This ensures block arguments inside control flow (loop, block, if)
-  // are properly analyzed for local allocation.
-  for (Region &region : op->getRegions()) {
-    for (Block &block : region) {
+  for (Region &region : op->getRegions())
+    for (Block &block : region)
       processBlock(block);
-    }
-  }
 
-  // Structured control-flow interface operands should be materialized from
-  // locals rather than relying on long-lived stack values crossing region
-  // boundaries.
-  bool forceLocalOperands =
-      isa<wasmssa::BlockOp, wasmssa::LoopOp, wasmssa::IfOp,
-          wasmssa::BlockReturnOp, wasmssa::BranchIfOp>(op);
-
-  // Process operands left-to-right so that after reordering:
-  // - Left operand's definition ends up further from use (pushed first)
-  // - Right operand's definition ends up immediately before use (pushed
-  // second) This ensures stack order: [lhs, rhs] with rhs on top. Binary ops
-  // compute: bottom op top = lhs op rhs = CORRECT
+  // Operands are visited left to right, so the definition of a later operand
+  // ends up closer to `op` and is pushed last: the stack order is
+  // [lhs, rhs] with rhs on top.
   for (unsigned i = 0; i < op->getNumOperands(); ++i) {
+    bool onDemand = mustMaterializeOnDemand(op, i, stackifiedOps);
+    if (onDemand && maybeCommuteForOrdering(op, i))
+      onDemand = mustMaterializeOnDemand(op, i, stackifiedOps);
+
     Value operand = op->getOperand(i);
     Operation *defOp = operand.getDefiningOp();
-    bool requireOnDemand = hasEarlierOnDemandOperand(op, i, stackifiedOps);
-    bool hasEarlierEquivalent = hasEarlierEquivalentOperand(op, i);
 
-    if (requireOnDemand && !hasEarlierEquivalent &&
-        maybeCommuteForOrdering(op, i)) {
-      operand = op->getOperand(i);
-      defOp = operand.getDefiningOp();
-      requireOnDemand = hasEarlierOnDemandOperand(op, i, stackifiedOps);
-      hasEarlierEquivalent = hasEarlierEquivalentOperand(op, i);
-    }
-
-    // Block argument - arrives on stack at block entry.
-    // Conservatively allocate a local because:
-    // 1. Multi-use args need locals (first use consumes from stack)
-    // 2. Single-use args may not be in correct stack position
-    // Future optimization: analyze stack order to keep some args on stack.
-    if (!defOp) {
-      requireLocal(operand);
+    // Block arguments arrive on the stack at block entry, possibly not in the
+    // position this use needs, so they are conservatively local-backed.
+    bool isBlockArgument = !defOp;
+    if (isBlockArgument || requiresLocalBackedOperands(op) || onDemand) {
+      plan.requireLocal(operand);
       continue;
     }
 
-    if (forceLocalOperands) {
-      requireLocal(operand);
-      continue;
-    }
-
-    // If any earlier operand must be materialized on-demand, this operand must
-    // also be on-demand. Otherwise this operand could be pre-emitted and appear
-    // below earlier operands on the stack, breaking ordered semantics.
-    //
-    // Exception: repeated operands (e.g., `%x, %x`) can still use tee/local.get
-    // without violating order and should keep that optimization path.
-    if (requireOnDemand && !hasEarlierEquivalent) {
-      requireLocal(operand);
-      continue;
-    }
-
-    // Already stackified operations need special handling for additional uses
+    // The first use consumes the stackified value; a further use either gets
+    // a clone of its own or reads the tee/local chosen at the first use.
     if (stackifiedOps.contains(defOp)) {
-      if (shouldRematerialize(defOp)) {
-        // Clone cheap ops for additional uses (e.g., second use of same
-        // const)
-        OpBuilder builder(op);
-        Operation *clone = builder.clone(*defOp);
-        op->setOperand(i, clone->getResult(0));
-        stackifiedOps.insert(clone);
-        processOperation(clone);
-      }
-      // Non-rematerializable ops that are already stackified: the first use
-      // consumes from stack, other uses need locals (handled by tee/local
-      // logic when defOp was first processed)
+      if (shouldRematerialize(defOp))
+        rematerializeForUse(defOp, op, i);
       continue;
     }
 
-    // Try to stackify this operand (single-use values)
     if (canStackify(defOp, op)) {
-      // Move the defining operation immediately before this operation
-      defOp->moveBefore(op);
-      stackifiedOps.insert(defOp);
-
-      // Recursively process the moved operation's operands
-      processOperation(defOp);
-    } else if (shouldRematerialize(defOp)) {
-      // Rematerializable operation (constants, local.get)
-      if (defOp->getBlock() == op->getBlock()) {
-        // Same block - safe to move original for first use
-        // (subsequent uses will hit the stackifiedOps check above and clone)
-        defOp->moveBefore(op);
-        stackifiedOps.insert(defOp);
-        processOperation(defOp);
-      } else {
-        // Different block (e.g., nested region using outer value) - clone
-        OpBuilder builder(op);
-        Operation *clone = builder.clone(*defOp);
-        op->setOperand(i, clone->getResult(0));
-        stackifiedOps.insert(clone);
-        processOperation(clone);
-      }
-    } else {
-      // Can't stackify directly - check if we can use tee
-      // Tee is useful when one use can consume from stack, others from local
-      if (canUseTee(defOp, operand)) {
-        requireTee(operand);
-      } else {
-        requireLocal(operand);
-      }
+      stackifyBefore(defOp, op);
+      continue;
     }
+
+    if (shouldRematerialize(defOp)) {
+      // A definition in another block (an enclosing region) stays there for
+      // its other users.
+      if (defOp->getBlock() == op->getBlock())
+        stackifyBefore(defOp, op);
+      else
+        rematerializeForUse(defOp, op, i);
+      continue;
+    }
+
+    if (canUseTee(defOp, operand))
+      plan.requireTee(operand);
+    else
+      plan.requireLocal(operand);
   }
 }
 
 bool TreeWalker::canUseTee(Operation *defOp, Value value) {
-  // Must have multiple uses
-  if (useCount.hasSingleUse(value))
-    return false;
-
-  // Check if any use is immediately after defOp (or can be made so)
-  for (Operation *user : value.getUsers()) {
-    // Check if we can move defOp immediately before this user
-    if (defOp->getBlock() == user->getBlock() && isSafeToMove(defOp, user)) {
-      return true; // At least one use can consume from stack
-    }
-  }
-  return false;
+  return !useCount.hasSingleUse(value) &&
+         llvm::any_of(value.getUsers(), [&](Operation *user) {
+           return isSafeToMove(defOp, user);
+         });
 }
 
 bool TreeWalker::canStackify(Operation *defOp, Operation *useOp) {
-  // Must be single-use to stackify directly
-  if (defOp->getNumResults() != 1)
-    return false;
-
-  Value result = defOp->getResult(0);
-  if (!useCount.hasSingleUse(result))
-    return false;
-
-  // Check if it's safe to move (no dependency hazards)
-  if (!isSafeToMove(defOp, useOp))
-    return false;
-
-  return true;
+  return defOp->getNumResults() == 1 &&
+         useCount.hasSingleUse(defOp->getResult(0)) &&
+         isSafeToMove(defOp, useOp);
 }
 
 } // namespace mlir::wasmstack
