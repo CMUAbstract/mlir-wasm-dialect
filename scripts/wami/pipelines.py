@@ -96,6 +96,50 @@ WAMI_TO_WASMSTACK = (
     *CORE_TO_WASMSTACK,
 )
 
+_ERASE_UNREACHABLE_BLOCKS = "erase-unreachable-blocks"
+
+# cf -> scf. The lift fails on unreachable blocks and leaves the function
+# half-transformed. The canonicalization after it removes most of the flag
+# and poison traffic the lift introduces; control-flow-sink and
+# remove-dead-values are left out on purpose: on the deep nests the lift
+# builds from sequential early exits they take minutes or blow the IR up.
+CORE_LIFT_TO_SCF = (
+    _ERASE_UNREACHABLE_BLOCKS,
+    "lift-cf-to-scf",
+    "canonicalize",
+)
+
+# Removes every value type and construct WebAssembly lacks. The 1:N type
+# expansions need structured control flow (branch operands only convert 1:1)
+# and a poison-free input. f128 goes first: its conversions from and to wide
+# integers leave i128 operations behind, which expand-wide-ints then removes
+# without a round trip through memory. Narrow integers are legalized after
+# both because the expansions still produce narrow values (truncations,
+# carries, compares).
+CORE_LEGALIZE_FOR_WASM = (
+    "ub-poison-to-zero",
+    "expand-f128",
+    "expand-wide-ints",
+    "legalize-int-widths",
+    "scf-index-switch-to-if",
+)
+
+# setjmp needs a function that can be entered in the middle, which only a flat
+# CFG can express; the lift then structures whatever comes out of it.
+LOWER_SETJMP = "lower-setjmp"
+
+LOWER_FRAME = _on_functions(("wami-lower-frame",))
+
+# The core contract (cf form) -> wasmstack. This is the backend half of the
+# ClangIR pipeline and can be run on hand-written contract-level modules.
+CORE_CONTRACT_TO_WASMSTACK = (
+    LOWER_SETJMP,
+    *CORE_LIFT_TO_SCF,
+    *CORE_LEGALIZE_FOR_WASM,
+    LOWER_FRAME,
+    *CORE_TO_WASMSTACK,
+)
+
 SCF_TO_LLVM_DIALECT = (
     "convert-scf-to-cf",
     "convert-arith-to-llvm{index-bitwidth=32}",

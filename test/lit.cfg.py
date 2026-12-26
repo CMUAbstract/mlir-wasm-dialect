@@ -209,3 +209,17 @@ if (
             ),
         )
     )
+
+# The two halves of the ClangIR pipeline, taken from the driver so that the
+# tests run exactly the pass sequence `wami cc` runs.
+sys.path.insert(0, os.path.join(config.wasm_src_root, "scripts"))
+from wami import pipelines  # noqa: E402
+
+config.substitutions.append(
+    (
+        "%core_contract_pipeline",
+        "--pass-pipeline='"
+        + pipelines.builtin_module(pipelines.CORE_CONTRACT_TO_WASMSTACK)
+        + "'",
+    )
+)
