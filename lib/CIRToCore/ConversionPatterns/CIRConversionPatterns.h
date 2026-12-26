@@ -27,6 +27,8 @@ void populateCIRConvertConstantsPatterns(ConversionContext &context,
                                          RewritePatternSet &patterns);
 void populateCIRConvertControlFlowPatterns(ConversionContext &context,
                                            RewritePatternSet &patterns);
+void populateCIRConvertFloatBuiltinsPatterns(ConversionContext &context,
+                                             RewritePatternSet &patterns);
 void populateCIRConvertFuncPatterns(ConversionContext &context,
                                     RewritePatternSet &patterns);
 void populateCIRConvertGlobalsPatterns(ConversionContext &context,

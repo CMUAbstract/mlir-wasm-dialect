@@ -96,6 +96,32 @@ cir.func private @more_lanes_than_parameters(!cir.vector<1024 x !cir.float>)
 
 // -----
 
+!f128 = !cir.long_double<!cir.f128>
+module attributes {dlti.dl_spec = #dlti.dl_spec<!cir.ptr<!cir.void> = #cir.ptr_spec<size = 32, abi = 32, preferred = 32, index = 32>>} {
+cir.func @long_double_maximum(%a: !f128, %b: !f128) {
+// expected-error@+2 {{convert-cir-to-core: unsupported 'cir.fmaximum' on '!cir.long_double<!cir.f128>'}}
+// expected-error@+1 {{failed to legalize operation 'cir.fmaximum'}}
+  %0 = cir.fmaximum %a, %b : !f128
+  cir.return
+}
+}
+
+// -----
+
+!s32i = !cir.int<s, 32>
+!f = !cir.double
+module attributes {dlti.dl_spec = #dlti.dl_spec<!cir.ptr<!cir.void> = #cir.ptr_spec<size = 32, abi = 32, preferred = 32, index = 32>>} {
+cir.global external @ldexp = #cir.int<0> : !s32i
+cir.func @library_function_name_clash(%x: !f, %e: !s32i) {
+// expected-error@+2 {{convert-cir-to-core: unsupported call of library function @ldexp, whose name the module uses differently}}
+// expected-error@+1 {{failed to legalize operation 'cir.ldexp'}}
+  %0 = cir.ldexp %x, %e : !f, !s32i
+  cir.return
+}
+}
+
+// -----
+
 !s32i = !cir.int<s, 32>
 module attributes {dlti.dl_spec = #dlti.dl_spec<!cir.ptr<!cir.void> = #cir.ptr_spec<size = 32, abi = 32, preferred = 32, index = 32>>} {
 // expected-error@+2 {{convert-cir-to-core: unsupported address space 1 of @wasm_global}}
