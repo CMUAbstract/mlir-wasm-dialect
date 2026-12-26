@@ -283,8 +283,7 @@ static void buildResumeHelperBody(LLVM::LLVMFuncOp helper,
       rt.loadFields(b, loc, SpawnArgsBase, info.spawnArgTypes.size());
   llvm::append_range(implArgs, resumeArgs);
   implArgs.push_back(rt.ptr);
-  LLVM::CallOp::create(b, loc, TypeRange{info.implPayloadPackedType},
-                       SymbolRefAttr::get(info.implFunc), implArgs);
+  LLVM::CallOp::create(b, loc, info.implFunc, implArgs);
   LLVM::BrOp::create(b, loc, collectBlock);
 
   b.setInsertionPointToStart(resumeExistingBlock);
