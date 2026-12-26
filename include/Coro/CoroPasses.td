@@ -63,6 +63,8 @@ def CoroToWAMI : Pass<"coro-to-wami", "ModuleOp"> {
     coroutines alive at once must spawn each of them from its own call site.
 
     Resuming a finished coroutine, one that returned or was canceled, traps.
+    Resume, is_done and cancel trap if no spawn of the kind has returned the
+    handle.
   }];
   let dependentDialects = [
     "wasmssa::WasmSSADialect",
@@ -78,7 +80,8 @@ def CoroToLLVM : Pass<"coro-to-llvm", "ModuleOp"> {
     - opaque pointer handle encoded as i64
     - persistent per-instance runtime object state
     - coroutine suspend/resume via llvm.coro.* intrinsics
-    - deterministic invalid-handle trap paths
+    - trap paths in resume, is_done and cancel for a handle that no spawn of
+      the kind returned
 
     Resuming a finished coroutine, one that returned or was canceled, traps.
   }];

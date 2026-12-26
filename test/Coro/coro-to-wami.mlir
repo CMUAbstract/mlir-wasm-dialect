@@ -48,6 +48,20 @@ module {
 // CHECK: wasmssa.global_set @coro_slot_1_cont
 // CHECK: %[[CONT:.*]] = wasmssa.call @coro.rt.cont.generator
 // CHECK-NEXT: wasmssa.call @coro.rt.resume.generator(%[[CONT]],
+
+// is_done and cancel divide by the state, which is 0 for an invalid handle, to
+// trap.
+// CHECK: %[[EMPTY:.*]] = wasmssa.const 0 : i32
+// CHECK: %[[MATCH:.*]] = wasmssa.eq
+// CHECK-NEXT: %[[SLOT_STATE:.*]] = wasmssa.global_get @coro_slot_1_state
+// CHECK-NEXT: %[[STATE:.*]] = wami.select %[[MATCH]], %[[SLOT_STATE]], %[[EMPTY]]
+// CHECK-NEXT: %[[READY:.*]] = wasmssa.const 1 : i32
+// CHECK-NEXT: %[[IS_READY:.*]] = wasmssa.div_ui %[[READY]] %[[STATE]]
+// CHECK-NEXT: wasmssa.eqz %[[IS_READY]]
+// CHECK: %[[CANCEL_STATE:.*]] = wami.select
+// CHECK: wasmssa.div_ui %{{.*}} %[[CANCEL_STATE]]
+// CHECK: wasmssa.global_set @coro_slot_1_state
+// CHECK-NEXT: wasmssa.global_set @coro_slot_1_cont
 // CHECK-NOT: wasmssa.call @coro.spawn.generator
 // CHECK-NOT: wasmssa.call @coro.resume.generator
 // CHECK-NOT: wasmssa.call @coro.is_done.generator
