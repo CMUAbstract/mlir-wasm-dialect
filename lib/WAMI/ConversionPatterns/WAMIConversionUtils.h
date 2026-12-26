@@ -17,20 +17,26 @@
 
 namespace mlir::wami {
 
+/// The module that functions are imported from unless specified otherwise.
+inline constexpr StringLiteral kDefaultImportModule = "env";
+
 /// Normalizes \p cond to i32 for WebAssembly condition consumers.
 Value ensureI32Condition(Value cond, Location loc,
                          ConversionPatternRewriter &rewriter);
 
 /// Converts a single value to \p targetType at conversion boundaries.
-LogicalResult normalizeToType(Value input, Type targetType, Location loc,
-                              ConversionPatternRewriter &rewriter,
-                              Value &result);
+Value normalizeToType(Value input, Type targetType, Location loc,
+                      ConversionPatternRewriter &rewriter);
 
 /// Converts each input operand to the corresponding target type.
-LogicalResult normalizeOperandsToTypes(ValueRange inputs, TypeRange targetTypes,
-                                       Location loc,
-                                       ConversionPatternRewriter &rewriter,
-                                       SmallVectorImpl<Value> &results);
+SmallVector<Value>
+normalizeOperandsToTypes(ValueRange inputs, TypeRange targetTypes, Location loc,
+                         ConversionPatternRewriter &rewriter);
+
+/// Converts each type on its own. Unlike TypeConverter::convertTypes, an
+/// unsupported type yields a null entry instead of failing the whole range.
+SmallVector<Type> convertEachType(const TypeConverter &typeConverter,
+                                  TypeRange types);
 
 } // namespace mlir::wami
 
