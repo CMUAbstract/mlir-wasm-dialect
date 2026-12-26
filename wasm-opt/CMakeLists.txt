@@ -10,6 +10,7 @@ set(LIBS
     MLIRCoro
     MLIRLocalTransforms
     MLIRWAMI
+    MLIRWAMIToolSupport
     MLIRWasmStack)
 add_llvm_executable(wasm-opt wasm-opt.cpp)
 

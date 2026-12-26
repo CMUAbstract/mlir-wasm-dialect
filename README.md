@@ -15,6 +15,7 @@ library-internal headers live next to their sources under `lib/`.
 - `include/Target/WasmStack`, `lib/Target/WasmStack`: WebAssembly binary emitter
 - `include/Transforms`, `lib/Transforms`: dialect-independent loop and
   arithmetic passes
+- `include/Support`, `lib/Support`: helpers shared by the two tools below
 - `wasm-opt`: driver for passes
 - `wasm-emit`: MLIR-to-Wasm binary tool
 - `include/Coro`, `lib/Coro`: coroutine intrinsics and passes
