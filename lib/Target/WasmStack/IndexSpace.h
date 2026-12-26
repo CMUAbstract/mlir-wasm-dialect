@@ -10,9 +10,9 @@
 #define LIB_TARGET_WASMSTACK_INDEXSPACE_H
 
 #include "WasmBinaryConstants.h"
+#include "mlir/IR/Block.h"
 #include "mlir/IR/BuiltinAttributes.h"
 #include "mlir/IR/BuiltinTypes.h"
-#include "mlir/Support/LogicalResult.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringMap.h"
 #include "llvm/ADT/StringRef.h"
@@ -41,6 +41,13 @@ public:
     }
   };
 
+  /// An entry of the type section: the continuation type over the function
+  /// type `contFuncTypeIndex` if that is set, else the function type `sig`.
+  struct TypeDef {
+    FuncSig sig;
+    std::optional<uint32_t> contFuncTypeIndex;
+  };
+
   /// Symbol information for the linking section symbol table.
   struct SymbolInfo {
     wasm::SymtabKind kind;
@@ -51,9 +58,8 @@ public:
     uint32_t dataSize = 0;
   };
 
-  /// Populates the index spaces. Fails when declaration references are
-  /// invalid.
-  LogicalResult analyze(ModuleOp module);
+  /// Populates the index spaces.
+  void analyze(ModuleOp module);
 
   /// Builds the linking symbol table from the index spaces of `analyze`.
   void buildSymbolTable(ModuleOp module);
@@ -65,7 +71,6 @@ public:
   /// The `tryGet*` lookups serve references that the input may leave
   /// unresolved; the `get*` lookups serve elements the analysis itself
   /// registered.
-  std::optional<uint32_t> tryGetTypeIndex(const FuncSig &sig) const;
   uint32_t getTypeIndex(const FuncSig &sig) const {
     return registered(tryGetTypeIndex(sig));
   }
@@ -98,14 +103,13 @@ public:
     return lookup(contTypeIndexMap, name);
   }
 
-  /// Type-section layout: the first `getPreContTypeCount()` signatures, then
-  /// one continuation type per `getContFuncTypeIndices()` entry, then the
-  /// remaining signatures.
-  ArrayRef<FuncSig> getTypes() const { return types; }
-  uint32_t getPreContTypeCount() const { return preContTypeCount; }
-  ArrayRef<uint32_t> getContFuncTypeIndices() const {
-    return contFuncTypeIndices;
-  }
+  /// The types in the order of their indices.
+  ArrayRef<TypeDef> getTypes() const { return types; }
+
+  /// The types in [begin, end) refer to each other and form one recursion
+  /// group, unless the range is empty.
+  uint32_t getRecGroupBegin() const { return recGroupBegin; }
+  uint32_t getRecGroupEnd() const { return recGroupEnd; }
 
   /// Sorted indices of the functions that need a declarative element segment
   /// because `wasmstack.ref.func` refers to them.
@@ -129,12 +133,17 @@ private:
     return *index;
   }
 
-  /// Returns the position of `sig` in `types`, appending it when new.
+  /// Declares the `wasmstack.type.func` and `wasmstack.type.cont` types.
+  void declareNamedTypes(Block &body);
+
+  std::optional<uint32_t> tryGetTypeIndex(const FuncSig &sig) const;
+
+  /// Returns the type index of `sig`, adding the type when it is new.
   uint32_t internSignature(const FuncSig &sig);
 
-  SmallVector<FuncSig> types;
-  uint32_t preContTypeCount = 0;
-  SmallVector<uint32_t> contFuncTypeIndices;
+  SmallVector<TypeDef> types;
+  uint32_t recGroupBegin = 0;
+  uint32_t recGroupEnd = 0;
 
   llvm::StringMap<uint32_t> funcIndexMap;
   llvm::StringMap<uint32_t> globalIndexMap;

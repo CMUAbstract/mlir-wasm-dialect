@@ -60,9 +60,10 @@ static LogicalResult emitTypeSection(SectionSink &sink,
                                      const IndexSpace &indexSpace,
                                      wasmstack::ModuleOp module) {
   BinaryWriter section;
-  ArrayRef<IndexSpace::FuncSig> funcTypes = indexSpace.getTypes();
-  ArrayRef<uint32_t> contFuncTypeIndices = indexSpace.getContFuncTypeIndices();
-  section.writeULEB128(funcTypes.size() + contFuncTypeIndices.size());
+  ArrayRef<IndexSpace::TypeDef> types = indexSpace.getTypes();
+  uint32_t recGroupBegin = indexSpace.getRecGroupBegin();
+  uint32_t recGroupSize = indexSpace.getRecGroupEnd() - recGroupBegin;
+  section.writeULEB128(types.size() - (recGroupSize ? recGroupSize - 1 : 0));
 
   auto emitValTypes = [&](ArrayRef<Type> valTypes,
                           StringRef unsupportedMessage) -> LogicalResult {
@@ -72,27 +73,25 @@ static LogicalResult emitTypeSection(SectionSink &sink,
         return module->emitError(unsupportedMessage) << type;
     return success();
   };
-  auto emitFuncTypes = [&](ArrayRef<IndexSpace::FuncSig> sigs) {
-    for (const IndexSpace::FuncSig &sig : sigs) {
-      section.writeByte(wc::FuncTypeTag);
-      if (failed(emitValTypes(
-              sig.params, "unsupported value type in wasm type signature: ")) ||
-          failed(emitValTypes(
-              sig.results, "unsupported result type in wasm type signature: ")))
-        return failure();
+  for (auto [index, type] : llvm::enumerate(types)) {
+    if (recGroupSize && index == recGroupBegin) {
+      section.writeByte(wc::RecGroupTag);
+      section.writeULEB128(recGroupSize);
     }
-    return success();
-  };
-
-  uint32_t preContTypeCount = indexSpace.getPreContTypeCount();
-  if (failed(emitFuncTypes(funcTypes.take_front(preContTypeCount))))
-    return failure();
-  for (uint32_t funcTypeIndex : contFuncTypeIndices) {
-    section.writeByte(wc::ContTypeTag);
-    section.writeSLEB128(static_cast<int32_t>(funcTypeIndex));
+    if (type.contFuncTypeIndex) {
+      section.writeByte(wc::ContTypeTag);
+      section.writeSLEB128(*type.contFuncTypeIndex);
+      continue;
+    }
+    section.writeByte(wc::FuncTypeTag);
+    if (failed(
+            emitValTypes(type.sig.params,
+                         "unsupported value type in wasm type signature: ")) ||
+        failed(
+            emitValTypes(type.sig.results,
+                         "unsupported result type in wasm type signature: ")))
+      return failure();
   }
-  if (failed(emitFuncTypes(funcTypes.drop_front(preContTypeCount))))
-    return failure();
 
   sink.writeSection(wc::SectionId::Type, section);
   return success();
@@ -483,8 +482,7 @@ LogicalResult mlir::wasmstack::emitWasmBinary(Operation *op,
   }
 
   IndexSpace indexSpace;
-  if (failed(indexSpace.analyze(module)))
-    return failure();
+  indexSpace.analyze(module);
   RelocationTracker relocations;
   RelocationTracker *tracker = relocatable ? &relocations : nullptr;
   if (relocatable)

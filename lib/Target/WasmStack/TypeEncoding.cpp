@@ -15,6 +15,14 @@ using namespace mlir;
 using namespace mlir::wasmstack;
 namespace wc = mlir::wasmstack::wasm;
 
+FlatSymbolRefAttr wasmstack::getContTypeName(Type type) {
+  if (auto contRef = dyn_cast<ContRefType>(type))
+    return contRef.getTypeName();
+  if (auto contRef = dyn_cast<ContRefNonNullType>(type))
+    return contRef.getTypeName();
+  return {};
+}
+
 LogicalResult wasmstack::writeHeapType(BinaryWriter &writer, Type type,
                                        const IndexSpace &indexSpace) {
   if (isa<FuncRefType>(type)) {
@@ -26,12 +34,8 @@ LogicalResult wasmstack::writeHeapType(BinaryWriter &writer, Type type,
     return success();
   }
 
-  FlatSymbolRefAttr contTypeName;
-  if (auto contRef = dyn_cast<ContRefType>(type))
-    contTypeName = contRef.getTypeName();
-  else if (auto contRefNonNull = dyn_cast<ContRefNonNullType>(type))
-    contTypeName = contRefNonNull.getTypeName();
-  else
+  FlatSymbolRefAttr contTypeName = getContTypeName(type);
+  if (!contTypeName)
     return failure();
   auto contTypeIdx = indexSpace.tryGetContTypeIndex(contTypeName.getValue());
   if (!contTypeIdx)

@@ -7,9 +7,11 @@
 //===----------------------------------------------------------------------===//
 
 #include "IndexSpace.h"
+#include "TypeEncoding.h"
 #include "wasmstack/WasmStackOps.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/TypeSwitch.h"
+#include <utility>
 
 namespace mlir::wasmstack {
 
@@ -33,20 +35,58 @@ static void assignNextIndex(llvm::StringMap<uint32_t> &indexMap,
   assert(isNew && "duplicate symbol in wasmstack.module");
 }
 
-LogicalResult IndexSpace::analyze(ModuleOp module) {
+/// A type may only refer to earlier types or to types of its own recursion
+/// group. The declarations are therefore ordered by their references, and
+/// those that form or depend on a reference cycle become one recursion group.
+void IndexSpace::declareNamedTypes(Block &body) {
+  llvm::StringMap<uint32_t> typeFuncIndexMap;
+  auto refersOnlyToDeclaredTypes = [&](Operation *decl) {
+    if (auto cont = dyn_cast<TypeContOp>(decl))
+      return typeFuncIndexMap.contains(cont.getFuncType());
+    FunctionType type = cast<TypeFuncOp>(decl).getType();
+    return llvm::all_of(
+        llvm::concat<const Type>(type.getInputs(), type.getResults()),
+        [&](Type valueType) {
+          FlatSymbolRefAttr contType = getContTypeName(valueType);
+          return !contType || contTypeIndexMap.contains(contType.getValue());
+        });
+  };
+  auto declare = [&](Operation *decl) {
+    if (auto typeFunc = dyn_cast<TypeFuncOp>(decl)) {
+      typeFuncIndexMap[typeFunc.getSymName()] =
+          internSignature(FuncSig::get(typeFunc.getType()));
+      return;
+    }
+    auto cont = cast<TypeContOp>(decl);
+    contTypeIndexMap[cont.getSymName()] = types.size();
+    types.push_back({/*sig=*/{}, typeFuncIndexMap.at(cont.getFuncType())});
+  };
+
+  SmallVector<Operation *> pending;
+  llvm::append_range(pending, body.getOps<TypeFuncOp>());
+  llvm::append_range(pending, body.getOps<TypeContOp>());
+  size_t numPending;
+  do {
+    numPending = pending.size();
+    for (Operation *decl : std::exchange(pending, {})) {
+      if (refersOnlyToDeclaredTypes(decl))
+        declare(decl);
+      else
+        pending.push_back(decl);
+    }
+  } while (pending.size() < numPending);
+
+  recGroupBegin = types.size();
+  llvm::for_each(pending, declare);
+  recGroupEnd = types.size();
+}
+
+void IndexSpace::analyze(ModuleOp module) {
   assert(types.empty() && funcIndexMap.empty() &&
          "analyze() must run once, on a fresh IndexSpace");
   Block &body = module.getBody().front();
 
-  // Signatures named by wasmstack.type.func form the prefix of the type
-  // section that continuation types may refer to, so their position in
-  // `types` is their type index. All other signatures may mention
-  // continuation references and are emitted after the continuation types.
-  llvm::StringMap<uint32_t> typeFuncIndexMap;
-  for (TypeFuncOp typeFunc : body.getOps<TypeFuncOp>())
-    typeFuncIndexMap[typeFunc.getSymName()] =
-        internSignature(FuncSig::get(typeFunc.getType()));
-  preContTypeCount = types.size();
+  declareNamedTypes(body);
 
   auto registerFunction = [&](StringRef name, FunctionType type) {
     internSignature(FuncSig::get(type));
@@ -65,17 +105,6 @@ LogicalResult IndexSpace::analyze(ModuleOp module) {
     assignNextIndex(globalIndexMap, global.getSymName());
   for (MemoryOp memory : body.getOps<MemoryOp>())
     assignNextIndex(memoryIndexMap, memory.getSymName());
-
-  for (TypeContOp cont : body.getOps<TypeContOp>()) {
-    FlatSymbolRefAttr funcType = cont.getFuncTypeAttr();
-    auto funcTypeIt = typeFuncIndexMap.find(funcType.getValue());
-    if (funcTypeIt == typeFuncIndexMap.end())
-      return cont.emitOpError("unknown wasmstack.type.func symbol ")
-             << funcType;
-    contTypeIndexMap[cont.getSymName()] =
-        preContTypeCount + contFuncTypeIndices.size();
-    contFuncTypeIndices.push_back(funcTypeIt->second);
-  }
 
   module->walk([&](Operation *op) {
     llvm::TypeSwitch<Operation *>(op)
@@ -102,25 +131,22 @@ LogicalResult IndexSpace::analyze(ModuleOp module) {
   llvm::sort(refFuncDeclarationIndices);
   refFuncDeclarationIndices.erase(llvm::unique(refFuncDeclarationIndices),
                                   refFuncDeclarationIndices.end());
-  return success();
 }
 
 uint32_t IndexSpace::internSignature(const FuncSig &sig) {
-  const auto *it = llvm::find(types, sig);
-  if (it == types.end()) {
-    types.push_back(sig);
-    return types.size() - 1;
-  }
-  return it - types.begin();
+  if (std::optional<uint32_t> index = tryGetTypeIndex(sig))
+    return *index;
+  types.push_back({sig, /*contFuncTypeIndex=*/std::nullopt});
+  return types.size() - 1;
 }
 
 std::optional<uint32_t> IndexSpace::tryGetTypeIndex(const FuncSig &sig) const {
-  const auto *it = llvm::find(types, sig);
+  const auto *it = llvm::find_if(types, [&](const TypeDef &type) {
+    return !type.contFuncTypeIndex && type.sig == sig;
+  });
   if (it == types.end())
     return std::nullopt;
-  uint32_t position = it - types.begin();
-  return position < preContTypeCount ? position
-                                     : position + contFuncTypeIndices.size();
+  return it - types.begin();
 }
 
 void IndexSpace::buildSymbolTable(ModuleOp module) {

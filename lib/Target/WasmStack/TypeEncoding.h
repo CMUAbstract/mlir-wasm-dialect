@@ -9,6 +9,7 @@
 #ifndef LIB_TARGET_WASMSTACK_TYPEENCODING_H
 #define LIB_TARGET_WASMSTACK_TYPEENCODING_H
 
+#include "mlir/IR/BuiltinAttributes.h"
 #include "mlir/IR/Types.h"
 #include "mlir/Support/LogicalResult.h"
 
@@ -16,6 +17,10 @@ namespace mlir::wasmstack {
 
 class BinaryWriter;
 class IndexSpace;
+
+/// Returns the name of the continuation type that `type` is a reference to, or
+/// null if it is no continuation reference.
+FlatSymbolRefAttr getContTypeName(Type type);
 
 /// Writes the value type encoding of `type`. Fails, without a diagnostic, on
 /// types that have none, such as references to an undeclared continuation
