@@ -454,3 +454,33 @@ func.func @absorb_reverse_order_nonneg(%n: index, %k: index, %base: i32) {
   }
   return
 }
+
+//===----------------------------------------------------------------------===//
+// Test 13: Negative — an extension hides the distance between invariants
+//===----------------------------------------------------------------------===//
+
+// CHECK-LABEL: func.func @absorb_negative_extsi
+// CHECK:         scf.for {{.*}} iter_args(%[[ACC:.*]] = %c0_i32) -> (i32) {
+// CHECK:           arith.addi %[[ACC]], %{{.*}} : i32
+// CHECK:           arith.addi %[[ACC]], %{{.*}} : i32
+// CHECK:           call @use_i32
+func.func @absorb_negative_extsi(%n: index, %k: i16) {
+  %c0 = arith.constant 0 : index
+  %c1 = arith.constant 1 : index
+  %c0_i32 = arith.constant 0 : i32
+  %c4_i32 = arith.constant 4 : i32
+  %c1_i16 = arith.constant 1 : i16
+  // extsi(k + 1) - extsi(k) is not 1 if k + 1 wraps around.
+  %k1 = arith.addi %k, %c1_i16 : i16
+  %inv0 = arith.extsi %k : i16 to i32
+  %inv1 = arith.extsi %k1 : i16 to i32
+  scf.for %i = %c0 to %n step %c1 iter_args(%acc = %c0_i32) -> (i32) {
+    %a0 = arith.addi %acc, %inv0 : i32
+    %a1 = arith.addi %acc, %inv1 : i32
+    func.call @use_i32(%a0) : (i32) -> ()
+    func.call @use_i32(%a1) : (i32) -> ()
+    %next = arith.addi %acc, %c4_i32 : i32
+    scf.yield %next : i32
+  }
+  return
+}

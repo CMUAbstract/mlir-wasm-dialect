@@ -37,14 +37,12 @@ struct Candidate {
 } // namespace
 
 /// Looks through chains of index_cast and single-input
-/// unrealized_conversion_cast, and of extsi/extui if
-/// `throughIntegerExtensions`.
-static Value stripCasts(Value v, bool throughIntegerExtensions) {
+/// unrealized_conversion_cast. Additions and multiplications do not distribute
+/// over extsi and extui, because the narrow operation may wrap around.
+static Value stripCasts(Value v) {
   while (true) {
     Operation *def = v.getDefiningOp();
     bool isCast = isa_and_nonnull<arith::IndexCastOp>(def) ||
-                  (throughIntegerExtensions &&
-                   isa_and_nonnull<arith::ExtSIOp, arith::ExtUIOp>(def)) ||
                   (isa_and_nonnull<UnrealizedConversionCastOp>(def) &&
                    def->getNumOperands() == 1);
     if (!isCast)
@@ -54,26 +52,15 @@ static Value stripCasts(Value v, bool throughIntegerExtensions) {
 }
 
 static bool isIVOrCast(Value v, scf::ForOp forOp) {
-  return stripCasts(v, /*throughIntegerExtensions=*/true) ==
-         forOp.getInductionVar();
+  return stripCasts(v) == forOp.getInductionVar();
 }
 
-/// Recreate the cast chain from exampleCast, applied to indexVal.
+/// Cast indexVal to targetType with the kind of cast that exampleCast uses.
 /// Returns indexVal unchanged if no cast is needed (types already match).
 static Value createIndexCast(OpBuilder &builder, Location loc, Value indexVal,
                              Type targetType, Value exampleCast) {
   if (indexVal.getType() == targetType)
     return indexVal;
-  if (auto extOp = exampleCast.getDefiningOp<arith::ExtSIOp>()) {
-    Value inner = createIndexCast(builder, loc, indexVal,
-                                  extOp.getIn().getType(), extOp.getIn());
-    return arith::ExtSIOp::create(builder, loc, targetType, inner);
-  }
-  if (auto extOp = exampleCast.getDefiningOp<arith::ExtUIOp>()) {
-    Value inner = createIndexCast(builder, loc, indexVal,
-                                  extOp.getIn().getType(), extOp.getIn());
-    return arith::ExtUIOp::create(builder, loc, targetType, inner);
-  }
   if (exampleCast.getDefiningOp<UnrealizedConversionCastOp>())
     return UnrealizedConversionCastOp::create(builder, loc, targetType,
                                               indexVal)
@@ -209,7 +196,7 @@ static void distributeMultiplyOverIVExpr(IRRewriter &rewriter,
     if (isIVOrCast(ivSide, forOp))
       continue;
 
-    Value inner = stripCasts(ivSide, /*throughIntegerExtensions=*/true);
+    Value inner = stripCasts(ivSide);
     Value offset = decomposeAsIVPlusOffset(inner, forOp, rewriter);
     if (!offset)
       continue;
@@ -314,8 +301,7 @@ static bool tryBoundsBasedReduction(IRRewriter &rewriter, scf::ForOp forOp,
     if (first.shiftAmount < 0 || first.shiftAmount >= 31)
       return false;
   } else {
-    IntegerAttr factor = getArithConstantIntegerAttr(
-        stripCasts(first.factor, /*throughIntegerExtensions=*/false));
+    IntegerAttr factor = getArithConstantIntegerAttr(stripCasts(first.factor));
     if (!factor || !factor.getValue().isStrictlyPositive() ||
         !factor.getValue().isIntN(31))
       return false;
@@ -382,14 +368,6 @@ static void absorbCommonOffsetIntoBounds(IRRewriter &rewriter,
       rewriter.eraseOp(&op);
   }
 
-  // Addition does not distribute over sign/zero extension (e.g.,
-  // extsi(trunc(iv+off)) != extsi(trunc(iv))+off), so the IV may only be
-  // reached through value-preserving casts.
-  auto isIVOrValuePreservingCast = [&](Value v) {
-    return stripCasts(v, /*throughIntegerExtensions=*/false) ==
-           forOp.getInductionVar();
-  };
-
   struct OffsetCandidate {
     arith::AddIOp addOp;
     Value ivOrCast;
@@ -402,10 +380,9 @@ static void absorbCommonOffsetIntoBounds(IRRewriter &rewriter,
     if (!addOp || addOp.getResult().use_empty())
       continue;
     Value lhs = addOp.getLhs(), rhs = addOp.getRhs();
-    if (isIVOrValuePreservingCast(lhs) && forOp.isDefinedOutsideOfLoop(rhs))
+    if (isIVOrCast(lhs, forOp) && forOp.isDefinedOutsideOfLoop(rhs))
       candidates.push_back({addOp, lhs, rhs});
-    else if (isIVOrValuePreservingCast(rhs) &&
-             forOp.isDefinedOutsideOfLoop(lhs))
+    else if (isIVOrCast(rhs, forOp) && forOp.isDefinedOutsideOfLoop(lhs))
       candidates.push_back({addOp, rhs, lhs});
   }
 
