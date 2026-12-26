@@ -16,6 +16,8 @@
 using namespace mlir;
 using namespace mlir::wami;
 
+#include "WAMI/WAMIEnums.cpp.inc"
+
 #define GET_ATTRDEF_CLASSES
 #include "WAMI/WAMIAttrs.cpp.inc"
 

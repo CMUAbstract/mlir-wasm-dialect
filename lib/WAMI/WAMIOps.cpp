@@ -10,13 +10,12 @@
 #include "WAMI/WAMIAttrs.h"
 #include "WAMI/WAMIDialect.h"
 #include "WAMI/WAMITypes.h"
+#include "WasmNumericTypes.h"
+#include "mlir/Dialect/Func/IR/FuncOps.h"
 #include "mlir/Dialect/WasmSSA/IR/WasmSSA.h"
 #include "mlir/IR/SymbolTable.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/StringSet.h"
-
-#define GET_OP_CLASSES
-#include "WAMI/WAMIOps.cpp.inc"
 
 using namespace mlir;
 using namespace mlir::wami;
@@ -113,6 +112,8 @@ resolveFuncRefSignature(Operation *op, FuncRefType funcRef, StringRef context) {
     return funcOp.getFunctionType();
   if (auto importOp = dyn_cast<wasmssa::FuncImportOp>(funcSym))
     return importOp.getType();
+  if (auto aliasOp = dyn_cast<FuncAliasOp>(funcSym))
+    return aliasOp.getFunctionType();
 
   op->emitError(context) << ": symbol " << funcRefSym
                          << " is not a wasmssa.func or wasmssa.import_func";
@@ -327,3 +328,272 @@ LogicalResult BarrierOp::verifyRegions() {
                             yieldOp.getValues().getTypes(), getResultTypes(),
                             *this);
 }
+
+/// A volatile load reports a write as well, which keeps it from being removed
+/// or merged with another load.
+static void
+getLoadEffects(bool isVolatile,
+               SmallVectorImpl<MemoryEffects::EffectInstance> &effects) {
+  effects.emplace_back(MemoryEffects::Read::get());
+  if (isVolatile)
+    effects.emplace_back(MemoryEffects::Write::get());
+}
+
+LogicalResult LoadOp::verify() {
+  if (getSignExtend() && !getMemoryType())
+    return emitOpError("'signed' requires a memory type");
+  return success();
+}
+
+void LoadOp::getEffects(
+    SmallVectorImpl<MemoryEffects::EffectInstance> &effects) {
+  getLoadEffects(getIsVolatile(), effects);
+}
+
+void ScalarLoadOp::getEffects(
+    SmallVectorImpl<MemoryEffects::EffectInstance> &effects) {
+  getLoadEffects(getIsVolatile(), effects);
+}
+
+Value mlir::wami::createLoad(OpBuilder &builder, Location loc, Type type,
+                             Value address, std::optional<uint64_t> alignment,
+                             bool isVolatile) {
+  if (isWasmNumericType(type))
+    return LoadOp::create(builder, loc, type, address, alignment, isVolatile);
+  return ScalarLoadOp::create(builder, loc, type, address, alignment,
+                              isVolatile);
+}
+
+void mlir::wami::createStore(OpBuilder &builder, Location loc, Value address,
+                             Value value, std::optional<uint64_t> alignment,
+                             bool isVolatile) {
+  if (isWasmNumericType(value.getType()))
+    StoreOp::create(builder, loc, address, value, alignment, isVolatile);
+  else
+    ScalarStoreOp::create(builder, loc, address, value, alignment, isVolatile);
+}
+
+static bool isFunctionSymbol(Operation *symbol) {
+  return isa_and_nonnull<func::FuncOp, wasmssa::FuncOp, wasmssa::FuncImportOp,
+                         FuncAliasOp>(symbol);
+}
+
+static bool isDataSymbol(Operation *symbol) {
+  return isa_and_nonnull<GlobalOp>(symbol);
+}
+
+static LogicalResult verifyAddendFitsInI32(Operation *op, int64_t addend) {
+  if (!llvm::isInt<32>(addend))
+    return op->emitOpError("addend ") << addend << " does not fit in 32 bits";
+  return success();
+}
+
+LogicalResult
+SymbolAddressOp::verifySymbolUses(SymbolTableCollection &symbolTable) {
+  Operation *symbol =
+      symbolTable.lookupNearestSymbolFrom(getOperation(), getSymbolAttr());
+  if (!isDataSymbol(symbol))
+    return emitOpError() << getSymbolAttr()
+                         << " does not reference a wami.global";
+  return verifyAddendFitsInI32(*this, getSignedAddend());
+}
+
+LogicalResult
+FuncAddressOp::verifySymbolUses(SymbolTableCollection &symbolTable) {
+  Operation *symbol =
+      symbolTable.lookupNearestSymbolFrom(getOperation(), getFunctionAttr());
+  if (!isFunctionSymbol(symbol))
+    return emitOpError() << getFunctionAttr()
+                         << " does not reference a function";
+  return success();
+}
+
+FunctionType CallIndirectOp::getCalleeType() {
+  return FunctionType::get(getContext(), getArgs().getTypes(),
+                           getResultTypes());
+}
+
+static constexpr int64_t relocationSlotSize = 4;
+
+SmallVector<RelocationAttr> GlobalOp::getRelocationList() {
+  SmallVector<RelocationAttr> relocations;
+  if (ArrayAttr array = getRelocationsAttr())
+    llvm::append_range(relocations, array.getAsRange<RelocationAttr>());
+  return relocations;
+}
+
+static bool describesObject(GlobalOp global) {
+  return global.getSize() || global.getAlignment() || global.getSection() ||
+         global.getInitializer() || global.getRelocations() ||
+         global.getRetain();
+}
+
+static LogicalResult verifyGlobalDeclaration(GlobalOp global) {
+  if (describesObject(global))
+    return global.emitOpError(
+        "external declaration must not have size, alignment, section, "
+        "initializer, relocations or retain");
+  return success();
+}
+
+static LogicalResult verifyGlobalAlias(GlobalOp global) {
+  if (global.isDeclaration())
+    return global.emitOpError("alias must not be external");
+  if (describesObject(global))
+    return global.emitOpError("alias must not have size, alignment, section, "
+                              "initializer, relocations or retain");
+  return success();
+}
+
+static LogicalResult verifyRelocationSlots(GlobalOp global, int64_t size) {
+  int64_t firstFreeOffset = 0;
+  for (RelocationAttr relocation : global.getRelocationList()) {
+    int64_t offset = relocation.getOffset();
+    if (offset < 0 || offset > size - relocationSlotSize)
+      return global.emitOpError("relocation slot at offset ")
+             << offset << " does not fit in " << size << " bytes";
+    if (offset < firstFreeOffset)
+      return global.emitOpError("relocation at offset ")
+             << offset
+             << " overlaps or precedes the previous relocation; slots must be "
+                "listed by ascending offset";
+    firstFreeOffset = offset + relocationSlotSize;
+  }
+  return success();
+}
+
+static LogicalResult verifyGlobalDefinition(GlobalOp global) {
+  if (!global.getSize() || !global.getAlignment())
+    return global.emitOpError("definition requires 'size' and 'align'");
+  if (global.getSection() && global.getSection()->empty())
+    return global.emitOpError("section name must not be empty");
+  int64_t size = *global.getSize();
+
+  std::optional<StringRef> initializer = global.getInitializer();
+  if (initializer && static_cast<int64_t>(initializer->size()) != size)
+    return global.emitOpError("initializer has ")
+           << initializer->size() << " bytes but 'size' is " << size;
+  if (global.getRelocations() && !initializer)
+    return global.emitOpError("relocations require an initializer");
+  return verifyRelocationSlots(global, size);
+}
+
+LogicalResult GlobalOp::verify() {
+  if (getVisibility() == SymbolTable::Visibility::Nested)
+    return emitOpError("visibility must be public or private");
+  if (getWeak() && isPrivate() && !isDeclaration())
+    return emitOpError("private (local) definition cannot have weak binding");
+  if (isAlias())
+    return verifyGlobalAlias(*this);
+  return isDeclaration() ? verifyGlobalDeclaration(*this)
+                         : verifyGlobalDefinition(*this);
+}
+
+static LogicalResult verifyRelocationTarget(GlobalOp global,
+                                            RelocationAttr relocation,
+                                            Operation *symbol) {
+  switch (relocation.getKind()) {
+  case RelocationKind::Data:
+    if (!isDataSymbol(symbol))
+      return global.emitOpError("data relocation target ")
+             << relocation.getSymbol() << " does not reference a wami.global";
+    return verifyAddendFitsInI32(global, relocation.getAddend());
+  case RelocationKind::Function:
+    if (!isFunctionSymbol(symbol))
+      return global.emitOpError("function relocation target ")
+             << relocation.getSymbol() << " does not reference a function";
+    if (relocation.getAddend() != 0)
+      return global.emitOpError("function relocation must have addend 0");
+    return success();
+  }
+  llvm_unreachable("unknown relocation kind");
+}
+
+static LogicalResult verifyAliasTarget(GlobalOp alias,
+                                       SymbolTableCollection &symbolTable) {
+  auto target = symbolTable.lookupNearestSymbolFrom<GlobalOp>(
+      alias, alias.getAliaseeAttr());
+  if (!target || target.isDeclaration() || target.isAlias())
+    return alias.emitOpError("alias target ")
+           << alias.getAliaseeAttr()
+           << " does not reference the definition of a wami.global";
+  return success();
+}
+
+LogicalResult GlobalOp::verifySymbolUses(SymbolTableCollection &symbolTable) {
+  if (isAlias())
+    return verifyAliasTarget(*this, symbolTable);
+  for (RelocationAttr relocation : getRelocationList()) {
+    Operation *symbol = symbolTable.lookupNearestSymbolFrom(
+        getOperation(), relocation.getSymbol());
+    if (failed(verifyRelocationTarget(*this, relocation, symbol)))
+      return failure();
+  }
+  return success();
+}
+
+LogicalResult FuncAliasOp::verify() {
+  if (getLocal() && getWeak())
+    return emitOpError("cannot be both local and weak");
+  return success();
+}
+
+/// The target may still be a func.func while wami-convert-func runs; its type
+/// is then not yet comparable with the converted type of the alias.
+LogicalResult
+FuncAliasOp::verifySymbolUses(SymbolTableCollection &symbolTable) {
+  Operation *target =
+      symbolTable.lookupNearestSymbolFrom(getOperation(), getAliaseeAttr());
+  if (auto function = dyn_cast_if_present<func::FuncOp>(target))
+    if (!function.isDeclaration())
+      return success();
+  auto function = dyn_cast_if_present<wasmssa::FuncOp>(target);
+  if (!function)
+    return emitOpError("alias target ")
+           << getAliaseeAttr() << " does not reference a function definition";
+  if (function.getFunctionType() != getFunctionType())
+    return emitOpError("has type ")
+           << getFunctionType() << " but its target " << getAliaseeAttr()
+           << " has type " << function.getFunctionType();
+  return success();
+}
+
+static void parseOptionalFlag(OpAsmParser &parser, StringRef keyword,
+                              UnitAttr &flag) {
+  if (succeeded(parser.parseOptionalKeyword(keyword)))
+    flag = parser.getBuilder().getUnitAttr();
+}
+
+static ParseResult parseGlobalHeader(OpAsmParser &parser,
+                                     StringAttr &visibility, UnitAttr &weak,
+                                     UnitAttr &constant, UnitAttr &retain,
+                                     StringAttr &symName) {
+  StringRef visibilityKeyword;
+  if (succeeded(parser.parseOptionalKeyword(&visibilityKeyword,
+                                            {"public", "private"})))
+    visibility = parser.getBuilder().getStringAttr(visibilityKeyword);
+  parseOptionalFlag(parser, "weak", weak);
+  parseOptionalFlag(parser, "constant", constant);
+  parseOptionalFlag(parser, "retain", retain);
+  return parser.parseSymbolName(symName);
+}
+
+static void printGlobalHeader(OpAsmPrinter &printer, Operation *,
+                              StringAttr visibility, UnitAttr weak,
+                              UnitAttr constant, UnitAttr retain,
+                              StringAttr symName) {
+  if (visibility)
+    printer << visibility.getValue() << ' ';
+  if (weak)
+    printer << "weak ";
+  if (constant)
+    printer << "constant ";
+  if (retain)
+    printer << "retain ";
+  printer.printSymbolName(symName.getValue());
+}
+
+// Included last: the generated parser and printer of wami.global call the
+// static helpers above.
+#define GET_OP_CLASSES
+#include "WAMI/WAMIOps.cpp.inc"

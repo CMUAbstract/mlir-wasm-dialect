@@ -9,28 +9,9 @@
 #ifndef WAMI_OPS
 #define WAMI_OPS
 
-include "WAMI/WAMITypes.td"
-include "WAMI/WAMIAttrs.td"
-include "mlir/IR/OpBase.td"
-include "mlir/IR/SymbolInterfaces.td"
-include "mlir/Interfaces/SideEffectInterfaces.td"
-
-class WAMI_Op<string mnemonic, list<Trait> traits = []>
-    : Op<WAMI_Dialect, mnemonic, traits>;
-
-// Module-level symbol ops in this dialect carry no `sym_visibility` attribute:
-// they are always public. Upstream's Symbol interface no longer provides
-// default name/visibility accessors, so ops supply these alongside the
-// SymbolName trait.
-defvar PublicSymbolDecls = [{
-    ::mlir::SymbolTable::Visibility getVisibility() {
-      return ::mlir::SymbolTable::Visibility::Public;
-    }
-    void setVisibility(::mlir::SymbolTable::Visibility visibility) {
-      if (visibility != ::mlir::SymbolTable::Visibility::Public)
-        emitOpError("only supports public symbol visibility");
-    }
-}];
+include "WAMI/WAMIOpBase.td"
+include "WAMI/WAMIMemoryOps.td"
+include "WAMI/WAMISymbolOps.td"
 
 def WAMI_SelectOp : WAMI_Op<"select", [
     AllTypesMatch<["true_value", "false_value", "result"]>,
@@ -53,82 +34,56 @@ def WAMI_SelectOp : WAMI_Op<"select", [
   let assemblyFormat = "$condition `,` $true_value `,` $false_value attr-dict `:` type($result)";
 }
 
-def WAMI_NumericType : AnyTypeOf<[I32, I64, F32, F64]>;
+def WAMI_CallArgumentType
+    : AnyTypeOf<[I32, I64, F32, F64, I128, F128], "call argument type">;
 
-def WAMI_NarrowMemoryTypeAttr : TypeAttrOf<AnyTypeOf<[I8, I16]>>;
-
-class NarrowAccessIsI32<string value>
-    : PredOpTrait<"narrow memory accesses transfer an i32",
-                  Or<[CPred<"!$_op.getAttr(\"memory_type\")">,
-                      TypeIsPred<value, I32>]>>;
-
-def WAMI_LoadOp : WAMI_Op<"load", [MemoryEffects<[MemRead]>,
-                                   NarrowAccessIsI32<"result">]> {
-  let summary = "Load value from linear memory";
+def WAMI_CallIndirectOp : WAMI_Op<"call_indirect"> {
+  let summary = "Call through a function pointer";
   let description = [{
-    Load a value from WebAssembly linear memory at the given address.
-    The address is a 32-bit integer (i32) representing a byte offset
-    into linear memory. With a `memory_type`, only an integer of that type is
-    read and zero-extended.
+    Calls the function whose pointer (see `wami.func_address`) is `callee`.
+    The function type written after the colon is the signature the call
+    assumes; calling a function of a different signature traps.
+
+    i128/f128 arguments are allowed until wide values are expanded to pairs of
+    i64; results are always i32, i64, f32 or f64.
+
+    The op has unknown side effects, like `func.call`.
 
     Example:
     ```mlir
-    %value = wami.load %addr : i32
-    %float = wami.load %addr : f32
-    %byte = wami.load %addr from i8 : i32
+    %sum = wami.call_indirect %callee(%a, %b) : (i32, i64) -> i32
+    wami.call_indirect %callee() : () -> ()
+    %lo, %hi = wami.call_indirect %callee(%x) : (f64) -> (i64, i64)
     ```
   }];
   let arguments = (ins
-    I32:$address,
-    OptionalAttr<WAMI_NarrowMemoryTypeAttr>:$memory_type
+    I32:$callee,
+    Variadic<WAMI_CallArgumentType>:$args
   );
-  let results = (outs WAMI_NumericType:$result);
-  let assemblyFormat = "$address (`from` $memory_type^)? attr-dict `:` type($result)";
+  let results = (outs Variadic<WAMI_NumericType>:$results);
+  let assemblyFormat = [{
+    $callee `(` $args `)` attr-dict `:` functional-type($args, results)
+  }];
+  let extraClassDeclaration = [{
+    ::mlir::FunctionType getCalleeType();
+  }];
 }
 
-def WAMI_StoreOp : WAMI_Op<"store", [NarrowAccessIsI32<"value">]> {
-  let summary = "Store value to linear memory";
+def WAMI_TrapOp : WAMI_Op<"trap"> {
+  let summary = "Abort execution";
   let description = [{
-    Store a value to WebAssembly linear memory at the given address.
-    The address is a 32-bit integer (i32) representing a byte offset
-    into linear memory. With a `memory_type`, only the low bits of the value
-    that fit that type are written.
+    Unconditionally traps (WebAssembly `unreachable`). The op is not a
+    terminator, so it can sit in the middle of a block; it is followed by
+    `ub.unreachable` where a terminator is needed. It declares no side-effect
+    traits on purpose: an op with unknown effects is never removed, hoisted or
+    merged.
 
     Example:
     ```mlir
-    wami.store %addr, %value : i32
-    wami.store %addr, %float : f32
-    wami.store %addr, %value to i8 : i32
+    wami.trap
     ```
   }];
-  let arguments = (ins
-    I32:$address,
-    WAMI_NumericType:$value,
-    OptionalAttr<WAMI_NarrowMemoryTypeAttr>:$memory_type
-  );
-  let assemblyFormat = "$address `,` $value (`to` $memory_type^)? attr-dict `:` type($value)";
-}
-
-def WAMI_DataOp : WAMI_Op<"data", [SymbolName, Symbol]> {
-  let summary = "Declare initialized data section";
-  let description = [{
-    Declares a data section with initial values at a specific offset
-    in linear memory. This corresponds to WebAssembly's data segment.
-    The optional base global holds the address of the section.
-
-    Example:
-    ```mlir
-    wami.data @arr_data = dense<[1, 2, 3, 4]> : tensor<4xi32> at 1024 base @arr_base
-    ```
-  }];
-  let arguments = (ins
-    SymbolNameAttr:$sym_name,
-    ElementsAttr:$value,
-    I32Attr:$offset,
-    OptionalAttr<FlatSymbolRefAttr>:$base_global
-  );
-  let assemblyFormat = "$sym_name `=` $value `at` $offset (`base` $base_global^)? attr-dict";
-  let extraClassDeclaration = PublicSymbolDecls;
+  let assemblyFormat = "attr-dict";
 }
 
 def WAMI_TruncSOp : WAMI_Op<"trunc_s", [Pure]> {

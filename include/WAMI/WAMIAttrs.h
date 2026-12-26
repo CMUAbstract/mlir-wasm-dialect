@@ -11,6 +11,9 @@
 
 #include "WAMI/WAMIDialect.h"
 #include "mlir/IR/Attributes.h"
+#include "mlir/IR/BuiltinAttributes.h"
+
+#include "WAMI/WAMIEnums.h.inc"
 
 #define GET_ATTRDEF_CLASSES
 #include "WAMI/WAMIAttrs.h.inc"
