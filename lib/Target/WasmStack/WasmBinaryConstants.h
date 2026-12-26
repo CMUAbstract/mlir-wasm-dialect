@@ -52,7 +52,7 @@ enum : uint8_t {
 
 enum : uint8_t { BlockTypeVoid = 0x40 };
 
-enum : uint8_t { FuncTypeTag = 0x60, ContTypeTag = 0x5D };
+enum : uint8_t { FuncTypeTag = 0x60, ContTypeTag = 0x5D, RecGroupTag = 0x4E };
 
 enum : uint8_t { TagAttributeException = 0x00 };
 
