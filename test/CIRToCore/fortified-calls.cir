@@ -1,0 +1,72 @@
+// RUN: wasm-opt %s --convert-cir-to-core | FileCheck %s
+
+// The C library has no fortified functions. A call whose check cannot fail
+// calls the plain function, and any other call stays as it is.
+
+!s8i = !cir.int<s, 8>
+!s32i = !cir.int<s, 32>
+!u32i = !cir.int<u, 32>
+!void = !cir.void
+
+module attributes {dlti.dl_spec = #dlti.dl_spec<!cir.ptr<!cir.void> = #cir.ptr_spec<size = 32, abi = 32, preferred = 32, index = 32>>} {
+
+// CHECK-DAG: func.func private @memcpy(i32, i32, i32) -> i32
+// CHECK-DAG: func.func private @sprintf(i32, i32, i32) -> i32
+cir.func private @__memcpy_chk(!cir.ptr<!void>, !cir.ptr<!void>, !u32i, !u32i) -> !cir.ptr<!void>
+cir.func private @__sprintf_chk(!cir.ptr<!s8i>, !s32i, !u32i, !cir.ptr<!s8i>, ...) -> !s32i
+
+// CHECK-LABEL: func.func @object_of_unknown_size(
+// CHECK-NOT:     _chk
+// CHECK:         call @memcpy({{%[^ ,]+}}, {{%[^ ,]+}}, {{%[^ ,]+}}) : (i32, i32, i32) -> i32
+cir.func @object_of_unknown_size(%d: !cir.ptr<!void>, %s: !cir.ptr<!void>, %n: !u32i) {
+  %size = cir.objsize max nullunknown %d : !cir.ptr<!void> -> !u32i
+  %0 = cir.call @__memcpy_chk(%d, %s, %n, %size) : (!cir.ptr<!void>, !cir.ptr<!void>, !u32i, !u32i) -> !cir.ptr<!void>
+  cir.return
+}
+
+// CHECK-LABEL: func.func @copy_that_fits(
+// CHECK:         call @memcpy(
+cir.func @copy_that_fits(%d: !cir.ptr<!void>, %s: !cir.ptr<!void>) {
+  %size = cir.const #cir.int<16> : !u32i
+  %n = cir.const #cir.int<16> : !u32i
+  %0 = cir.call @__memcpy_chk(%d, %s, %n, %size) : (!cir.ptr<!void>, !cir.ptr<!void>, !u32i, !u32i) -> !cir.ptr<!void>
+  cir.return
+}
+
+// CHECK-LABEL: func.func @copy_that_overflows(
+// CHECK:         call @__memcpy_chk(
+cir.func @copy_that_overflows(%d: !cir.ptr<!void>, %s: !cir.ptr<!void>) {
+  %size = cir.const #cir.int<16> : !u32i
+  %n = cir.const #cir.int<17> : !u32i
+  %0 = cir.call @__memcpy_chk(%d, %s, %n, %size) : (!cir.ptr<!void>, !cir.ptr<!void>, !u32i, !u32i) -> !cir.ptr<!void>
+  cir.return
+}
+
+// CHECK-LABEL: func.func @copy_of_unknown_length(
+// CHECK:         call @__memcpy_chk(
+cir.func @copy_of_unknown_length(%d: !cir.ptr<!void>, %s: !cir.ptr<!void>, %n: !u32i) {
+  %size = cir.const #cir.int<16> : !u32i
+  %0 = cir.call @__memcpy_chk(%d, %s, %n, %size) : (!cir.ptr<!void>, !cir.ptr<!void>, !u32i, !u32i) -> !cir.ptr<!void>
+  cir.return
+}
+
+// CHECK-LABEL: func.func @variadic_arguments_are_kept(
+// CHECK:         [[BUFFER:%[^ ,]+]] = wami.alloca size 4
+// CHECK:         call @sprintf({{%[^ ,]+}}, {{%[^ ,]+}}, [[BUFFER]]) : (i32, i32, i32) -> i32
+cir.func @variadic_arguments_are_kept(%d: !cir.ptr<!s8i>, %f: !cir.ptr<!s8i>, %x: !s32i) {
+  %flag = cir.const #cir.int<0> : !s32i
+  %size = cir.const #cir.int<4294967295> : !u32i
+  %0 = cir.call @__sprintf_chk(%d, %flag, %size, %f, %x) : (!cir.ptr<!s8i>, !s32i, !u32i, !cir.ptr<!s8i>, !s32i) -> !s32i
+  cir.return
+}
+
+// CHECK-LABEL: func.func @flag_asks_for_more_checks(
+// CHECK:         call @__sprintf_chk(
+cir.func @flag_asks_for_more_checks(%d: !cir.ptr<!s8i>, %f: !cir.ptr<!s8i>, %x: !s32i) {
+  %flag = cir.const #cir.int<1> : !s32i
+  %size = cir.const #cir.int<4294967295> : !u32i
+  %0 = cir.call @__sprintf_chk(%d, %flag, %size, %f, %x) : (!cir.ptr<!s8i>, !s32i, !u32i, !cir.ptr<!s8i>, !s32i) -> !s32i
+  cir.return
+}
+
+}

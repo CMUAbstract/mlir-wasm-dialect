@@ -14,6 +14,7 @@
 #include "Diagnostics.h"
 #include "Finalization/ProgramEntry.h"
 #include "Finalization/StaticInitialization.h"
+#include "Preparation/FortifiedCalls.h"
 #include "Preparation/LabelAddresses.h"
 #include "Preparation/LanewiseOperations.h"
 #include "Preparation/LoopCarriedAggregates.h"
@@ -114,6 +115,7 @@ struct ConvertCIRToCore final : impl::ConvertCIRToCoreBase<ConvertCIRToCore> {
   void runOnOperation() override {
     ModuleOp module = getOperation();
     lowerLabelAddresses(module);
+    simplifyFortifiedCalls(module);
     legalizeOverflowChecks(module);
     eraseUnreachableBlocksOfFunctions(module);
 

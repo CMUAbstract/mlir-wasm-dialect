@@ -32,6 +32,7 @@ add_mlir_library(
   ConversionSupport/VectorLanes.cpp
   Finalization/ProgramEntry.cpp
   Finalization/StaticInitialization.cpp
+  Preparation/FortifiedCalls.cpp
   Preparation/LabelAddresses.cpp
   Preparation/LanewiseOperations.cpp
   Preparation/LoopCarriedAggregates.cpp
