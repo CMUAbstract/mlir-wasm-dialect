@@ -217,18 +217,18 @@ LogicalResult ConvertToWasmStack::convertModule(mlir::ModuleOp module) {
     wasmModule.getBody().emplaceBlock();
   builder.setInsertionPointToEnd(&wasmModule.getBody().front());
 
-  std::string memorySym;
+  wasmstack::MemoryOp memory;
   if (needsLinearMemory(imports, funcs, !dataSegments.empty())) {
-    memorySym = "__linear_memory";
+    std::string memorySym = "__linear_memory";
     for (unsigned suffix = 1;
          SymbolTable::lookupSymbolIn(module, StringAttr::get(ctx, memorySym));
          ++suffix)
       memorySym = ("__linear_memory_" + Twine(suffix)).str();
 
-    wasmstack::MemoryOp::create(builder, module.getLoc(),
-                                builder.getStringAttr(memorySym),
-                                builder.getI32IntegerAttr(1), IntegerAttr(),
-                                builder.getStringAttr("memory"));
+    memory = wasmstack::MemoryOp::create(
+        builder, module.getLoc(), builder.getStringAttr(memorySym),
+        builder.getI32IntegerAttr(1), IntegerAttr(),
+        builder.getStringAttr("memory"));
   }
 
   for (wasmssa::FuncImportOp importOp : imports) {
@@ -279,7 +279,7 @@ LogicalResult ConvertToWasmStack::convertModule(mlir::ModuleOp module) {
     if (failed(convertFunction(funcOp, builder)))
       return failure();
 
-  assert((dataSegments.empty() || !memorySym.empty()) &&
+  assert((dataSegments.empty() || memory) &&
          "data segments imply a linear memory");
   for (wami::DataOp dataOp : dataSegments) {
     auto denseData = dyn_cast<DenseElementsAttr>(dataOp.getValue());
@@ -295,11 +295,15 @@ LogicalResult ConvertToWasmStack::convertModule(mlir::ModuleOp module) {
                                        rawData.size());
       rawData = {};
     }
-    wasmstack::DataOp::create(
-        builder, dataOp.getLoc(), FlatSymbolRefAttr::get(ctx, memorySym),
+    auto segment = wasmstack::DataOp::create(
+        builder, dataOp.getLoc(), FlatSymbolRefAttr::get(memory),
         builder.getI32IntegerAttr(dataOp.getOffset()),
         builder.getStringAttr(StringRef(rawData.data(), rawData.size())), size,
         dataOp.getBaseGlobalAttr());
+    constexpr uint64_t pageSize = 65536;
+    uint64_t end = uint64_t(segment.getOffset()) + segment.getSizeInBytes();
+    memory.setMinPages(std::max<uint64_t>(memory.getMinPages(),
+                                          llvm::divideCeil(end, pageSize)));
     dataOp.erase();
   }
   return success();
