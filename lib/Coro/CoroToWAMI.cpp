@@ -345,9 +345,8 @@ static void lowerResumeSingleSlot(wasmssa::FuncCallOp callOp,
   replaceResumeResults(callOp, helperCall);
 }
 
-/// Stops after selecting the slot if `selectOnly` is set.
 static void lowerResumeMultiSlot(wasmssa::FuncCallOp callOp,
-                                 const KindRuntime &runtime, bool selectOnly) {
+                                 const KindRuntime &runtime) {
   OpBuilder b(callOp);
   Location loc = callOp.getLoc();
   ArrayRef<RuntimeSlot> slots = runtime.slots;
@@ -366,8 +365,6 @@ static void lowerResumeMultiSlot(wasmssa::FuncCallOp callOp,
     selectedCont = createSelect(b, loc, candidateCont, selectedCont, match);
     selectedState = createSelect(b, loc, candidateState, selectedState, match);
   }
-  if (selectOnly)
-    return;
 
   Value ready = createSlotStateConst(b, loc, SlotState::Ready);
   Value isReady =
@@ -430,11 +427,6 @@ private:
   llvm::MapVector<StringRef, KindRuntime> runtimeByKind;
   llvm::DenseMap<Operation *, unsigned> slotIndexBySpawn;
   int64_t nextHandleId = 1;
-  /// Once a call failed to lower, the module is going to be discarded: later
-  /// calls are still checked, but multi-slot resume and is_done lowering stop
-  /// midway. Where they stop determines the SSA names printed in the notes of
-  /// later diagnostics.
-  bool anyLoweringFailed = false;
 };
 } // namespace
 
@@ -600,7 +592,7 @@ LogicalResult CoroWAMILowering::lowerResume(wasmssa::FuncCallOp callOp,
   if (runtime->slots.size() == 1)
     lowerResumeSingleSlot(callOp, *runtime);
   else
-    lowerResumeMultiSlot(callOp, *runtime, /*selectOnly=*/anyLoweringFailed);
+    lowerResumeMultiSlot(callOp, *runtime);
   return success();
 }
 
@@ -673,8 +665,6 @@ LogicalResult CoroWAMILowering::lowerIsDone(wasmssa::FuncCallOp callOp,
     selectedState =
         createSelect(b, loc, loadSlotState(b, loc, slot), selectedState, match);
   }
-  if (anyLoweringFailed)
-    return success();
   Value ready = createSlotStateConst(b, loc, SlotState::Ready);
   Value isReady =
       wasmssa::EqOp::create(b, loc, b.getI32Type(), selectedState, ready);
@@ -685,6 +675,7 @@ LogicalResult CoroWAMILowering::lowerIsDone(wasmssa::FuncCallOp callOp,
 
 LogicalResult
 CoroWAMILowering::lowerIntrinsicCalls(ArrayRef<IntrinsicCall> calls) {
+  bool anyLoweringFailed = false;
   for (auto [callOp, intrinsic] : calls) {
     LogicalResult result = success();
     switch (intrinsic.op) {
