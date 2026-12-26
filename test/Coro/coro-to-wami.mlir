@@ -36,6 +36,13 @@ module {
 // CHECK: wami.tag @coro_tag_generator : (i32) -> i32
 // CHECK-LABEL: wasmssa.func @coro.rt.resume.generator
 // CHECK: wami.resume %{{.*}}(%{{.*}}) @coro_ct_generator_b0 [#wami.on_label<tag = @coro_tag_generator, level = 0>]
+// CHECK-LABEL: wasmssa.func @coro.rt.cont.generator
+// CHECK: %[[MATCHES:.*]] = wasmssa.eq
+// CHECK-NEXT: wasmssa.if %[[MATCHES]] : {
+// CHECK-NEXT: %[[SLOT_CONT:.*]] = wasmssa.global_get @coro_slot_1_cont
+// CHECK-NEXT: wasmssa.return %[[SLOT_CONT]]
+// CHECK: %[[NULL:.*]] = wami.ref.null
+// CHECK-NEXT: wasmssa.return %[[NULL]]
 // CHECK-NOT: wasmssa.import_func "coro.{{.*}}generator"
 // CHECK: wasmssa.import_func "coro.log"
 // CHECK-NOT: wasmssa.import_func
@@ -43,15 +50,8 @@ module {
 // CHECK: wami.ref.func @coro.impl.generator
 // CHECK: wami.cont.new
 // CHECK: wasmssa.global_set @coro_slot_1_cont
-// CHECK: %[[MATCHES:.*]] = wasmssa.eq
-// CHECK-NEXT: wasmssa.if %[[MATCHES]] : {
-// CHECK-NEXT: %[[CONT:.*]] = wasmssa.global_get @coro_slot_1_cont
-// CHECK-NEXT: wasmssa.block_return %[[CONT]]
-// CHECK-NEXT: } else {
-// CHECK-NEXT: %[[NULL:.*]] = wami.ref.null
-// CHECK-NEXT: wasmssa.block_return %[[NULL]]
-// CHECK: ^bb1(%[[RESUMED:.*]]: !wami.cont<@coro_ct_generator_b0, true>):
-// CHECK-NEXT: wasmssa.call @coro.rt.resume.generator(%[[RESUMED]],
+// CHECK: %[[CONT:.*]] = wasmssa.call @coro.rt.cont.generator
+// CHECK-NEXT: wasmssa.call @coro.rt.resume.generator(%[[CONT]],
 // CHECK: wasmssa.call @coro.rt.resume.generator
 // CHECK-NOT: wasmssa.call @coro.spawn.generator
 // CHECK-NOT: wasmssa.call @coro.resume.generator
