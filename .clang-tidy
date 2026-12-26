@@ -12,7 +12,7 @@ Checks: >
   readability-container-size-empty,
 
 # Limit analysis to project headers only (exclude LLVM/MLIR headers)
-HeaderFilterRegex: '(include/(WAMI|wasmstack|Coro|Target)/)'
+HeaderFilterRegex: '(include/(WAMI|wasmstack|Coro|Target|Transforms)/)'
 
 CheckOptions:
   - key: readability-identifier-naming.ClassCase
