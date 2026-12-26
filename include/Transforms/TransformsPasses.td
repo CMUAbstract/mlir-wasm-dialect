@@ -320,6 +320,38 @@ def ExpandF128 : Pass<"expand-f128", "ModuleOp"> {
   ];
 }
 
+def LowerSetjmp : Pass<"lower-setjmp", "ModuleOp"> {
+  let summary = "Lower setjmp and longjmp to WebAssembly exception handling";
+  let description = [{
+    Lowers calls of the C library functions setjmp and longjmp to the ABI
+    clang uses for them on WebAssembly (`-mllvm -wasm-enable-sjlj`): longjmp
+    becomes __wasm_longjmp, which throws an exception with the tag
+    __c_longjmp, and setjmp records a label and the address of a stack slot
+    with __wasm_setjmp. The program must be linked with wasi-libc's libsetjmp
+    and can exchange jmp_bufs with code compiled by clang. Functions of the
+    same name that the module defines itself are left alone.
+
+    A function that calls setjmp is split. `@f.setjmp` receives the original
+    blocks and can be entered at the return of any of its setjmp calls. `@f`
+    calls it in a wami.try region. When it catches a longjmp to a jmp_buf
+    filled by this invocation, it calls `@f.setjmp` again to continue after
+    the setjmp call; any other longjmp is thrown again.
+
+    All stack slots of the function, and the SSA values that are live across
+    a setjmp call, live in the frame of `@f`. Every C variable therefore has
+    the value it had when longjmp was called.
+
+    Operates on unstructured control flow: run before lift-cf-to-scf.
+  }];
+  let dependentDialects = [
+    "arith::ArithDialect",
+    "cf::ControlFlowDialect",
+    "func::FuncDialect",
+    "ub::UBDialect",
+    "wami::WAMIDialect"
+  ];
+}
+
 def EraseUnreachableBlocks : Pass<"erase-unreachable-blocks"> {
   let summary = "Erase blocks that are unreachable from their region's entry";
   let description = [{
