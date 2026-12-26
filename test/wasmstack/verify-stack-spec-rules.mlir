@@ -54,3 +54,21 @@ wasmstack.module @shadowed_label {
     }
   }
 }
+
+// -----
+
+wasmstack.module @call_indirect_stack_effect {
+  wasmstack.func @valid : () -> i64 {
+    wasmstack.f32.const 1.0
+    wasmstack.i32.const 0
+    wasmstack.call_indirect @t : (f32) -> i64
+    wasmstack.return
+  }
+
+  wasmstack.func @missing_argument : () -> i64 {
+    wasmstack.i32.const 0
+    // expected-error @+1 {{stack underflow: expected 'f32'}}
+    wasmstack.call_indirect @t : (f32) -> i64
+    wasmstack.return
+  }
+}

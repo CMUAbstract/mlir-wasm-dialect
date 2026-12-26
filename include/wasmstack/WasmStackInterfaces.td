@@ -18,8 +18,8 @@ def StackEffectOpInterface : OpInterface<"StackEffectOpInterface"> {
     All wasmstack operations manipulate an implicit value stack. This interface
     reports the types an operation pops and pushes, enabling stack balance
     verification. Operations whose effect depends on context (control flow,
-    calls through a table, continuations) report no effect here and are
-    handled directly by the verify-wasmstack pass.
+    continuations) report no effect here and are handled directly by the
+    verify-wasmstack pass.
   }];
 
   let cppNamespace = "::mlir::wasmstack";

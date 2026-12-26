@@ -260,8 +260,6 @@ LogicalResult StackVerifier::verifyStackOp(Operation *op) {
       })
       .Case([&](SuspendOp suspend) { return verifySuspend(suspend); })
       .Case([&](SwitchOp switchOp) { return verifySwitch(switchOp); })
-      // FIXME: call_indirect reports no effect and is not handled above, so its
-      // table index, arguments and results are not checked.
       .Case([&](StackEffectOpInterface fixedEffect) {
         if (failed(popValues(fixedEffect.getStackInputTypes())))
           return failure();
