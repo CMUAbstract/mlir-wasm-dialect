@@ -159,7 +159,9 @@ private:
 
 LogicalResult ConvertToWasmStack::convertFunction(wasmssa::FuncOp funcOp,
                                                   OpBuilder &builder) {
-  assert(!funcOp.getBody().empty() && "declarations are not converted");
+  if (funcOp.getBody().empty())
+    return funcOp.emitError("wasmssa.func without a body cannot be converted; "
+                            "declare imports with wasmssa.import_func");
   StackificationPlan plan;
   if (failed(analyzeStackification(funcOp, plan)))
     return failure();
@@ -274,7 +276,7 @@ LogicalResult ConvertToWasmStack::convertModule(mlir::ModuleOp module) {
   }
 
   for (wasmssa::FuncOp funcOp : funcs)
-    if (!funcOp.getBody().empty() && failed(convertFunction(funcOp, builder)))
+    if (failed(convertFunction(funcOp, builder)))
       return failure();
 
   assert((dataSegments.empty() || !memorySym.empty()) &&

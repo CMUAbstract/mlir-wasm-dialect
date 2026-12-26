@@ -46,3 +46,8 @@ wasmssa.func @foreign_terminator() {
   // expected-error @+1 {{unhandled terminator in stackification emitter}}
   llvm.unreachable
 }
+
+// -----
+
+// expected-error @+1 {{wasmssa.func without a body cannot be converted; declare imports with wasmssa.import_func}}
+wasmssa.func @declaration(%p: !wasmssa<local ref to i32>) -> i32
