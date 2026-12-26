@@ -23,12 +23,13 @@ def StrengthReduce : Pass<"strength-reduce", "ModuleOp"> {
 
     1. Bounds-based (preferred): Folds the multiply factor into the loop bounds,
        replacing lb/ub/step with lb*K/ub*K/step*K. Requires all candidates to
-       share the same factor and the IV to have no surviving uses.
+       share the same positive constant factor and the IV to have no surviving
+       uses.
 
     2. Accumulator-based (fallback): Converts each multiply into a loop-carried
        accumulator that increments by K*step each iteration. Handles multiple
-       different factors in the same loop and cases where the IV is still alive.
-       Only applies when the transformation does not increase register pressure.
+       different factors in the same loop, factors only known at run time and
+       cases where the IV is still alive.
   }];
   let dependentDialects = [
     "arith::ArithDialect",

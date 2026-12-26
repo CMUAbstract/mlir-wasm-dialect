@@ -79,18 +79,18 @@ func.func @nonunit_step(%n: index) {
 }
 
 //===----------------------------------------------------------------------===//
-// Test 4: Nested loops (inner-first processing)
+// Test 4: Nested loops. The outer IV starts at 0, so it cannot scale the inner
+// step and is accumulated instead.
 //===----------------------------------------------------------------------===//
 
 // CHECK-LABEL: func.func @nested_loops
 // CHECK:         scf.for %{{.*}} = %{{.*}} to %{{.*}} step %{{.*}} {
 // CHECK:           %[[CAST_I:.*]] = arith.index_cast %{{.*}} : index to i32
-// CHECK:           %[[K_IDX:.*]] = arith.index_cast %[[CAST_I]] : i32 to index
-// CHECK:           %[[INNER_UB:.*]] = arith.muli %{{.*}}, %[[K_IDX]] : index
-// CHECK:           scf.for %[[J:.*]] = %{{.*}} to %[[INNER_UB]] step %[[K_IDX]] {
+// CHECK:           scf.for {{.*}} iter_args(%[[ACC:.*]] = %{{.*}}) -> (i32) {
 // CHECK-NOT:         arith.muli
-// CHECK:             %[[CAST_J:.*]] = arith.index_cast %[[J]] : index to i32
-// CHECK:             call @use_i32(%[[CAST_J]])
+// CHECK:             call @use_i32(%[[ACC]])
+// CHECK:             %[[NEXT:.*]] = arith.addi %[[ACC]], %[[CAST_I]] : i32
+// CHECK:             scf.yield %[[NEXT]]
 // CHECK:           }
 // CHECK:         }
 func.func @nested_loops(%n: index) {
@@ -1004,6 +1004,27 @@ func.func @standalone_offset_absorption(%n: index, %base: index) {
   scf.for %i = %c0 to %n step %c1 {
     %addr = arith.addi %i, %base : index
     func.call @use_index(%addr) : (index) -> ()
+  }
+  return
+}
+
+//===----------------------------------------------------------------------===//
+// Test 39: A non-positive factor must not scale the step
+//===----------------------------------------------------------------------===//
+
+// CHECK-LABEL: func.func @negative_factor
+// CHECK-SAME:    (%[[N:.*]]: index)
+// CHECK-DAG:     %[[C0:.*]] = arith.constant 0 : index
+// CHECK-DAG:     %[[C1:.*]] = arith.constant 1 : index
+// CHECK:         scf.for %{{.*}} = %[[C0]] to %[[N]] step %[[C1]] iter_args
+func.func @negative_factor(%n: index) {
+  %c0 = arith.constant 0 : index
+  %c1 = arith.constant 1 : index
+  %factor = arith.constant -4 : i32
+  scf.for %i = %c0 to %n step %c1 {
+    %cast = arith.index_cast %i : index to i32
+    %mul = arith.muli %cast, %factor : i32
+    func.call @use_i32(%mul) : (i32) -> ()
   }
   return
 }

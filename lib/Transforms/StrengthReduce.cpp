@@ -303,12 +303,23 @@ static SmallVector<Candidate> collectIVScalingCandidates(scf::ForOp forOp) {
 
 /// Try bounds-based reduction: fold the multiply factor into the loop
 /// bounds, eliminating per-iteration multiplies without new iter_args.
-/// Requires all candidates to share the same factor and the IV to be dead.
+/// Requires all candidates to share the same factor, which must be a positive
+/// constant, and the IV to be dead.
 static bool tryBoundsBasedReduction(IRRewriter &rewriter, scf::ForOp forOp,
                                     ArrayRef<Candidate> candidates) {
   const Candidate &first = candidates.front();
-  if (first.isShift() && first.shiftAmount < 0)
-    return false;
+  // The scaled step must stay positive as an index, which has 32 bits in
+  // WebAssembly.
+  if (first.isShift()) {
+    if (first.shiftAmount < 0 || first.shiftAmount >= 31)
+      return false;
+  } else {
+    IntegerAttr factor = getArithConstantIntegerAttr(
+        stripCasts(first.factor, /*throughIntegerExtensions=*/false));
+    if (!factor || !factor.getValue().isStrictlyPositive() ||
+        !factor.getValue().isIntN(31))
+      return false;
+  }
   if (!llvm::all_of(candidates, [&](const Candidate &c) {
         return c.factor == first.factor && c.shiftAmount == first.shiftAmount;
       }))
