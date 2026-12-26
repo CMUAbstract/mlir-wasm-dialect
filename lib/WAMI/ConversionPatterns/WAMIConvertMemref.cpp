@@ -194,10 +194,16 @@ struct GlobalOpLowering : public OpConversionPattern<memref::GlobalOp> {
       initialValue = cast<ElementsAttr>(rewriter.getZeroAttr(
           memref::getTensorTypeFromMemRefType(op.getType())));
     auto denseIndices = dyn_cast<DenseIntElementsAttr>(initialValue);
-    if (denseIndices && op.getType().getElementType().isIndex())
+    if (denseIndices && op.getType().getElementType().isIndex()) {
+      if (!llvm::all_of(
+              denseIndices.getValues<APInt>(),
+              [](const APInt &index) { return index.isSignedIntN(32); }))
+        return rewriter.notifyMatchFailure(
+            op, "index constant exceeds 32-bit range");
       initialValue = denseIndices.mapValues(
           rewriter.getI32Type(),
           [](const APInt &index) { return index.trunc(32); });
+    }
     DataOp::create(rewriter, loc, rewriter.getStringAttr(symName + "_data"),
                    initialValue, baseAddress,
                    FlatSymbolRefAttr::get(getContext(), baseGlobal));
