@@ -202,8 +202,8 @@ static FailureOr<FlatSymbolRefAttr> ensureWamiTag(ModuleOp module,
   if (failed(existing))
     return failure();
   if (!*existing)
-    wami::TagOp::create(moduleBuilder, module.getLoc(), symName, tagType,
-                        /*export_name=*/nullptr);
+    wami::TagOp::create(moduleBuilder, module.getLoc(), symName,
+                        /*external=*/false, tagType, /*export_name=*/nullptr);
   else if (existing->getType() != tagType)
     return module.emitError("symbol @")
            << symName << " has mismatched wami.tag signature";

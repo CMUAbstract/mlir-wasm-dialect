@@ -111,6 +111,7 @@ private:
   void emitGlobalSet(wasmssa::GlobalSetOp globalSetOp);
   void emitCall(wasmssa::FuncCallOp callOp);
   void emitCallIndirect(wami::CallIndirectOp callOp);
+  void emitTry(wami::TryOp tryOp);
 
   void emitRefFunc(wami::RefFuncOp refFuncOp);
   void emitRefNull(wami::RefNullOp refNullOp);
@@ -429,6 +430,7 @@ void WasmStackEmitter::emitOperation(Operation *op) {
       .Case([&](wasmssa::GlobalSetOp setOp) { emitGlobalSet(setOp); })
       .Case([&](wasmssa::FuncCallOp callOp) { emitCall(callOp); })
       .Case([&](wami::CallIndirectOp callOp) { emitCallIndirect(callOp); })
+      .Case([&](wami::TryOp tryOp) { emitTry(tryOp); })
       .Case([&](UnrealizedConversionCastOp castOp) {
         emitUnrealizedCast(castOp);
       })
@@ -581,6 +583,11 @@ Block *WasmStackEmitter::emitTerminatorAndGetNext(Operation *terminator) {
       return nullptr;
     BrIfOp::create(builder, loc, builder.getAttr<FlatSymbolRefAttr>(label));
     return branchIfOp.getElseSuccessor();
+  }
+
+  if (auto yieldOp = dyn_cast<wami::TryYieldOp>(terminator)) {
+    emitOperands(yieldOp.getValues());
+    return nullptr;
   }
 
   if (auto blockReturnOp = dyn_cast<wasmssa::BlockReturnOp>(terminator)) {
@@ -771,6 +778,22 @@ void WasmStackEmitter::emitCallIndirect(wami::CallIndirectOp callOp) {
       builder.getAttr<FlatSymbolRefAttr>(runtime::indirectFunctionTableSymbol),
       TypeAttr::get(callOp.getCalleeType()));
   materializeResultsTopOfStackFirst(loc, callOp->getResults());
+}
+
+void WasmStackEmitter::emitTry(wami::TryOp tryOp) {
+  Location loc = tryOp.getLoc();
+  auto wasmTry = TryOp::create(
+      builder, loc, builder.getStringAttr(generateLabel("try")),
+      builder.getTypeArrayAttr(llvm::to_vector(tryOp.getResultTypes())),
+      tryOp.getTagAttr());
+
+  // wami.try is not a level that WasmSSA branches can name, so it has no entry
+  // on the label stack.
+  emitNestedRegion(tryOp.getBody(), wasmTry.getBody());
+  if (!hasFailed)
+    emitNestedRegion(tryOp.getHandler(), wasmTry.getHandler());
+  if (!hasFailed)
+    materializeResultsTopOfStackFirst(loc, tryOp->getResults());
 }
 
 void WasmStackEmitter::emitRefFunc(wami::RefFuncOp refFuncOp) {

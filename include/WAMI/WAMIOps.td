@@ -150,14 +150,72 @@ def WAMI_TypeContOp : WAMI_Op<"type.cont", [SymbolName, Symbol]> {
 }
 
 def WAMI_TagOp : WAMI_Op<"tag", [SymbolName, Symbol]> {
-  let summary = "Declare a suspension tag";
+  let summary = "Declare an exception or suspension tag";
+  let description = [{
+    Declares a tag whose inputs are the payload of an exception or suspension.
+    An `external` tag is defined by another object and imported from module
+    `env` under its own name.
+
+    ```mlir
+    wami.tag @yield : (i32) -> (i32)
+    wami.tag @__c_longjmp external : (i32) -> ()
+    ```
+  }];
   let arguments = (ins
     SymbolNameAttr:$sym_name,
+    UnitAttr:$external,
     TypeAttrOf<FunctionType>:$type,
     OptionalAttr<StrAttr>:$export_name
   );
-  let assemblyFormat = "$sym_name `:` $type (`export` $export_name^)? attr-dict";
+  let assemblyFormat = [{
+    $sym_name (`external` $external^)? `:` $type (`export` $export_name^)?
+    attr-dict
+  }];
+  let hasVerifier = 1;
   let extraClassDeclaration = PublicSymbolDecls;
+}
+
+def WAMI_TryOp : WAMI_Op<"try", [
+    RecursiveMemoryEffects,
+    DeclareOpInterfaceMethods<SymbolUserOpInterface>
+]> {
+  let summary = "Run code and catch the exceptions of one tag";
+  let description = [{
+    Runs `body` and yields its results. If an exception with the given tag
+    leaves `body`, runs `handler` instead: its arguments are the payload of
+    the exception, and the operation yields the results of the handler.
+    Exceptions with other tags propagate.
+
+    Lowered to the legacy `try`/`catch` instructions. They are what clang
+    emits for the libraries such a program is linked with, and engines reject
+    a module that also contains their successor `try_table`.
+
+    Example:
+    ```mlir
+    %result, %failed = wami.try -> i32, i32 {
+      %value = func.call @work() : () -> i32
+      wami.try.yield %value, %false : i32, i32
+    } catch @failure {
+    ^bb0(%code: i32):
+      wami.try.yield %code, %true : i32, i32
+    }
+    ```
+  }];
+  let arguments = (ins FlatSymbolRefAttr:$tag);
+  let results = (outs Variadic<WAMI_NumericType>:$results);
+  let regions = (region MinSizedRegion<1>:$body, MinSizedRegion<1>:$handler);
+  let assemblyFormat = [{
+    (`->` type($results)^)? $body `catch` $tag $handler attr-dict
+  }];
+}
+
+def WAMI_TryYieldOp : WAMI_Op<"try.yield", [
+    Pure, Terminator, ParentOneOf<["TryOp"]>
+]> {
+  let summary = "Yield values from a region of wami.try";
+  let arguments = (ins Variadic<WAMI_NumericType>:$values);
+  let assemblyFormat = "($values^ `:` type($values))? attr-dict";
+  let hasVerifier = 1;
 }
 
 def WAMI_RefFuncOp : WAMI_Op<"ref.func", [Pure]> {

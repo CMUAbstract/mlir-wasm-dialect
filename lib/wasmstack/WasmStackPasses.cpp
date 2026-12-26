@@ -361,6 +361,12 @@ LogicalResult ConvertToWasmStack::convertModule(mlir::ModuleOp module) {
     importOp.erase();
   }
 
+  for (wami::TagOp tag : tags)
+    if (tag.getExternal())
+      wasmstack::TagImportOp::create(builder, tag.getLoc(), tag.getSymName(),
+                                     runtime::importModule, tag.getSymName(),
+                                     tag.getType());
+
   if (failed(declareRuntimeImports(needs, module, builder)))
     return failure();
 
@@ -379,9 +385,10 @@ LogicalResult ConvertToWasmStack::convertModule(mlir::ModuleOp module) {
   }
 
   for (wami::TagOp tag : tags) {
-    wasmstack::TagOp::create(builder, tag.getLoc(), tag.getSymNameAttr(),
-                             TypeAttr::get(tag.getType()),
-                             tag.getExportNameAttr());
+    if (!tag.getExternal())
+      wasmstack::TagOp::create(builder, tag.getLoc(), tag.getSymNameAttr(),
+                               TypeAttr::get(tag.getType()),
+                               tag.getExportNameAttr());
     tag.erase();
   }
 

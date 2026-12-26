@@ -164,8 +164,8 @@ static bool mustMaterializeOnDemand(Operation *op, unsigned operandIdx,
 /// pushed last.
 static bool requiresLocalBackedOperands(Operation *op) {
   return isa<wasmssa::BlockOp, wasmssa::LoopOp, wasmssa::IfOp,
-             wasmssa::BlockReturnOp, wasmssa::BranchIfOp, wami::CallIndirectOp>(
-      op);
+             wasmssa::BlockReturnOp, wasmssa::BranchIfOp, wami::TryYieldOp,
+             wami::CallIndirectOp>(op);
 }
 
 namespace {
