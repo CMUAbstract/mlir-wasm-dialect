@@ -410,28 +410,23 @@ namespace {
 /// slots and per-kind WAMI stack-switching symbols.
 class CoroWAMILowering {
 public:
-  explicit CoroWAMILowering(ModuleOp module)
-      : module(module), moduleBuilder(module.getContext()) {
+  using IntrinsicCall = std::pair<wasmssa::FuncCallOp, CoroIntrinsicRef>;
+
+  CoroWAMILowering(ModuleOp module, llvm::StringMap<wasmssa::FuncOp> implFuncs)
+      : module(module), moduleBuilder(module.getContext()),
+        implFuncs(std::move(implFuncs)) {
     moduleBuilder.setInsertionPointToStart(module.getBody());
   }
 
+  LogicalResult allocateRuntimeSlots(ArrayRef<IntrinsicCall> calls);
+  LogicalResult materializeKindRuntimes();
+  /// Lowers every call, even after one failed, to report all errors.
+  LogicalResult lowerIntrinsicCalls(ArrayRef<IntrinsicCall> calls);
+
+private:
   LogicalResult allocateRuntimeSlot(wasmssa::FuncCallOp spawnOp,
                                     StringRef kind);
   LogicalResult materializeKindRuntime(StringRef kind, KindRuntime &runtime);
-  void lowerIntrinsicCall(wasmssa::FuncCallOp callOp,
-                          const CoroIntrinsicRef &intrinsic);
-
-  ModuleOp module;
-  OpBuilder moduleBuilder;
-  llvm::StringMap<wasmssa::FuncOp> implFuncs;
-  llvm::StringMap<KindRuntime> runtimeByKind;
-  /// Once a call failed to lower, the module is going to be discarded: later
-  /// calls are still checked, but multi-slot resume and is_done lowering stop
-  /// midway. Where they stop determines the SSA names printed in the notes of
-  /// later diagnostics.
-  bool anyLoweringFailed = false;
-
-private:
   KindRuntime *lookupKindRuntimeOrEmit(wasmssa::FuncCallOp callOp,
                                        StringRef kind);
   LogicalResult lowerSpawn(wasmssa::FuncCallOp callOp, StringRef kind);
@@ -440,10 +435,37 @@ private:
   LogicalResult lowerCancel(wasmssa::FuncCallOp callOp, StringRef kind);
   LogicalResult lowerIsDone(wasmssa::FuncCallOp callOp, StringRef kind);
 
+  ModuleOp module;
+  OpBuilder moduleBuilder;
+  llvm::StringMap<wasmssa::FuncOp> implFuncs;
+  llvm::StringMap<KindRuntime> runtimeByKind;
   llvm::DenseMap<Operation *, unsigned> slotIndexBySpawn;
   int64_t nextHandleId = 1;
+  /// Once a call failed to lower, the module is going to be discarded: later
+  /// calls are still checked, but multi-slot resume and is_done lowering stop
+  /// midway. Where they stop determines the SSA names printed in the notes of
+  /// later diagnostics.
+  bool anyLoweringFailed = false;
 };
 } // namespace
+
+LogicalResult
+CoroWAMILowering::allocateRuntimeSlots(ArrayRef<IntrinsicCall> calls) {
+  for (auto [callOp, intrinsic] : calls) {
+    if (intrinsic.op == CoroIntrinsicOp::Spawn &&
+        failed(allocateRuntimeSlot(callOp, intrinsic.kind)))
+      return failure();
+  }
+  return success();
+}
+
+LogicalResult CoroWAMILowering::materializeKindRuntimes() {
+  for (auto &[kind, runtime] : runtimeByKind) {
+    if (failed(materializeKindRuntime(kind, runtime)))
+      return failure();
+  }
+  return success();
+}
 
 LogicalResult CoroWAMILowering::allocateRuntimeSlot(wasmssa::FuncCallOp spawnOp,
                                                     StringRef kind) {
@@ -681,27 +703,30 @@ LogicalResult CoroWAMILowering::lowerIsDone(wasmssa::FuncCallOp callOp,
   return success();
 }
 
-void CoroWAMILowering::lowerIntrinsicCall(wasmssa::FuncCallOp callOp,
-                                          const CoroIntrinsicRef &intrinsic) {
-  LogicalResult result = success();
-  switch (intrinsic.op) {
-  case CoroIntrinsicOp::Spawn:
-    result = lowerSpawn(callOp, intrinsic.kind);
-    break;
-  case CoroIntrinsicOp::Resume:
-    result = lowerResume(callOp, intrinsic.kind);
-    break;
-  case CoroIntrinsicOp::Yield:
-    result = lowerYield(callOp, intrinsic.kind);
-    break;
-  case CoroIntrinsicOp::Cancel:
-    result = lowerCancel(callOp, intrinsic.kind);
-    break;
-  case CoroIntrinsicOp::IsDone:
-    result = lowerIsDone(callOp, intrinsic.kind);
-    break;
+LogicalResult
+CoroWAMILowering::lowerIntrinsicCalls(ArrayRef<IntrinsicCall> calls) {
+  for (auto [callOp, intrinsic] : calls) {
+    LogicalResult result = success();
+    switch (intrinsic.op) {
+    case CoroIntrinsicOp::Spawn:
+      result = lowerSpawn(callOp, intrinsic.kind);
+      break;
+    case CoroIntrinsicOp::Resume:
+      result = lowerResume(callOp, intrinsic.kind);
+      break;
+    case CoroIntrinsicOp::Yield:
+      result = lowerYield(callOp, intrinsic.kind);
+      break;
+    case CoroIntrinsicOp::Cancel:
+      result = lowerCancel(callOp, intrinsic.kind);
+      break;
+    case CoroIntrinsicOp::IsDone:
+      result = lowerIsDone(callOp, intrinsic.kind);
+      break;
+    }
+    anyLoweringFailed |= failed(result);
   }
-  anyLoweringFailed |= failed(result);
+  return failure(anyLoweringFailed);
 }
 
 static void eraseUnusedCoroImports(ModuleOp module) {
@@ -724,34 +749,24 @@ public:
 
   void runOnOperation() final {
     ModuleOp module = getOperation();
-    CoroWAMILowering lowering(module);
+    llvm::StringMap<wasmssa::FuncOp> implFuncs;
     for (wasmssa::FuncOp funcOp : module.getOps<wasmssa::FuncOp>()) {
       if (auto kind = getCoroImplKind(funcOp.getSymName()))
-        lowering.implFuncs[*kind] = funcOp;
+        implFuncs[*kind] = funcOp;
     }
-    if (lowering.implFuncs.empty())
+    if (implFuncs.empty())
       return;
 
-    SmallVector<std::pair<wasmssa::FuncCallOp, CoroIntrinsicRef>>
-        intrinsicCalls;
+    SmallVector<CoroWAMILowering::IntrinsicCall> intrinsicCalls;
     module.walk([&](wasmssa::FuncCallOp callOp) {
       if (auto intrinsic = getCalledCoroIntrinsic(callOp))
         intrinsicCalls.emplace_back(callOp, *intrinsic);
     });
 
-    for (auto [callOp, intrinsic] : intrinsicCalls) {
-      if (intrinsic.op == CoroIntrinsicOp::Spawn &&
-          failed(lowering.allocateRuntimeSlot(callOp, intrinsic.kind)))
-        return signalPassFailure();
-    }
-    for (auto &[kind, runtime] : lowering.runtimeByKind) {
-      if (failed(lowering.materializeKindRuntime(kind, runtime)))
-        return signalPassFailure();
-    }
-
-    for (auto [callOp, intrinsic] : intrinsicCalls)
-      lowering.lowerIntrinsicCall(callOp, intrinsic);
-    if (lowering.anyLoweringFailed)
+    CoroWAMILowering lowering(module, std::move(implFuncs));
+    if (failed(lowering.allocateRuntimeSlots(intrinsicCalls)) ||
+        failed(lowering.materializeKindRuntimes()) ||
+        failed(lowering.lowerIntrinsicCalls(intrinsicCalls)))
       return signalPassFailure();
 
     for (auto [callOp, intrinsic] : intrinsicCalls)
