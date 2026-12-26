@@ -16,6 +16,7 @@
 #include "Finalization/StaticInitialization.h"
 #include "Preparation/LabelAddresses.h"
 #include "Preparation/LanewiseOperations.h"
+#include "Preparation/LoopCarriedAggregates.h"
 #include "WAMI/WAMIDialect.h"
 
 #include "mlir/Dialect/Arith/IR/Arith.h"
@@ -118,6 +119,7 @@ struct ConvertCIRToCore final : impl::ConvertCIRToCoreBase<ConvertCIRToCore> {
     if (failed(requireWasm32Pointers(context, module)) ||
         failed(rejectFileScopeAssembly(module)))
       return signalPassFailure();
+    copyLoopCarriedAggregates(module, context.getLayout());
     if (failed(splitLanewiseOperations(context)))
       return signalPassFailure();
 
