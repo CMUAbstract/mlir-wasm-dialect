@@ -112,10 +112,10 @@ private:
   template <typename DstOp, typename SrcOp> void emitResumeLike(SrcOp srcOp);
   void emitBarrier(wami::BarrierOp barrierOp);
 
-  /// Pushes the arguments and then the continuation of a resume-like `op`.
+  /// Pushes the arguments and then the continuation of a resume or bind `op`.
   /// They are read from locals to enforce a deterministic stack order even
   /// when the producers were materialized earlier in a different order.
-  bool emitResumeOperandsFromLocals(Operation *op, Value cont, ValueRange args);
+  bool emitContOperandsFromLocals(Operation *op, Value cont, ValueRange args);
 
   /// Converts WAMI handler attributes, resolving exit levels to labels.
   /// Returns null on failure.
@@ -731,8 +731,8 @@ void WasmStackEmitter::emitContNew(wami::ContNewOp contNewOp) {
 
 void WasmStackEmitter::emitContBind(wami::ContBindOp contBindOp) {
   Location loc = contBindOp.getLoc();
-  if (!emitOperand(contBindOp.getCont()) ||
-      !emitOperands(contBindOp.getBoundArgs()))
+  if (!emitContOperandsFromLocals(contBindOp, contBindOp.getCont(),
+                                  contBindOp.getBoundArgs()))
     return;
   ContBindOp::create(builder, loc, contBindOp.getSrcContTypeAttr(),
                      contBindOp.getDstContTypeAttr());
@@ -747,8 +747,8 @@ void WasmStackEmitter::emitSuspend(wami::SuspendOp suspendOp) {
   materializeResultsTopOfStackFirst(loc, suspendOp->getResults());
 }
 
-bool WasmStackEmitter::emitResumeOperandsFromLocals(Operation *op, Value cont,
-                                                    ValueRange args) {
+bool WasmStackEmitter::emitContOperandsFromLocals(Operation *op, Value cont,
+                                                  ValueRange args) {
   auto emitFromLocal = [&](Value value, const char *role) {
     std::optional<unsigned> localIdx = allocator.getLocalIndex(value);
     if (!localIdx) {
@@ -797,7 +797,7 @@ ArrayAttr WasmStackEmitter::translateHandlers(Operation *op,
 template <typename DstOp, typename SrcOp>
 void WasmStackEmitter::emitResumeLike(SrcOp srcOp) {
   Location loc = srcOp.getLoc();
-  if (!emitResumeOperandsFromLocals(srcOp, srcOp.getCont(), srcOp.getArgs()))
+  if (!emitContOperandsFromLocals(srcOp, srcOp.getCont(), srcOp.getArgs()))
     return;
   ArrayAttr handlers = translateHandlers(srcOp, srcOp.getHandlers());
   if (!handlers)

@@ -420,8 +420,10 @@ LogicalResult StackVerifier::verifyContBind(ContBindOp op) {
         "source and destination continuation result types must match");
 
   unsigned boundCount = srcSig->getNumInputs() - dstSig->getNumInputs();
-  SmallVector<Type> expected = {nonNullContRef(op.getSrcContTypeAttr())};
-  llvm::append_range(expected, srcSig->getInputs().take_front(boundCount));
+  SmallVector<Type> expected =
+      llvm::to_vector(srcSig->getInputs().take_front(boundCount));
+  expected.push_back(
+      ContRefType::get(op.getContext(), op.getSrcContTypeAttr()));
   if (failed(popValues(expected)))
     return failure();
 

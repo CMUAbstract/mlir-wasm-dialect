@@ -59,11 +59,11 @@ wasmstack.module @spec_generator_extended_bind {
   // From: examples/generator-extended.wast
   // CHECK: wasmstack.cont.bind @ct1 -> @ct0
   wasmstack.func @bind_then_resume : () -> () {
+    wasmstack.i32.const 42
     wasmstack.ref.func @needs_arg
     wasmstack.cont.new @ct1
     wasmstack.i32.const 1201
     wasmstack.call @print_i32 : (i32) -> ()
-    wasmstack.i32.const 42
     wasmstack.cont.bind @ct1 -> @ct0
     wasmstack.i32.const 1202
     wasmstack.call @print_i32 : (i32) -> ()

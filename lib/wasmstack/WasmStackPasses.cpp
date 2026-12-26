@@ -44,10 +44,10 @@ static LogicalResult analyzeStackification(wasmssa::FuncOp funcOp,
       plan.requireLocal(arg);
   });
 
-  // The emitter pushes resume operands with local.get in a fixed order
+  // The emitter pushes these operands with local.get in a fixed order
   // (args..., cont), whatever order their producers were emitted in.
   funcOp.walk([&](Operation *op) {
-    if (isa<wami::ResumeOp, wami::ResumeThrowOp>(op))
+    if (isa<wami::ContBindOp, wami::ResumeOp, wami::ResumeThrowOp>(op))
       for (Value operand : op->getOperands())
         plan.requireLocal(operand);
   });
