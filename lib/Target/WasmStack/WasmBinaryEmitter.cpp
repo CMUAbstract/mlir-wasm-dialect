@@ -539,7 +539,7 @@ static void emitLinkingSection(BinaryWriter &output, IndexSpace &indexSpace,
   BinaryWriter section;
 
   // Linking metadata version
-  section.writeULEB128(wc::WasmMetadataVersion);
+  section.writeULEB128(wc::wasmMetadataVersion);
 
   // WASM_SYMBOL_TABLE subsection
   {
@@ -647,9 +647,9 @@ static void emitTargetFeaturesSection(BinaryWriter &output) {
 
   BinaryWriter section;
   section.writeULEB128(featureCount);
-  for (uint32_t i = 0; i < featureCount; ++i) {
+  for (const char *feature : features) {
     section.writeByte(0x2B); // '+' prefix = feature used
-    section.writeString(features[i]);
+    section.writeString(feature);
   }
   output.writeCustomSection("target_features", section);
 }
@@ -712,8 +712,8 @@ LogicalResult mlir::wasmstack::emitWasmBinary(Operation *op,
   };
 
   // Magic number and version
-  writer.writeBytes(wc::Magic, sizeof(wc::Magic));
-  writer.writeBytes(wc::Version, sizeof(wc::Version));
+  writer.writeBytes(wc::wasmMagic, sizeof(wc::wasmMagic));
+  writer.writeBytes(wc::wasmVersion, sizeof(wc::wasmVersion));
 
   // Emit sections in order.
   size_t beforeSize = writer.size();

@@ -1702,7 +1702,7 @@ ensureCoroLLVMRuntimeDecls(ModuleOp module, Operation *diagOp,
         moduleBuilder, diagOp->getLoc(), i32Ty,
         /*isConstant=*/false, LLVM::Linkage::Internal, heapGlobalSym,
         moduleBuilder.getI32IntegerAttr(70000), /*alignment=*/0,
-        /*addr_space=*/0);
+        /*addrSpace=*/0);
   } else if (heapGlobal.getGlobalType() != i32Ty || heapGlobal.getConstant()) {
     diagOp->emitError("existing @")
         << heapGlobalSym << " has incompatible type/constness";
@@ -1975,7 +1975,7 @@ public:
     //    lower yield calls to llvm.coro suspend/resume logic.
     for (CoroLLVMKindInfo *info : orderedKinds) {
       LLVM::LLVMFuncOp implFn = info->implFunc;
-      if (implFn.use_empty() == false) {
+      if (!implFn.use_empty()) {
         implFn.emitError("direct calls to @coro.impl.* are not supported in "
                          "coro-to-llvm; use coro intrinsics only");
         passFailed = true;

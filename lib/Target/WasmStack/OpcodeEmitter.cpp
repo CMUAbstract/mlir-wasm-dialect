@@ -43,41 +43,40 @@ bool OpcodeEmitter::emitBlockType(Operation *op, ArrayAttr paramTypes,
     // void block type
     writer.writeByte(wc::BlockTypeVoid);
     return true;
-  } else if (noParams && numResults == 1) {
+  }
+  if (noParams && numResults == 1) {
     // Single result type - encode as valtype byte
     Type resultType = cast<TypeAttr>(resultTypes[0]).getValue();
-    if (!writer.writeValType(resultType, &indexSpace))
-      return false;
-    return true;
-  } else {
-    // Multi-value: encode as type index (signed LEB128)
-    IndexSpace::FuncSig sig;
-    if (paramTypes) {
-      for (Attribute a : paramTypes)
-        sig.params.push_back(cast<TypeAttr>(a).getValue());
-    }
-    if (resultTypes) {
-      for (Attribute a : resultTypes)
-        sig.results.push_back(cast<TypeAttr>(a).getValue());
-    }
-    auto typeIdx = indexSpace.tryGetTypeIndex(sig);
-    if (!typeIdx) {
-      op->emitOpError("block signature type was not indexed for binary "
-                      "encoding");
-      return false;
-    }
-    if (tracker) {
-      // In relocatable mode, use fixed-width encoding with a type index
-      // relocation so wasm-ld can patch the index after merging type sections.
-      tracker->addCodeRelocation(
-          static_cast<uint8_t>(wc::RelocType::R_WASM_TYPE_INDEX_LEB),
-          sectionOffset + writer.offset(), *typeIdx);
-      writer.writeFixedSLEB128(static_cast<int32_t>(*typeIdx));
-    } else {
-      writer.writeSLEB128(static_cast<int32_t>(*typeIdx));
-    }
-    return true;
+    return writer.writeValType(resultType, &indexSpace);
   }
+
+  // Multi-value: encode as type index (signed LEB128)
+  IndexSpace::FuncSig sig;
+  if (paramTypes) {
+    for (Attribute a : paramTypes)
+      sig.params.push_back(cast<TypeAttr>(a).getValue());
+  }
+  if (resultTypes) {
+    for (Attribute a : resultTypes)
+      sig.results.push_back(cast<TypeAttr>(a).getValue());
+  }
+  auto typeIdx = indexSpace.tryGetTypeIndex(sig);
+  if (!typeIdx) {
+    op->emitOpError("block signature type was not indexed for binary "
+                    "encoding");
+    return false;
+  }
+  if (tracker) {
+    // In relocatable mode, use fixed-width encoding with a type index
+    // relocation so wasm-ld can patch the index after merging type sections.
+    tracker->addCodeRelocation(
+        static_cast<uint8_t>(wc::RelocType::R_WASM_TYPE_INDEX_LEB),
+        sectionOffset + writer.offset(), *typeIdx);
+    writer.writeFixedSLEB128(static_cast<int32_t>(*typeIdx));
+  } else {
+    writer.writeSLEB128(static_cast<int32_t>(*typeIdx));
+  }
+  return true;
 }
 
 //===----------------------------------------------------------------------===//

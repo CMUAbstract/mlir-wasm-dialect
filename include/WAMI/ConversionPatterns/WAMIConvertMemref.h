@@ -24,7 +24,7 @@
 
 namespace mlir {
 class ModuleOp;
-}
+} // namespace mlir
 
 namespace mlir::wami {
 

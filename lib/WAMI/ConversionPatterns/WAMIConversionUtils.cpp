@@ -59,7 +59,8 @@ LogicalResult normalizeToType(Value input, Type targetType, Location loc,
   auto dstFloat = dyn_cast<FloatType>(targetType);
   if (srcFloat && dstFloat) {
     if (srcFloat.isF32() && dstFloat.isF64()) {
-      result = arith::ExtFOp::create(rewriter, loc, targetType, input);
+      result = arith::ExtFOp::create(rewriter, loc, targetType, input,
+                                     arith::FastMathFlagsAttr());
       return success();
     }
     if (srcFloat.isF64() && dstFloat.isF32()) {
