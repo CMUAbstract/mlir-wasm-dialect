@@ -293,9 +293,10 @@ LogicalResult StackVerifier::verifyIf(IfOp op) {
     return failure();
 
   if (op.getElseBody().empty()) {
-    if (!results.empty() && !unreachableAtIfEntry)
+    // The implicit else passes the parameters through as results.
+    if (!llvm::equal(params, results, isSubtype))
       return op.emitError(
-          "if without else cannot produce results unless unreachable");
+          "if without else requires matching parameter and result types");
     return success();
   }
 

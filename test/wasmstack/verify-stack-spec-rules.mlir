@@ -72,3 +72,24 @@ wasmstack.module @call_indirect_stack_effect {
     wasmstack.return
   }
 }
+
+// -----
+
+wasmstack.module @if_without_else {
+  wasmstack.func @passes_parameter_through : () -> i32 {
+    wasmstack.i32.const 1
+    wasmstack.i32.const 0
+    wasmstack.if : ([i32]) -> [i32] then {
+      wasmstack.nop
+    }
+  }
+
+  wasmstack.func @drops_parameter : () -> () {
+    wasmstack.i32.const 1
+    wasmstack.i32.const 0
+    // expected-error @+1 {{if without else requires matching parameter and result types}}
+    wasmstack.if : ([i32]) -> [] then {
+      wasmstack.drop : i32
+    }
+  }
+}
