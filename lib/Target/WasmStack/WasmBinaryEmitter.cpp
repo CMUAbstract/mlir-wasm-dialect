@@ -400,7 +400,7 @@ static void emitLinkingSection(SectionSink &sink, const IndexSpace &indexSpace,
   }
   if (hasSyntheticTable) {
     symbolTable.writeByte(wc::SymtabKind::Table);
-    symbolTable.writeULEB128(0); // flags: defined, default visibility/binding
+    symbolTable.writeULEB128(wc::WASM_SYMBOL_BINDING_LOCAL);
     symbolTable.writeULEB128(wc::DefaultTableIndex);
     symbolTable.writeString("__wasmstack.table0");
   }
