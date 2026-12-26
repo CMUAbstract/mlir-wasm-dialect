@@ -25,8 +25,6 @@
 using namespace mlir;
 using namespace mlir::wami;
 
-namespace {
-
 static LogicalResult verifyTypeSequence(StringRef what, TypeRange actual,
                                         TypeRange expected, Operation *op) {
   if (actual.size() != expected.size()) {
@@ -35,9 +33,8 @@ static LogicalResult verifyTypeSequence(StringRef what, TypeRange actual,
            << actual.size();
   }
 
-  for (auto [idx, pair] : llvm::enumerate(llvm::zip(actual, expected))) {
-    Type actualType = std::get<0>(pair);
-    Type expectedType = std::get<1>(pair);
+  for (auto [idx, actualType, expectedType] :
+       llvm::enumerate(actual, expected)) {
     if (actualType != expectedType) {
       return op->emitError(what)
              << " type mismatch at index " << idx << ": expected "
@@ -48,28 +45,44 @@ static LogicalResult verifyTypeSequence(StringRef what, TypeRange actual,
   return success();
 }
 
+/// Resolves \p ref to a SymbolOpT and returns the function type it declares.
+/// The symbol op may not have been verified yet when its user is, so its
+/// attributes are checked here rather than read through generated accessors.
+template <typename SymbolOpT>
 static FailureOr<FunctionType>
-resolveTypeFuncSymbol(Operation *op, FlatSymbolRefAttr ref, StringRef context) {
-  auto typeFunc = SymbolTable::lookupNearestSymbolFrom<TypeFuncOp>(op, ref);
-  if (!typeFunc) {
-    op->emitError(context) << ": unknown wami.type.func symbol " << ref;
+resolveFunctionTypeSymbol(Operation *op, FlatSymbolRefAttr ref,
+                          StringRef context, StringRef symbolKind) {
+  StringRef symbolOpName = SymbolOpT::getOperationName();
+  auto symbolOp = SymbolTable::lookupNearestSymbolFrom<SymbolOpT>(op, ref);
+  if (!symbolOp) {
+    op->emitError(context) << ": unknown " << symbolOpName << " symbol " << ref;
     return failure();
   }
 
-  auto typeAttr = typeFunc->getAttrOfType<TypeAttr>("type");
+  auto typeAttr = symbolOp->template getAttrOfType<TypeAttr>("type");
   if (!typeAttr) {
-    op->emitError(context) << ": wami.type.func " << ref
+    op->emitError(context) << ": " << symbolOpName << " " << ref
                            << " missing 'type' attribute";
     return failure();
   }
 
   auto fnType = dyn_cast<FunctionType>(typeAttr.getValue());
   if (!fnType) {
-    op->emitError(context) << ": expected function type for " << ref;
+    op->emitError(context) << ": expected function type for " << symbolKind
+                           << ref;
     return failure();
   }
-
   return fnType;
+}
+
+static FailureOr<FunctionType>
+resolveTypeFuncSymbol(Operation *op, FlatSymbolRefAttr ref, StringRef context) {
+  return resolveFunctionTypeSymbol<TypeFuncOp>(op, ref, context, "");
+}
+
+static FailureOr<FunctionType>
+resolveTagSignature(Operation *op, FlatSymbolRefAttr ref, StringRef context) {
+  return resolveFunctionTypeSymbol<TagOp>(op, ref, context, "tag ");
 }
 
 static FailureOr<FunctionType>
@@ -80,6 +93,7 @@ resolveContSignature(Operation *op, FlatSymbolRefAttr ref, StringRef context) {
     return failure();
   }
 
+  // Not getFuncTypeAttr(): the wami.type.cont may not have been verified yet.
   auto funcTypeRef = contType->getAttrOfType<FlatSymbolRefAttr>("func_type");
   if (!funcTypeRef) {
     op->emitError(context) << ": wami.type.cont " << ref
@@ -88,29 +102,6 @@ resolveContSignature(Operation *op, FlatSymbolRefAttr ref, StringRef context) {
   }
 
   return resolveTypeFuncSymbol(op, funcTypeRef, context);
-}
-
-static FailureOr<FunctionType>
-resolveTagSignature(Operation *op, FlatSymbolRefAttr ref, StringRef context) {
-  auto tagOp = SymbolTable::lookupNearestSymbolFrom<TagOp>(op, ref);
-  if (!tagOp) {
-    op->emitError(context) << ": unknown wami.tag symbol " << ref;
-    return failure();
-  }
-
-  auto typeAttr = tagOp->getAttrOfType<TypeAttr>("type");
-  if (!typeAttr) {
-    op->emitError(context) << ": wami.tag " << ref
-                           << " missing 'type' attribute";
-    return failure();
-  }
-
-  auto fnType = dyn_cast<FunctionType>(typeAttr.getValue());
-  if (!fnType) {
-    op->emitError(context) << ": expected function type for tag " << ref;
-    return failure();
-  }
-  return fnType;
 }
 
 static FailureOr<FunctionType>
@@ -132,23 +123,17 @@ resolveFuncRefSignature(Operation *op, FuncRefType funcRef, StringRef context) {
   return failure();
 }
 
-static LogicalResult verifyContValueType(Operation *op, Type contValueType,
+static LogicalResult verifyContValueType(Operation *op, ContType contValueType,
                                          FlatSymbolRefAttr expectedSym,
                                          StringRef context,
-                                         bool requireNonNull = false) {
-  auto contTy = dyn_cast<ContType>(contValueType);
-  if (!contTy) {
-    return op->emitError(context)
-           << ": expected operand of !wami.cont<...> type, got "
-           << contValueType;
-  }
-
-  if (requireNonNull && contTy.getNullable())
+                                         bool requireNonNull) {
+  if (requireNonNull && contValueType.getNullable())
     return op->emitError(context) << " requires non-null continuation";
 
-  if (contTy.getTypeName() != expectedSym) {
-    return op->emitError(context) << ": continuation value type " << contTy
-                                  << " does not match symbol " << expectedSym;
+  if (contValueType.getTypeName() != expectedSym) {
+    return op->emitError(context)
+           << ": continuation value type " << contValueType
+           << " does not match symbol " << expectedSym;
   }
   return success();
 }
@@ -169,11 +154,18 @@ static LogicalResult verifyResumeHandlers(Operation *op, ArrayAttr handlers,
   unsigned labelDepth = countEnclosingStructuredLabels(op);
 
   for (Attribute handlerAttr : handlers) {
-    if (auto onLabel = dyn_cast<OnLabelHandlerAttr>(handlerAttr)) {
-      FlatSymbolRefAttr tagRef = onLabel.getTag();
-      if (!seenTags.insert(tagRef.getValue()).second)
-        return op->emitError("duplicate handler tag ") << tagRef;
+    auto onLabel = dyn_cast<OnLabelHandlerAttr>(handlerAttr);
+    auto onSwitch = dyn_cast<OnSwitchHandlerAttr>(handlerAttr);
+    if (!onLabel && !onSwitch) {
+      return op->emitError(
+          "handlers must contain #wami.on_label or #wami.on_switch attributes");
+    }
 
+    FlatSymbolRefAttr tagRef = onLabel ? onLabel.getTag() : onSwitch.getTag();
+    if (!seenTags.insert(tagRef.getValue()).second)
+      return op->emitError("duplicate handler tag ") << tagRef;
+
+    if (onLabel) {
       int64_t level = onLabel.getLevel();
       if (level < 0)
         return op->emitError("on_label level must be non-negative");
@@ -182,50 +174,48 @@ static LogicalResult verifyResumeHandlers(Operation *op, ArrayAttr handlers,
                << level << " exceeds enclosing structured label depth "
                << labelDepth;
       }
-
-      if (failed(resolveTagSignature(op, tagRef, context)))
-        return failure();
-      continue;
     }
 
-    if (auto onSwitch = dyn_cast<OnSwitchHandlerAttr>(handlerAttr)) {
-      FlatSymbolRefAttr tagRef = onSwitch.getTag();
-      if (!seenTags.insert(tagRef.getValue()).second)
-        return op->emitError("duplicate handler tag ") << tagRef;
-      FailureOr<FunctionType> tagSig = resolveTagSignature(op, tagRef, context);
-      if (failed(tagSig))
-        return failure();
-      if (!tagSig->getInputs().empty())
-        return op->emitError("on_switch handler tag must have empty inputs");
-      continue;
-    }
-
-    return op->emitError(
-        "handlers must contain #wami.on_label or #wami.on_switch attributes");
+    FailureOr<FunctionType> tagSig = resolveTagSignature(op, tagRef, context);
+    if (failed(tagSig))
+      return failure();
+    if (onSwitch && !tagSig->getInputs().empty())
+      return op->emitError("on_switch handler tag must have empty inputs");
   }
 
   return success();
 }
 
-} // namespace
+/// Verifies the part shared by wami.resume and wami.resume_throw and returns
+/// the signature of the resumed continuation.
+template <typename ResumeOpT>
+static FailureOr<FunctionType> verifyResumedContAndArgs(ResumeOpT op,
+                                                        StringRef opLabel) {
+  FailureOr<FunctionType> contSig =
+      resolveContSignature(op, op.getContTypeAttr(), opLabel);
+  if (failed(contSig))
+    return failure();
+
+  if (failed(verifyContValueType(op, op.getCont().getType(),
+                                 op.getContTypeAttr(), opLabel,
+                                 /*requireNonNull=*/false)))
+    return failure();
+
+  if (failed(verifyTypeSequence((opLabel + " argument types").str(),
+                                op.getArgs().getTypes(), contSig->getInputs(),
+                                op)))
+    return failure();
+  return contSig;
+}
 
 LogicalResult TypeContOp::verify() {
-  auto funcTypeRef = (*this)->getAttrOfType<FlatSymbolRefAttr>("func_type");
-  if (!funcTypeRef)
-    return emitOpError("missing 'func_type' attribute");
-  return succeeded(resolveTypeFuncSymbol(*this, funcTypeRef, "type.cont"))
-             ? success()
-             : failure();
+  if (failed(resolveTypeFuncSymbol(*this, getFuncTypeAttr(), "type.cont")))
+    return failure();
+  return success();
 }
 
 LogicalResult RefNullOp::verify() {
-  Type resultType = getResult().getType();
-  if (!isa<FuncRefType, ContType>(resultType)) {
-    return emitOpError("ref.null result must be a WAMI reference type, got ")
-           << resultType;
-  }
-
-  if (auto contTy = dyn_cast<ContType>(resultType);
+  if (auto contTy = dyn_cast<ContType>(getResult().getType());
       contTy && !contTy.getNullable()) {
     return emitOpError(
         "ref.null for continuation requires nullable continuation type");
@@ -235,30 +225,21 @@ LogicalResult RefNullOp::verify() {
 }
 
 LogicalResult ContNewOp::verify() {
-  auto contTypeRef = (*this)->getAttrOfType<FlatSymbolRefAttr>("cont_type");
-  if (!contTypeRef)
-    return emitOpError("missing 'cont_type' attribute");
-
+  FlatSymbolRefAttr contTypeRef = getContTypeAttr();
   FailureOr<FunctionType> contSig =
       resolveContSignature(*this, contTypeRef, "cont.new");
   if (failed(contSig))
     return failure();
 
-  auto funcRefTy = dyn_cast<FuncRefType>(getFunc().getType());
-  if (!funcRefTy)
-    return emitOpError("operand must be !wami.funcref<...>");
-
   FailureOr<FunctionType> funcSig =
-      resolveFuncRefSignature(*this, funcRefTy, "cont.new");
+      resolveFuncRefSignature(*this, getFunc().getType(), "cont.new");
   if (failed(funcSig))
     return failure();
 
   if (*funcSig != *contSig)
     return emitOpError("funcref signature does not match continuation type");
 
-  auto resultContTy = dyn_cast<ContType>(getResult().getType());
-  if (!resultContTy)
-    return emitOpError("result must be !wami.cont<...>");
+  ContType resultContTy = getResult().getType();
   if (resultContTy.getNullable())
     return emitOpError("cont.new result must be non-null continuation");
 
@@ -272,11 +253,8 @@ LogicalResult ContNewOp::verify() {
 }
 
 LogicalResult ContBindOp::verify() {
-  auto srcRef = (*this)->getAttrOfType<FlatSymbolRefAttr>("src_cont_type");
-  auto dstRef = (*this)->getAttrOfType<FlatSymbolRefAttr>("dst_cont_type");
-  if (!srcRef || !dstRef)
-    return emitOpError("missing src_cont_type or dst_cont_type attribute");
-
+  FlatSymbolRefAttr srcRef = getSrcContTypeAttr();
+  FlatSymbolRefAttr dstRef = getDstContTypeAttr();
   FailureOr<FunctionType> srcSig =
       resolveContSignature(*this, srcRef, "cont.bind source");
   FailureOr<FunctionType> dstSig =
@@ -284,17 +262,11 @@ LogicalResult ContBindOp::verify() {
   if (failed(srcSig) || failed(dstSig))
     return failure();
 
-  ValueRange operands = (*this)->getOperands();
-  if (operands.empty())
-    return emitOpError("expected continuation operand");
-
-  if (failed(verifyContValueType(*this, operands.front().getType(), srcRef,
+  if (failed(verifyContValueType(*this, getCont().getType(), srcRef,
                                  "cont.bind", /*requireNonNull=*/true)))
     return failure();
 
-  auto resultContTy = dyn_cast<ContType>(getResult().getType());
-  if (!resultContTy)
-    return emitOpError("result must be !wami.cont<...>");
+  ContType resultContTy = getResult().getType();
   if (resultContTy.getNullable())
     return emitOpError("cont.bind result must be non-null continuation");
   if (resultContTy.getTypeName() != dstRef) {
@@ -303,26 +275,28 @@ LogicalResult ContBindOp::verify() {
            << dstRef;
   }
 
-  ValueRange boundArgs = operands.drop_front();
+  TypeRange boundArgTypes = getBoundArgs().getTypes();
   ArrayRef<Type> srcInputs = srcSig->getInputs();
   ArrayRef<Type> dstInputs = dstSig->getInputs();
 
-  if (srcInputs.size() != boundArgs.size() + dstInputs.size()) {
+  if (srcInputs.size() != boundArgTypes.size() + dstInputs.size()) {
     return emitOpError("source continuation input arity must equal "
                        "bound_args + destination input arity");
   }
+  ArrayRef<Type> boundInputTypes = srcInputs.take_front(boundArgTypes.size());
+  ArrayRef<Type> remainingInputTypes =
+      srcInputs.drop_front(boundArgTypes.size());
 
-  for (auto [idx, arg] : llvm::enumerate(boundArgs)) {
-    Type expectedType = srcInputs[idx];
-    if (arg.getType() != expectedType) {
+  for (auto [idx, argType, expectedType] :
+       llvm::enumerate(boundArgTypes, boundInputTypes)) {
+    if (argType != expectedType) {
       return emitOpError("bound argument type mismatch at index ")
-             << idx << ": expected " << expectedType << " but got "
-             << arg.getType();
+             << idx << ": expected " << expectedType << " but got " << argType;
     }
   }
 
-  for (auto [idx, dstTy] : llvm::enumerate(dstInputs)) {
-    Type expectedType = srcInputs[boundArgs.size() + idx];
+  for (auto [idx, dstTy, expectedType] :
+       llvm::enumerate(dstInputs, remainingInputTypes)) {
     if (dstTy != expectedType) {
       return emitOpError("destination continuation input type mismatch at "
                          "index ")
@@ -330,27 +304,19 @@ LogicalResult ContBindOp::verify() {
     }
   }
 
-  if (failed(verifyTypeSequence("continuation result types",
-                                dstSig->getResults(), srcSig->getResults(),
-                                *this)))
-    return failure();
-
-  return success();
+  return verifyTypeSequence("continuation result types", dstSig->getResults(),
+                            srcSig->getResults(), *this);
 }
 
 LogicalResult SuspendOp::verify() {
-  auto tagRef = (*this)->getAttrOfType<FlatSymbolRefAttr>("tag");
-  if (!tagRef)
-    return emitOpError("missing 'tag' attribute");
-
   FailureOr<FunctionType> tagType =
-      resolveTagSignature(*this, tagRef, "suspend");
+      resolveTagSignature(*this, getTagAttr(), "suspend");
   if (failed(tagType))
     return failure();
 
-  ValueRange payload = (*this)->getOperands();
-  if (failed(verifyTypeSequence("suspend payload types", payload.getTypes(),
-                                tagType->getInputs(), *this)))
+  if (failed(verifyTypeSequence("suspend payload types",
+                                getPayload().getTypes(), tagType->getInputs(),
+                                *this)))
     return failure();
 
   return verifyTypeSequence("suspend result types", getResultTypes(),
@@ -358,77 +324,25 @@ LogicalResult SuspendOp::verify() {
 }
 
 LogicalResult ResumeOp::verify() {
-  auto contTypeRef = (*this)->getAttrOfType<FlatSymbolRefAttr>("cont_type");
-  auto handlerArray = (*this)->getAttrOfType<ArrayAttr>("handlers");
-  if (!contTypeRef || !handlerArray)
-    return emitOpError("missing cont_type or handlers attribute");
-
-  FailureOr<FunctionType> contSig =
-      resolveContSignature(*this, contTypeRef, "resume");
+  FailureOr<FunctionType> contSig = verifyResumedContAndArgs(*this, "resume");
   if (failed(contSig))
-    return failure();
-
-  ValueRange operands = (*this)->getOperands();
-  if (operands.empty())
-    return emitOpError("expected continuation operand");
-
-  if (failed(verifyContValueType(*this, operands.front().getType(), contTypeRef,
-                                 "resume", /*requireNonNull=*/false)))
-    return failure();
-
-  ValueRange args = operands.drop_front();
-  if (failed(verifyTypeSequence("resume argument types", args.getTypes(),
-                                contSig->getInputs(), *this)))
     return failure();
 
   if (failed(verifyTypeSequence("resume result types", getResultTypes(),
                                 contSig->getResults(), *this)))
     return failure();
 
-  return verifyResumeHandlers(*this, handlerArray, "resume handler");
+  return verifyResumeHandlers(*this, getHandlers(), "resume handler");
 }
 
 LogicalResult ResumeThrowOp::verify() {
-  auto contTypeRef = (*this)->getAttrOfType<FlatSymbolRefAttr>("cont_type");
-  auto handlerArray = (*this)->getAttrOfType<ArrayAttr>("handlers");
-  if (!contTypeRef || !handlerArray)
-    return emitOpError("missing cont_type or handlers attribute");
-
-  FailureOr<FunctionType> contSig =
-      resolveContSignature(*this, contTypeRef, "resume_throw");
-  if (failed(contSig))
+  if (failed(verifyResumedContAndArgs(*this, "resume_throw")))
     return failure();
-
-  ValueRange operands = (*this)->getOperands();
-  if (operands.empty())
-    return emitOpError("expected continuation operand");
-
-  if (failed(verifyContValueType(*this, operands.front().getType(), contTypeRef,
-                                 "resume_throw", /*requireNonNull=*/false)))
-    return failure();
-
-  ValueRange args = operands.drop_front();
-  if (failed(verifyTypeSequence("resume_throw argument types", args.getTypes(),
-                                contSig->getInputs(), *this)))
-    return failure();
-
-  if ((*this)->getNumResults() != 0)
-    return emitOpError("resume_throw must not produce normal results");
-
-  return verifyResumeHandlers(*this, handlerArray, "resume_throw handler");
+  return verifyResumeHandlers(*this, getHandlers(), "resume_throw handler");
 }
 
 LogicalResult BarrierOp::verify() {
-  Region &body = (*this)->getRegion(0);
-  if (body.empty())
-    return emitOpError("barrier body must have one block");
-
-  Block &block = body.front();
-  Operation *terminator = block.getTerminator();
-  if (!terminator)
-    return emitOpError("barrier body must terminate with wami.barrier.yield");
-
-  auto yieldOp = dyn_cast<BarrierYieldOp>(terminator);
+  auto yieldOp = dyn_cast<BarrierYieldOp>(getBody().front().getTerminator());
   if (!yieldOp)
     return emitOpError("barrier body must terminate with wami.barrier.yield");
 
