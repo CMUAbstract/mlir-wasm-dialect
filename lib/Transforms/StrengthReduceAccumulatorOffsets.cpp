@@ -122,14 +122,11 @@ static std::optional<int64_t> getConstantDifference(Value a, Value b,
     }
   }
 
-  // Cast ops (index_cast, extsi, unrealized_conversion_cast):
-  // diff passes through unchanged.  ExtUIOp is excluded because
-  // zero-extension changes the numeric value for negative inputs,
-  // making the difference through extui potentially incorrect.
+  // The difference passes through index_cast and unrealized_conversion_cast.
+  // extsi and extui are excluded because the narrow operands may have wrapped
+  // around.
   auto getCastOperand = [](Value v) -> Value {
     if (auto op = v.getDefiningOp<arith::IndexCastOp>())
-      return op.getIn();
-    if (auto op = v.getDefiningOp<arith::ExtSIOp>())
       return op.getIn();
     if (auto op = v.getDefiningOp<UnrealizedConversionCastOp>())
       if (op.getNumOperands() == 1)

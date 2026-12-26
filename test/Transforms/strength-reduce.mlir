@@ -254,17 +254,17 @@ func.func @shift_left_nonzero_lb_step(%n: index) {
 }
 
 //===----------------------------------------------------------------------===//
-// Test 11: ExtSI chain (index_cast → extsi → muli)
+// Test 11: Negative — extsi chain (index_cast → extsi → muli). The multiply
+// does not distribute over the extension once the i32 value wraps around.
 //===----------------------------------------------------------------------===//
 
 // CHECK-LABEL: func.func @extsi_chain
-// CHECK:         %[[K_IDX:.*]] = arith.index_cast %{{.*}} : i64 to index
-// CHECK:         %[[NEW_UB:.*]] = arith.muli %{{.*}}, %[[K_IDX]] : index
-// CHECK:         scf.for %[[I:.*]] = %{{.*}} to %[[NEW_UB]] step %[[K_IDX]] {
-// CHECK-NOT:       arith.muli
+// CHECK-SAME:    (%[[N:.*]]: index)
+// CHECK:         scf.for %[[I:.*]] = %{{.*}} to %[[N]] step %{{.*}} {
 // CHECK:           %[[I32:.*]] = arith.index_cast %[[I]] : index to i32
 // CHECK:           %[[I64:.*]] = arith.extsi %[[I32]] : i32 to i64
-// CHECK:           call @use_i64(%[[I64]])
+// CHECK:           %[[MUL:.*]] = arith.muli %[[I64]], %{{.*}} : i64
+// CHECK:           call @use_i64(%[[MUL]])
 // CHECK:         }
 func.func @extsi_chain(%n: index) {
   %c0 = arith.constant 0 : index
@@ -280,17 +280,16 @@ func.func @extsi_chain(%n: index) {
 }
 
 //===----------------------------------------------------------------------===//
-// Test 12: ExtUI chain (index_cast → extui → muli)
+// Test 12: Negative — extui chain (index_cast → extui → muli)
 //===----------------------------------------------------------------------===//
 
 // CHECK-LABEL: func.func @extui_chain
-// CHECK:         %[[K_IDX:.*]] = arith.index_cast %{{.*}} : i64 to index
-// CHECK:         %[[NEW_UB:.*]] = arith.muli %{{.*}}, %[[K_IDX]] : index
-// CHECK:         scf.for %[[I:.*]] = %{{.*}} to %[[NEW_UB]] step %[[K_IDX]] {
-// CHECK-NOT:       arith.muli
+// CHECK-SAME:    (%[[N:.*]]: index)
+// CHECK:         scf.for %[[I:.*]] = %{{.*}} to %[[N]] step %{{.*}} {
 // CHECK:           %[[I32:.*]] = arith.index_cast %[[I]] : index to i32
 // CHECK:           %[[I64:.*]] = arith.extui %[[I32]] : i32 to i64
-// CHECK:           call @use_i64(%[[I64]])
+// CHECK:           %[[MUL:.*]] = arith.muli %[[I64]], %{{.*}} : i64
+// CHECK:           call @use_i64(%[[MUL]])
 // CHECK:         }
 func.func @extui_chain(%n: index) {
   %c0 = arith.constant 0 : index
@@ -560,18 +559,17 @@ func.func @distribute_subi(%n: index) {
 }
 
 //===----------------------------------------------------------------------===//
-// Test 22: Phase 0 — extsi chain: muli(extsi(index_cast(addi(iv, k))), factor)
+// Test 22: Negative — muli(extsi(index_cast(addi(iv, k))), factor) must not be
+// split into a product of the IV and one of k.
 //===----------------------------------------------------------------------===//
 
 // CHECK-LABEL: func.func @distribute_extsi_chain
-// CHECK:         arith.muli %{{.*}} : i64
-// CHECK:         arith.muli %{{.*}} : index
+// CHECK-NOT:     arith.muli
 // CHECK:         scf.for %{{.*}} = %{{.*}} to %{{.*}} step %{{.*}} {
-// CHECK-NOT:       arith.muli
 // CHECK:           arith.index_cast
-// CHECK:           arith.extsi
-// CHECK:           arith.addi
-// CHECK:           call @use_i64
+// CHECK:           %[[I64:.*]] = arith.extsi
+// CHECK:           %[[MUL:.*]] = arith.muli %[[I64]], %{{.*}} : i64
+// CHECK:           call @use_i64(%[[MUL]])
 // CHECK:         }
 func.func @distribute_extsi_chain(%n: index) {
   %c0 = arith.constant 0 : index
@@ -1025,6 +1023,29 @@ func.func @negative_factor(%n: index) {
     %cast = arith.index_cast %i : index to i32
     %mul = arith.muli %cast, %factor : i32
     func.call @use_i32(%mul) : (i32) -> ()
+  }
+  return
+}
+
+//===----------------------------------------------------------------------===//
+// Test 40: Negative — extui(iv - 1) differs from extui(iv) + extui(-1)
+//===----------------------------------------------------------------------===//
+
+// CHECK-LABEL: func.func @extui_negative_offset
+// CHECK-NOT:     arith.muli
+// CHECK:         scf.for
+// CHECK:           %[[I64:.*]] = arith.extui
+// CHECK:           %[[MUL:.*]] = arith.muli %[[I64]], %{{.*}} : i64
+// CHECK:           call @use_i64(%[[MUL]])
+func.func @extui_negative_offset(%n: index) {
+  %c1 = arith.constant 1 : index
+  %c4 = arith.constant 4 : i64
+  scf.for %i = %c1 to %n step %c1 {
+    %im1 = arith.subi %i, %c1 : index
+    %i32 = arith.index_cast %im1 : index to i32
+    %i64 = arith.extui %i32 : i32 to i64
+    %mul = arith.muli %i64, %c4 : i64
+    func.call @use_i64(%mul) : (i64) -> ()
   }
   return
 }
