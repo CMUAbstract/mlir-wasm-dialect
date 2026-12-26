@@ -532,3 +532,31 @@ func.func @absorb_i128(%n: index, %init: i128) {
   }
   return
 }
+
+//===----------------------------------------------------------------------===//
+// Test 16: Negative — index_cast(k + 1) - index_cast(k) is not 1 if k + 1 wraps
+// around in i8
+//===----------------------------------------------------------------------===//
+
+// CHECK-LABEL: func.func @absorb_negative_sign_extending_index_cast
+// CHECK:         scf.for {{.*}} iter_args(%[[ACC:.*]] = %{{.*}}) -> (index) {
+// CHECK:           arith.addi %[[ACC]], %{{.*}} : index
+// CHECK:           arith.addi %[[ACC]], %{{.*}} : index
+func.func @absorb_negative_sign_extending_index_cast(%n: index, %k: i8) {
+  %c0 = arith.constant 0 : index
+  %c1 = arith.constant 1 : index
+  %c4 = arith.constant 4 : index
+  %c1_i8 = arith.constant 1 : i8
+  %k1 = arith.addi %k, %c1_i8 : i8
+  %inv0 = arith.index_cast %k : i8 to index
+  %inv1 = arith.index_cast %k1 : i8 to index
+  scf.for %i = %c0 to %n step %c1 iter_args(%acc = %c0) -> (index) {
+    %a0 = arith.addi %acc, %inv0 : index
+    %a1 = arith.addi %acc, %inv1 : index
+    func.call @use_index(%a0) : (index) -> ()
+    func.call @use_index(%a1) : (index) -> ()
+    %next = arith.addi %acc, %c4 : index
+    scf.yield %next : index
+  }
+  return
+}

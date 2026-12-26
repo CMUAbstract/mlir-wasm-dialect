@@ -39,19 +39,10 @@ struct Candidate {
 };
 } // namespace
 
-/// Looks through chains of index_cast and single-input
-/// unrealized_conversion_cast. Additions and multiplications do not distribute
-/// over extsi and extui, because the narrow operation may wrap around.
 static Value stripCasts(Value v) {
-  while (true) {
-    Operation *def = v.getDefiningOp();
-    bool isCast = isa_and_nonnull<arith::IndexCastOp>(def) ||
-                  (isa_and_nonnull<UnrealizedConversionCastOp>(def) &&
-                   def->getNumOperands() == 1);
-    if (!isCast)
-      return v;
-    v = def->getOperand(0);
-  }
+  while (Value operand = getDistributiveCastOperand(v))
+    v = operand;
+  return v;
 }
 
 static bool isIVOrCast(Value v, scf::ForOp forOp) {
