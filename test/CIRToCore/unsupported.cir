@@ -96,6 +96,31 @@ cir.func private @more_lanes_than_parameters(!cir.vector<1024 x !cir.float>)
 
 // -----
 
+!u32i = !cir.int<u, 32>
+module attributes {dlti.dl_spec = #dlti.dl_spec<!cir.ptr<!cir.void> = #cir.ptr_spec<size = 32, abi = 32, preferred = 32, index = 32>>} {
+cir.func @return_address() {
+  %0 = cir.const #cir.int<0> : !u32i
+// expected-error@+2 {{convert-cir-to-core: unsupported return address, which wasm code cannot observe}}
+// expected-error@+1 {{failed to legalize operation 'cir.return_address'}}
+  %1 = cir.return_address(%0)
+  cir.return
+}
+}
+
+// -----
+
+!s32i = !cir.int<s, 32>
+module attributes {dlti.dl_spec = #dlti.dl_spec<!cir.ptr<!cir.void> = #cir.ptr_spec<size = 32, abi = 32, preferred = 32, index = 32>>} {
+cir.func @llvm_intrinsic(%a: !s32i) {
+// expected-error@+2 {{convert-cir-to-core: unsupported LLVM intrinsic 'aarch64.dmb'}}
+// expected-error@+1 {{failed to legalize operation 'cir.call_llvm_intrinsic'}}
+  cir.call_llvm_intrinsic "aarch64.dmb" %a : (!s32i) -> ()
+  cir.return
+}
+}
+
+// -----
+
 !f128 = !cir.long_double<!cir.f128>
 module attributes {dlti.dl_spec = #dlti.dl_spec<!cir.ptr<!cir.void> = #cir.ptr_spec<size = 32, abi = 32, preferred = 32, index = 32>>} {
 cir.func @long_double_maximum(%a: !f128, %b: !f128) {

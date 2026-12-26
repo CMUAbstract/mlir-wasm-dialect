@@ -17,6 +17,8 @@ void populateCIRConvertArithmeticPatterns(ConversionContext &context,
                                           RewritePatternSet &patterns);
 void populateCIRConvertBitfieldsPatterns(ConversionContext &context,
                                          RewritePatternSet &patterns);
+void populateCIRConvertBuiltinsPatterns(ConversionContext &context,
+                                        RewritePatternSet &patterns);
 void populateCIRConvertCallsPatterns(ConversionContext &context,
                                      RewritePatternSet &patterns);
 void populateCIRConvertCastsPatterns(ConversionContext &context,
