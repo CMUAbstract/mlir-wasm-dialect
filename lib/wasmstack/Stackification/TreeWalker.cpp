@@ -182,6 +182,10 @@ public:
 
   void processBlock(Block &block);
 
+  /// Falls back to local-only storage for the planned tees whose value would
+  /// not be on top of the stack when its first user consumes it.
+  void demoteUnconsumableTees();
+
 private:
   void processOperation(Operation *op);
 
@@ -192,6 +196,12 @@ private:
   /// Whether `defOp` can be moved immediately before one of the several users
   /// of `value`, which then consumes it from the stack.
   bool canUseTee(Operation *defOp, Value value);
+
+  /// Whether `op` pushes a value that is still on the stack at `later`, which
+  /// follows it in the same block.
+  bool leavesValueOnStackAt(Operation *op, Operation *later) const;
+
+  bool isConsumedFromStackTop(Value teeValue) const;
 
   bool canStackify(Operation *defOp, Operation *useOp);
 
@@ -281,6 +291,40 @@ bool TreeWalker::canUseTee(Operation *defOp, Value value) {
          });
 }
 
+static Operation *getFirstUserInDefiningBlock(Value value) {
+  Operation *first = nullptr;
+  for (Operation *user : value.getUsers())
+    if (user->getBlock() == value.getParentBlock() &&
+        (!first || user->isBeforeInBlock(first)))
+      first = user;
+  return first;
+}
+
+bool TreeWalker::leavesValueOnStackAt(Operation *op, Operation *later) const {
+  return llvm::any_of(op->getResults(), [&](Value result) {
+    if (!stackifiedOps.contains(op) && !plan.isTee(result))
+      return false;
+    Operation *consumer = getFirstUserInDefiningBlock(result);
+    return !consumer || !consumer->isBeforeInBlock(later);
+  });
+}
+
+bool TreeWalker::isConsumedFromStackTop(Value teeValue) const {
+  Operation *defOp = teeValue.getDefiningOp();
+  Operation *user = getFirstUserInDefiningBlock(teeValue);
+  if (!user || user->getOperand(0) != teeValue || defOp->getNumResults() != 1)
+    return false;
+  return llvm::none_of(
+      llvm::make_range(std::next(defOp->getIterator()), user->getIterator()),
+      [&](Operation &op) { return leavesValueOnStackAt(&op, user); });
+}
+
+void TreeWalker::demoteUnconsumableTees() {
+  for (Value value : llvm::to_vector(plan.getTeeOrder()))
+    if (!isConsumedFromStackTop(value))
+      plan.requireLocal(value);
+}
+
 bool TreeWalker::canStackify(Operation *defOp, Operation *useOp) {
   return defOp->getNumResults() == 1 &&
          useCount.hasSingleUse(defOp->getResult(0)) &&
@@ -291,6 +335,7 @@ void stackifyRegion(Region &region, StackificationPlan &plan) {
   TreeWalker walker(region, plan);
   for (Block &block : llvm::reverse(region))
     walker.processBlock(block);
+  walker.demoteUnconsumableTees();
 }
 
 } // namespace mlir::wasmstack
