@@ -60,20 +60,12 @@ private:
 
   // Emit helpers for specific op categories
   bool emitConstOp(Operation *op);
-  bool emitLocalOp(Operation *op);
   bool emitGlobalOp(Operation *op);
-  bool emitArithmeticOp(Operation *op);
-  bool emitCompareOp(Operation *op);
-  bool emitConversionOp(Operation *op);
+  bool emitTypedNumericOp(Operation *op);
+  bool emitFixedOpcodeOp(Operation *op);
   bool emitControlFlowOp(Operation *op);
-  bool emitMemoryOp(Operation *op);
   bool emitCallOp(Operation *op);
   bool emitStackSwitchingOp(Operation *op);
-  bool emitMiscOp(Operation *op);
-
-  /// Get the type-dispatched opcode for a binary/unary/compare operation.
-  std::optional<uint8_t> getTypedOpcode(llvm::StringRef opName,
-                                        mlir::Type type) const;
 
   BinaryWriter &writer;
   IndexSpace &indexSpace;

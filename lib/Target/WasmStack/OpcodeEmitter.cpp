@@ -102,28 +102,9 @@ bool OpcodeEmitter::emitFunctionBody(Operation *funcOp) {
 //===----------------------------------------------------------------------===//
 
 bool OpcodeEmitter::emitOperation(Operation *op) {
-  // Try each category
-  if (emitConstOp(op))
-    return true;
-  if (emitLocalOp(op))
-    return true;
-  if (emitGlobalOp(op))
-    return true;
-  if (emitArithmeticOp(op))
-    return true;
-  if (emitCompareOp(op))
-    return true;
-  if (emitConversionOp(op))
-    return true;
-  if (emitControlFlowOp(op))
-    return true;
-  if (emitMemoryOp(op))
-    return true;
-  if (emitStackSwitchingOp(op))
-    return true;
-  if (emitCallOp(op))
-    return true;
-  if (emitMiscOp(op))
+  if (emitConstOp(op) || emitGlobalOp(op) || emitTypedNumericOp(op) ||
+      emitFixedOpcodeOp(op) || emitControlFlowOp(op) ||
+      emitStackSwitchingOp(op) || emitCallOp(op))
     return true;
 
   // Skip local declarations (handled in code section preamble)
@@ -157,29 +138,6 @@ bool OpcodeEmitter::emitConstOp(Operation *op) {
   if (auto constOp = dyn_cast<F64ConstOp>(op)) {
     writer.writeByte(wc::Opcode::F64Const);
     writer.writeF64(constOp.getValue().convertToDouble());
-    return true;
-  }
-  return false;
-}
-
-//===----------------------------------------------------------------------===//
-// Local variable operations
-//===----------------------------------------------------------------------===//
-
-bool OpcodeEmitter::emitLocalOp(Operation *op) {
-  if (auto localGet = dyn_cast<LocalGetOp>(op)) {
-    writer.writeByte(wc::Opcode::LocalGet);
-    writer.writeULEB128(localGet.getIndex());
-    return true;
-  }
-  if (auto localSet = dyn_cast<LocalSetOp>(op)) {
-    writer.writeByte(wc::Opcode::LocalSet);
-    writer.writeULEB128(localSet.getIndex());
-    return true;
-  }
-  if (auto localTee = dyn_cast<LocalTeeOp>(op)) {
-    writer.writeByte(wc::Opcode::LocalTee);
-    writer.writeULEB128(localTee.getIndex());
     return true;
   }
   return false;
@@ -242,543 +200,205 @@ bool OpcodeEmitter::emitGlobalOp(Operation *op) {
 }
 
 //===----------------------------------------------------------------------===//
-// Type-dispatched opcode helper
+// Operations whose encoding is fully determined by the op kind
 //===----------------------------------------------------------------------===//
 
-std::optional<uint8_t> OpcodeEmitter::getTypedOpcode(llvm::StringRef opName,
-                                                     mlir::Type type) const {
-  bool isI32 = type.isInteger(32);
-  bool isI64 = type.isInteger(64);
-  bool isF32 = type.isF32();
-  bool isF64 = type.isF64();
+bool OpcodeEmitter::emitTypedNumericOp(Operation *op) {
+  using namespace wc::Opcode;
+  struct OpcodePerType {
+    std::optional<uint8_t> i32, i64, f32, f64;
+  };
+  static const llvm::DenseMap<TypeID, OpcodePerType> opcodes = {
+      {TypeID::get<AddOp>(), {I32Add, I64Add, F32Add, F64Add}},
+      {TypeID::get<SubOp>(), {I32Sub, I64Sub, F32Sub, F64Sub}},
+      {TypeID::get<MulOp>(), {I32Mul, I64Mul, F32Mul, F64Mul}},
+      {TypeID::get<DivSOp>(), {I32DivS, I64DivS, {}, {}}},
+      {TypeID::get<DivUOp>(), {I32DivU, I64DivU, {}, {}}},
+      {TypeID::get<RemSOp>(), {I32RemS, I64RemS, {}, {}}},
+      {TypeID::get<RemUOp>(), {I32RemU, I64RemU, {}, {}}},
+      {TypeID::get<AndOp>(), {I32And, I64And, {}, {}}},
+      {TypeID::get<OrOp>(), {I32Or, I64Or, {}, {}}},
+      {TypeID::get<XorOp>(), {I32Xor, I64Xor, {}, {}}},
+      {TypeID::get<ShlOp>(), {I32Shl, I64Shl, {}, {}}},
+      {TypeID::get<ShrSOp>(), {I32ShrS, I64ShrS, {}, {}}},
+      {TypeID::get<ShrUOp>(), {I32ShrU, I64ShrU, {}, {}}},
+      {TypeID::get<RotlOp>(), {I32Rotl, I64Rotl, {}, {}}},
+      {TypeID::get<RotrOp>(), {I32Rotr, I64Rotr, {}, {}}},
+      {TypeID::get<FDivOp>(), {{}, {}, F32Div, F64Div}},
+      {TypeID::get<FMinOp>(), {{}, {}, F32Min, F64Min}},
+      {TypeID::get<FMaxOp>(), {{}, {}, F32Max, F64Max}},
+      {TypeID::get<FCopysignOp>(), {{}, {}, F32Copysign, F64Copysign}},
+      {TypeID::get<ClzOp>(), {I32Clz, I64Clz, {}, {}}},
+      {TypeID::get<CtzOp>(), {I32Ctz, I64Ctz, {}, {}}},
+      {TypeID::get<PopcntOp>(), {I32Popcnt, I64Popcnt, {}, {}}},
+      {TypeID::get<FAbsOp>(), {{}, {}, F32Abs, F64Abs}},
+      {TypeID::get<FNegOp>(), {{}, {}, F32Neg, F64Neg}},
+      {TypeID::get<FCeilOp>(), {{}, {}, F32Ceil, F64Ceil}},
+      {TypeID::get<FFloorOp>(), {{}, {}, F32Floor, F64Floor}},
+      {TypeID::get<FTruncOp>(), {{}, {}, F32Trunc, F64Trunc}},
+      {TypeID::get<FNearestOp>(), {{}, {}, F32Nearest, F64Nearest}},
+      {TypeID::get<FSqrtOp>(), {{}, {}, F32Sqrt, F64Sqrt}},
+      {TypeID::get<EqzOp>(), {I32Eqz, I64Eqz, {}, {}}},
+      {TypeID::get<EqOp>(), {I32Eq, I64Eq, F32Eq, F64Eq}},
+      {TypeID::get<NeOp>(), {I32Ne, I64Ne, F32Ne, F64Ne}},
+      {TypeID::get<LtSOp>(), {I32LtS, I64LtS, {}, {}}},
+      {TypeID::get<LtUOp>(), {I32LtU, I64LtU, {}, {}}},
+      {TypeID::get<GtSOp>(), {I32GtS, I64GtS, {}, {}}},
+      {TypeID::get<GtUOp>(), {I32GtU, I64GtU, {}, {}}},
+      {TypeID::get<LeSOp>(), {I32LeS, I64LeS, {}, {}}},
+      {TypeID::get<LeUOp>(), {I32LeU, I64LeU, {}, {}}},
+      {TypeID::get<GeSOp>(), {I32GeS, I64GeS, {}, {}}},
+      {TypeID::get<GeUOp>(), {I32GeU, I64GeU, {}, {}}},
+      {TypeID::get<FLtOp>(), {{}, {}, F32Lt, F64Lt}},
+      {TypeID::get<FGtOp>(), {{}, {}, F32Gt, F64Gt}},
+      {TypeID::get<FLeOp>(), {{}, {}, F32Le, F64Le}},
+      {TypeID::get<FGeOp>(), {{}, {}, F32Ge, F64Ge}},
+  };
 
-  // Binary arithmetic
-  if (opName == "add") {
-    if (isI32)
-      return wc::Opcode::I32Add;
-    if (isI64)
-      return wc::Opcode::I64Add;
-    if (isF32)
-      return wc::Opcode::F32Add;
-    if (isF64)
-      return wc::Opcode::F64Add;
+  auto it = opcodes.find(op->getName().getTypeID());
+  if (it == opcodes.end())
+    return false;
+  const OpcodePerType &perType = it->second;
+  Type type = op->getAttrOfType<TypeAttr>("type").getValue();
+  std::optional<uint8_t> opcode = type.isInteger(32)   ? perType.i32
+                                  : type.isInteger(64) ? perType.i64
+                                  : type.isF32()       ? perType.f32
+                                  : type.isF64()       ? perType.f64
+                                                       : std::nullopt;
+  if (!opcode) {
+    op->emitOpError("unsupported typed opcode for '")
+        << op->getName().stripDialect() << "' with type " << type;
+    return false;
   }
-  if (opName == "sub") {
-    if (isI32)
-      return wc::Opcode::I32Sub;
-    if (isI64)
-      return wc::Opcode::I64Sub;
-    if (isF32)
-      return wc::Opcode::F32Sub;
-    if (isF64)
-      return wc::Opcode::F64Sub;
-  }
-  if (opName == "mul") {
-    if (isI32)
-      return wc::Opcode::I32Mul;
-    if (isI64)
-      return wc::Opcode::I64Mul;
-    if (isF32)
-      return wc::Opcode::F32Mul;
-    if (isF64)
-      return wc::Opcode::F64Mul;
-  }
-  if (opName == "div_s") {
-    if (isI32)
-      return wc::Opcode::I32DivS;
-    if (isI64)
-      return wc::Opcode::I64DivS;
-  }
-  if (opName == "div_u") {
-    if (isI32)
-      return wc::Opcode::I32DivU;
-    if (isI64)
-      return wc::Opcode::I64DivU;
-  }
-  if (opName == "div") {
-    if (isF32)
-      return wc::Opcode::F32Div;
-    if (isF64)
-      return wc::Opcode::F64Div;
-  }
-  if (opName == "rem_s") {
-    if (isI32)
-      return wc::Opcode::I32RemS;
-    if (isI64)
-      return wc::Opcode::I64RemS;
-  }
-  if (opName == "rem_u") {
-    if (isI32)
-      return wc::Opcode::I32RemU;
-    if (isI64)
-      return wc::Opcode::I64RemU;
-  }
-  // Bitwise
-  if (opName == "and") {
-    if (isI32)
-      return wc::Opcode::I32And;
-    if (isI64)
-      return wc::Opcode::I64And;
-  }
-  if (opName == "or") {
-    if (isI32)
-      return wc::Opcode::I32Or;
-    if (isI64)
-      return wc::Opcode::I64Or;
-  }
-  if (opName == "xor") {
-    if (isI32)
-      return wc::Opcode::I32Xor;
-    if (isI64)
-      return wc::Opcode::I64Xor;
-  }
-  if (opName == "shl") {
-    if (isI32)
-      return wc::Opcode::I32Shl;
-    if (isI64)
-      return wc::Opcode::I64Shl;
-  }
-  if (opName == "shr_s") {
-    if (isI32)
-      return wc::Opcode::I32ShrS;
-    if (isI64)
-      return wc::Opcode::I64ShrS;
-  }
-  if (opName == "shr_u") {
-    if (isI32)
-      return wc::Opcode::I32ShrU;
-    if (isI64)
-      return wc::Opcode::I64ShrU;
-  }
-  if (opName == "rotl") {
-    if (isI32)
-      return wc::Opcode::I32Rotl;
-    if (isI64)
-      return wc::Opcode::I64Rotl;
-  }
-  if (opName == "rotr") {
-    if (isI32)
-      return wc::Opcode::I32Rotr;
-    if (isI64)
-      return wc::Opcode::I64Rotr;
-  }
-  // Unary integer
-  if (opName == "clz") {
-    if (isI32)
-      return wc::Opcode::I32Clz;
-    if (isI64)
-      return wc::Opcode::I64Clz;
-  }
-  if (opName == "ctz") {
-    if (isI32)
-      return wc::Opcode::I32Ctz;
-    if (isI64)
-      return wc::Opcode::I64Ctz;
-  }
-  if (opName == "popcnt") {
-    if (isI32)
-      return wc::Opcode::I32Popcnt;
-    if (isI64)
-      return wc::Opcode::I64Popcnt;
-  }
-  // Unary float
-  if (opName == "abs") {
-    if (isF32)
-      return wc::Opcode::F32Abs;
-    if (isF64)
-      return wc::Opcode::F64Abs;
-  }
-  if (opName == "neg") {
-    if (isF32)
-      return wc::Opcode::F32Neg;
-    if (isF64)
-      return wc::Opcode::F64Neg;
-  }
-  if (opName == "ceil") {
-    if (isF32)
-      return wc::Opcode::F32Ceil;
-    if (isF64)
-      return wc::Opcode::F64Ceil;
-  }
-  if (opName == "floor") {
-    if (isF32)
-      return wc::Opcode::F32Floor;
-    if (isF64)
-      return wc::Opcode::F64Floor;
-  }
-  if (opName == "trunc") {
-    if (isF32)
-      return wc::Opcode::F32Trunc;
-    if (isF64)
-      return wc::Opcode::F64Trunc;
-  }
-  if (opName == "nearest") {
-    if (isF32)
-      return wc::Opcode::F32Nearest;
-    if (isF64)
-      return wc::Opcode::F64Nearest;
-  }
-  if (opName == "sqrt") {
-    if (isF32)
-      return wc::Opcode::F32Sqrt;
-    if (isF64)
-      return wc::Opcode::F64Sqrt;
-  }
-  // Float binary
-  if (opName == "min") {
-    if (isF32)
-      return wc::Opcode::F32Min;
-    if (isF64)
-      return wc::Opcode::F64Min;
-  }
-  if (opName == "max") {
-    if (isF32)
-      return wc::Opcode::F32Max;
-    if (isF64)
-      return wc::Opcode::F64Max;
-  }
-  if (opName == "copysign") {
-    if (isF32)
-      return wc::Opcode::F32Copysign;
-    if (isF64)
-      return wc::Opcode::F64Copysign;
-  }
-  // Comparison
-  if (opName == "eqz") {
-    if (isI32)
-      return wc::Opcode::I32Eqz;
-    if (isI64)
-      return wc::Opcode::I64Eqz;
-  }
-  if (opName == "eq") {
-    if (isI32)
-      return wc::Opcode::I32Eq;
-    if (isI64)
-      return wc::Opcode::I64Eq;
-    if (isF32)
-      return wc::Opcode::F32Eq;
-    if (isF64)
-      return wc::Opcode::F64Eq;
-  }
-  if (opName == "ne") {
-    if (isI32)
-      return wc::Opcode::I32Ne;
-    if (isI64)
-      return wc::Opcode::I64Ne;
-    if (isF32)
-      return wc::Opcode::F32Ne;
-    if (isF64)
-      return wc::Opcode::F64Ne;
-  }
-  if (opName == "lt_s") {
-    if (isI32)
-      return wc::Opcode::I32LtS;
-    if (isI64)
-      return wc::Opcode::I64LtS;
-  }
-  if (opName == "lt_u") {
-    if (isI32)
-      return wc::Opcode::I32LtU;
-    if (isI64)
-      return wc::Opcode::I64LtU;
-  }
-  if (opName == "gt_s") {
-    if (isI32)
-      return wc::Opcode::I32GtS;
-    if (isI64)
-      return wc::Opcode::I64GtS;
-  }
-  if (opName == "gt_u") {
-    if (isI32)
-      return wc::Opcode::I32GtU;
-    if (isI64)
-      return wc::Opcode::I64GtU;
-  }
-  if (opName == "le_s") {
-    if (isI32)
-      return wc::Opcode::I32LeS;
-    if (isI64)
-      return wc::Opcode::I64LeS;
-  }
-  if (opName == "le_u") {
-    if (isI32)
-      return wc::Opcode::I32LeU;
-    if (isI64)
-      return wc::Opcode::I64LeU;
-  }
-  if (opName == "ge_s") {
-    if (isI32)
-      return wc::Opcode::I32GeS;
-    if (isI64)
-      return wc::Opcode::I64GeS;
-  }
-  if (opName == "ge_u") {
-    if (isI32)
-      return wc::Opcode::I32GeU;
-    if (isI64)
-      return wc::Opcode::I64GeU;
-  }
-  // Float comparison (no signed/unsigned distinction)
-  if (opName == "lt") {
-    if (isF32)
-      return wc::Opcode::F32Lt;
-    if (isF64)
-      return wc::Opcode::F64Lt;
-  }
-  if (opName == "gt") {
-    if (isF32)
-      return wc::Opcode::F32Gt;
-    if (isF64)
-      return wc::Opcode::F64Gt;
-  }
-  if (opName == "le") {
-    if (isF32)
-      return wc::Opcode::F32Le;
-    if (isF64)
-      return wc::Opcode::F64Le;
-  }
-  if (opName == "ge") {
-    if (isF32)
-      return wc::Opcode::F32Ge;
-    if (isF64)
-      return wc::Opcode::F64Ge;
-  }
-
-  return std::nullopt;
+  writer.writeByte(*opcode);
+  return true;
 }
 
-//===----------------------------------------------------------------------===//
-// Arithmetic operations
-//===----------------------------------------------------------------------===//
-
-bool OpcodeEmitter::emitArithmeticOp(Operation *op) {
-  // Extract the operation mnemonic after "wasmstack."
-  llvm::StringRef fullName = op->getName().getStringRef();
-  if (!fullName.starts_with("wasmstack."))
-    return false;
-  llvm::StringRef mnemonic = fullName.drop_front(strlen("wasmstack."));
-
-  // Binary ops (have a type attribute)
-  auto typeAttr = op->getAttrOfType<TypeAttr>("type");
-  if (!typeAttr)
-    return false;
-  Type type = typeAttr.getValue();
-
-  // Check if this is a known arithmetic/bitwise/unary op
-  static const llvm::StringRef binaryOps[] = {
-      "add",  "sub", "mul", "div_s", "div_u",   "rem_s", "rem_u",
-      "and",  "or",  "xor", "shl",   "shr_s",   "shr_u", "rotl",
-      "rotr", "div", "min", "max",   "copysign"};
-  static const llvm::StringRef unaryOps[] = {
-      "clz",  "ctz",   "popcnt", "abs",     "neg",
-      "ceil", "floor", "trunc",  "nearest", "sqrt"};
-
-  for (auto name : binaryOps) {
-    if (mnemonic == name) {
-      auto opcode = getTypedOpcode(name, type);
-      if (!opcode) {
-        op->emitOpError("unsupported typed opcode for '")
-            << name << "' with type " << type;
-        return false;
-      }
-      writer.writeByte(*opcode);
-      return true;
-    }
-  }
-  for (auto name : unaryOps) {
-    if (mnemonic == name) {
-      auto opcode = getTypedOpcode(name, type);
-      if (!opcode) {
-        op->emitOpError("unsupported typed opcode for '")
-            << name << "' with type " << type;
-        return false;
-      }
-      writer.writeByte(*opcode);
-      return true;
-    }
-  }
-  return false;
+static std::optional<uint8_t>
+lookupOpcode(const llvm::DenseMap<TypeID, uint8_t> &opcodes, Operation *op) {
+  auto it = opcodes.find(op->getName().getTypeID());
+  if (it == opcodes.end())
+    return std::nullopt;
+  return it->second;
 }
 
-//===----------------------------------------------------------------------===//
-// Comparison operations
-//===----------------------------------------------------------------------===//
-
-bool OpcodeEmitter::emitCompareOp(Operation *op) {
-  llvm::StringRef fullName = op->getName().getStringRef();
-  if (!fullName.starts_with("wasmstack."))
-    return false;
-  llvm::StringRef mnemonic = fullName.drop_front(strlen("wasmstack."));
-
-  auto typeAttr = op->getAttrOfType<TypeAttr>("type");
-  if (!typeAttr)
-    return false;
-  Type type = typeAttr.getValue();
-
-  static const llvm::StringRef compareOps[] = {
-      "eqz",  "eq",   "ne",   "lt_s", "lt_u", "gt_s", "gt_u", "le_s",
-      "le_u", "ge_s", "ge_u", "lt",   "gt",   "le",   "ge"};
-
-  for (auto name : compareOps) {
-    if (mnemonic == name) {
-      auto opcode = getTypedOpcode(name, type);
-      if (!opcode) {
-        op->emitOpError("unsupported typed opcode for '")
-            << name << "' with type " << type;
-        return false;
-      }
-      writer.writeByte(*opcode);
-      return true;
-    }
-  }
-  return false;
+static uint32_t getU32Attr(Operation *op, llvm::StringRef name) {
+  return op->getAttrOfType<IntegerAttr>(name).getValue().getZExtValue();
 }
 
-//===----------------------------------------------------------------------===//
-// Conversion operations
-//===----------------------------------------------------------------------===//
+/// Not llvm::Log2_32: an alignment of 0 must encode as 0.
+static uint32_t floorLog2(uint32_t value) {
+  uint32_t log2 = 0;
+  for (; value > 1; value >>= 1)
+    ++log2;
+  return log2;
+}
 
-bool OpcodeEmitter::emitConversionOp(Operation *op) {
-  // Conversion ops have specific fixed mnemonics
-  if (isa<I32WrapI64Op>(op)) {
-    writer.writeByte(wc::Opcode::I32WrapI64);
+bool OpcodeEmitter::emitFixedOpcodeOp(Operation *op) {
+  using namespace wc::Opcode;
+  static const llvm::DenseMap<TypeID, uint8_t> noImmediateOps = {
+      {TypeID::get<ReturnOp>(), Return},
+      {TypeID::get<UnreachableOp>(), Unreachable},
+      {TypeID::get<NopOp>(), Nop},
+      {TypeID::get<DropOp>(), Drop},
+      {TypeID::get<SelectOp>(), Select},
+      // Barrier is currently modeled as an identity stack fence in WasmStack
+      // IR.
+      {TypeID::get<BarrierOp>(), Nop},
+      {TypeID::get<I32WrapI64Op>(), I32WrapI64},
+      {TypeID::get<I64ExtendI32SOp>(), I64ExtendI32S},
+      {TypeID::get<I64ExtendI32UOp>(), I64ExtendI32U},
+      {TypeID::get<I32TruncF32SOp>(), I32TruncF32S},
+      {TypeID::get<I32TruncF32UOp>(), I32TruncF32U},
+      {TypeID::get<I32TruncF64SOp>(), I32TruncF64S},
+      {TypeID::get<I32TruncF64UOp>(), I32TruncF64U},
+      {TypeID::get<I64TruncF32SOp>(), I64TruncF32S},
+      {TypeID::get<I64TruncF32UOp>(), I64TruncF32U},
+      {TypeID::get<I64TruncF64SOp>(), I64TruncF64S},
+      {TypeID::get<I64TruncF64UOp>(), I64TruncF64U},
+      {TypeID::get<F32ConvertI32SOp>(), F32ConvertI32S},
+      {TypeID::get<F32ConvertI32UOp>(), F32ConvertI32U},
+      {TypeID::get<F32ConvertI64SOp>(), F32ConvertI64S},
+      {TypeID::get<F32ConvertI64UOp>(), F32ConvertI64U},
+      {TypeID::get<F64ConvertI32SOp>(), F64ConvertI32S},
+      {TypeID::get<F64ConvertI32UOp>(), F64ConvertI32U},
+      {TypeID::get<F64ConvertI64SOp>(), F64ConvertI64S},
+      {TypeID::get<F64ConvertI64UOp>(), F64ConvertI64U},
+      {TypeID::get<F32DemoteF64Op>(), F32DemoteF64},
+      {TypeID::get<F64PromoteF32Op>(), F64PromoteF32},
+      {TypeID::get<I32ReinterpretF32Op>(), I32ReinterpretF32},
+      {TypeID::get<I64ReinterpretF64Op>(), I64ReinterpretF64},
+      {TypeID::get<F32ReinterpretI32Op>(), F32ReinterpretI32},
+      {TypeID::get<F64ReinterpretI64Op>(), F64ReinterpretI64},
+  };
+  static const llvm::DenseMap<TypeID, uint8_t> miscPrefixedOps = {
+      {TypeID::get<I32TruncSatF32SOp>(), I32TruncSatF32S},
+      {TypeID::get<I32TruncSatF32UOp>(), I32TruncSatF32U},
+      {TypeID::get<I32TruncSatF64SOp>(), I32TruncSatF64S},
+      {TypeID::get<I32TruncSatF64UOp>(), I32TruncSatF64U},
+      {TypeID::get<I64TruncSatF32SOp>(), I64TruncSatF32S},
+      {TypeID::get<I64TruncSatF32UOp>(), I64TruncSatF32U},
+      {TypeID::get<I64TruncSatF64SOp>(), I64TruncSatF64S},
+      {TypeID::get<I64TruncSatF64UOp>(), I64TruncSatF64U},
+  };
+  static const llvm::DenseMap<TypeID, uint8_t> localIndexOps = {
+      {TypeID::get<LocalGetOp>(), LocalGet},
+      {TypeID::get<LocalSetOp>(), LocalSet},
+      {TypeID::get<LocalTeeOp>(), LocalTee},
+  };
+  static const llvm::DenseMap<TypeID, uint8_t> memargOps = {
+      {TypeID::get<I32LoadOp>(), I32Load},
+      {TypeID::get<I64LoadOp>(), I64Load},
+      {TypeID::get<F32LoadOp>(), F32Load},
+      {TypeID::get<F64LoadOp>(), F64Load},
+      {TypeID::get<I32Load8SOp>(), I32Load8S},
+      {TypeID::get<I32Load8UOp>(), I32Load8U},
+      {TypeID::get<I32Load16SOp>(), I32Load16S},
+      {TypeID::get<I32Load16UOp>(), I32Load16U},
+      {TypeID::get<I64Load8SOp>(), I64Load8S},
+      {TypeID::get<I64Load8UOp>(), I64Load8U},
+      {TypeID::get<I64Load16SOp>(), I64Load16S},
+      {TypeID::get<I64Load16UOp>(), I64Load16U},
+      {TypeID::get<I64Load32SOp>(), I64Load32S},
+      {TypeID::get<I64Load32UOp>(), I64Load32U},
+      {TypeID::get<I32StoreOp>(), I32Store},
+      {TypeID::get<I64StoreOp>(), I64Store},
+      {TypeID::get<F32StoreOp>(), F32Store},
+      {TypeID::get<F64StoreOp>(), F64Store},
+      {TypeID::get<I32Store8Op>(), I32Store8},
+      {TypeID::get<I32Store16Op>(), I32Store16},
+      {TypeID::get<I64Store8Op>(), I64Store8},
+      {TypeID::get<I64Store16Op>(), I64Store16},
+      {TypeID::get<I64Store32Op>(), I64Store32},
+  };
+  static const llvm::DenseMap<TypeID, uint8_t> memoryIndexOps = {
+      {TypeID::get<MemorySizeOp>(), MemorySize},
+      {TypeID::get<MemoryGrowOp>(), MemoryGrow},
+  };
+
+  if (auto opcode = lookupOpcode(noImmediateOps, op)) {
+    writer.writeByte(*opcode);
     return true;
   }
-  if (isa<I64ExtendI32SOp>(op)) {
-    writer.writeByte(wc::Opcode::I64ExtendI32S);
+  if (auto opcode = lookupOpcode(miscPrefixedOps, op)) {
+    writer.writeByte(MiscPrefix);
+    writer.writeByte(*opcode);
     return true;
   }
-  if (isa<I64ExtendI32UOp>(op)) {
-    writer.writeByte(wc::Opcode::I64ExtendI32U);
+  if (auto opcode = lookupOpcode(localIndexOps, op)) {
+    writer.writeByte(*opcode);
+    writer.writeULEB128(getU32Attr(op, "index"));
     return true;
   }
-  if (isa<I32TruncF32SOp>(op)) {
-    writer.writeByte(wc::Opcode::I32TruncF32S);
+  if (auto opcode = lookupOpcode(memargOps, op)) {
+    writer.writeByte(*opcode);
+    writer.writeULEB128(floorLog2(getU32Attr(op, "align")));
+    writer.writeULEB128(getU32Attr(op, "offset"));
     return true;
   }
-  if (isa<I32TruncF32UOp>(op)) {
-    writer.writeByte(wc::Opcode::I32TruncF32U);
-    return true;
-  }
-  if (isa<I32TruncF64SOp>(op)) {
-    writer.writeByte(wc::Opcode::I32TruncF64S);
-    return true;
-  }
-  if (isa<I32TruncF64UOp>(op)) {
-    writer.writeByte(wc::Opcode::I32TruncF64U);
-    return true;
-  }
-  if (isa<I64TruncF32SOp>(op)) {
-    writer.writeByte(wc::Opcode::I64TruncF32S);
-    return true;
-  }
-  if (isa<I64TruncF32UOp>(op)) {
-    writer.writeByte(wc::Opcode::I64TruncF32U);
-    return true;
-  }
-  if (isa<I64TruncF64SOp>(op)) {
-    writer.writeByte(wc::Opcode::I64TruncF64S);
-    return true;
-  }
-  if (isa<I64TruncF64UOp>(op)) {
-    writer.writeByte(wc::Opcode::I64TruncF64U);
-    return true;
-  }
-  // Saturating (non-trapping) truncation ops (0xFC prefix)
-  if (isa<I32TruncSatF32SOp>(op)) {
-    writer.writeByte(wc::Opcode::MiscPrefix);
-    writer.writeByte(wc::Opcode::I32TruncSatF32S);
-    return true;
-  }
-  if (isa<I32TruncSatF32UOp>(op)) {
-    writer.writeByte(wc::Opcode::MiscPrefix);
-    writer.writeByte(wc::Opcode::I32TruncSatF32U);
-    return true;
-  }
-  if (isa<I32TruncSatF64SOp>(op)) {
-    writer.writeByte(wc::Opcode::MiscPrefix);
-    writer.writeByte(wc::Opcode::I32TruncSatF64S);
-    return true;
-  }
-  if (isa<I32TruncSatF64UOp>(op)) {
-    writer.writeByte(wc::Opcode::MiscPrefix);
-    writer.writeByte(wc::Opcode::I32TruncSatF64U);
-    return true;
-  }
-  if (isa<I64TruncSatF32SOp>(op)) {
-    writer.writeByte(wc::Opcode::MiscPrefix);
-    writer.writeByte(wc::Opcode::I64TruncSatF32S);
-    return true;
-  }
-  if (isa<I64TruncSatF32UOp>(op)) {
-    writer.writeByte(wc::Opcode::MiscPrefix);
-    writer.writeByte(wc::Opcode::I64TruncSatF32U);
-    return true;
-  }
-  if (isa<I64TruncSatF64SOp>(op)) {
-    writer.writeByte(wc::Opcode::MiscPrefix);
-    writer.writeByte(wc::Opcode::I64TruncSatF64S);
-    return true;
-  }
-  if (isa<I64TruncSatF64UOp>(op)) {
-    writer.writeByte(wc::Opcode::MiscPrefix);
-    writer.writeByte(wc::Opcode::I64TruncSatF64U);
-    return true;
-  }
-  if (isa<F32ConvertI32SOp>(op)) {
-    writer.writeByte(wc::Opcode::F32ConvertI32S);
-    return true;
-  }
-  if (isa<F32ConvertI32UOp>(op)) {
-    writer.writeByte(wc::Opcode::F32ConvertI32U);
-    return true;
-  }
-  if (isa<F32ConvertI64SOp>(op)) {
-    writer.writeByte(wc::Opcode::F32ConvertI64S);
-    return true;
-  }
-  if (isa<F32ConvertI64UOp>(op)) {
-    writer.writeByte(wc::Opcode::F32ConvertI64U);
-    return true;
-  }
-  if (isa<F64ConvertI32SOp>(op)) {
-    writer.writeByte(wc::Opcode::F64ConvertI32S);
-    return true;
-  }
-  if (isa<F64ConvertI32UOp>(op)) {
-    writer.writeByte(wc::Opcode::F64ConvertI32U);
-    return true;
-  }
-  if (isa<F64ConvertI64SOp>(op)) {
-    writer.writeByte(wc::Opcode::F64ConvertI64S);
-    return true;
-  }
-  if (isa<F64ConvertI64UOp>(op)) {
-    writer.writeByte(wc::Opcode::F64ConvertI64U);
-    return true;
-  }
-  if (isa<F32DemoteF64Op>(op)) {
-    writer.writeByte(wc::Opcode::F32DemoteF64);
-    return true;
-  }
-  if (isa<F64PromoteF32Op>(op)) {
-    writer.writeByte(wc::Opcode::F64PromoteF32);
-    return true;
-  }
-  if (isa<I32ReinterpretF32Op>(op)) {
-    writer.writeByte(wc::Opcode::I32ReinterpretF32);
-    return true;
-  }
-  if (isa<I64ReinterpretF64Op>(op)) {
-    writer.writeByte(wc::Opcode::I64ReinterpretF64);
-    return true;
-  }
-  if (isa<F32ReinterpretI32Op>(op)) {
-    writer.writeByte(wc::Opcode::F32ReinterpretI32);
-    return true;
-  }
-  if (isa<F64ReinterpretI64Op>(op)) {
-    writer.writeByte(wc::Opcode::F64ReinterpretI64);
+  if (auto opcode = lookupOpcode(memoryIndexOps, op)) {
+    writer.writeByte(*opcode);
+    writer.writeByte(0x00); // memory index 0
     return true;
   }
   return false;
@@ -895,175 +515,6 @@ bool OpcodeEmitter::emitControlFlowOp(Operation *op) {
       return false;
     }
     writer.writeULEB128(*defaultDepth);
-    return true;
-  }
-
-  if (isa<ReturnOp>(op)) {
-    writer.writeByte(wc::Opcode::Return);
-    return true;
-  }
-
-  if (isa<UnreachableOp>(op)) {
-    writer.writeByte(wc::Opcode::Unreachable);
-    return true;
-  }
-
-  if (isa<NopOp>(op)) {
-    writer.writeByte(wc::Opcode::Nop);
-    return true;
-  }
-
-  return false;
-}
-
-//===----------------------------------------------------------------------===//
-// Memory operations
-//===----------------------------------------------------------------------===//
-
-bool OpcodeEmitter::emitMemoryOp(Operation *op) {
-  // Helper to emit memarg: log2(align) + offset as uleb128
-  auto emitMemarg = [&](uint32_t offset, uint32_t align) {
-    // align is in bytes; wasm encodes log2(align)
-    uint32_t log2Align = 0;
-    uint32_t a = align;
-    while (a > 1) {
-      log2Align++;
-      a >>= 1;
-    }
-    writer.writeULEB128(log2Align);
-    writer.writeULEB128(offset);
-  };
-
-  // Loads
-  if (auto loadOp = dyn_cast<I32LoadOp>(op)) {
-    writer.writeByte(wc::Opcode::I32Load);
-    emitMemarg(loadOp.getOffset(), loadOp.getAlign());
-    return true;
-  }
-  if (auto loadOp = dyn_cast<I64LoadOp>(op)) {
-    writer.writeByte(wc::Opcode::I64Load);
-    emitMemarg(loadOp.getOffset(), loadOp.getAlign());
-    return true;
-  }
-  if (auto loadOp = dyn_cast<F32LoadOp>(op)) {
-    writer.writeByte(wc::Opcode::F32Load);
-    emitMemarg(loadOp.getOffset(), loadOp.getAlign());
-    return true;
-  }
-  if (auto loadOp = dyn_cast<F64LoadOp>(op)) {
-    writer.writeByte(wc::Opcode::F64Load);
-    emitMemarg(loadOp.getOffset(), loadOp.getAlign());
-    return true;
-  }
-  // Sub-width loads
-  if (auto loadOp = dyn_cast<I32Load8SOp>(op)) {
-    writer.writeByte(wc::Opcode::I32Load8S);
-    emitMemarg(loadOp.getOffset(), loadOp.getAlign());
-    return true;
-  }
-  if (auto loadOp = dyn_cast<I32Load8UOp>(op)) {
-    writer.writeByte(wc::Opcode::I32Load8U);
-    emitMemarg(loadOp.getOffset(), loadOp.getAlign());
-    return true;
-  }
-  if (auto loadOp = dyn_cast<I32Load16SOp>(op)) {
-    writer.writeByte(wc::Opcode::I32Load16S);
-    emitMemarg(loadOp.getOffset(), loadOp.getAlign());
-    return true;
-  }
-  if (auto loadOp = dyn_cast<I32Load16UOp>(op)) {
-    writer.writeByte(wc::Opcode::I32Load16U);
-    emitMemarg(loadOp.getOffset(), loadOp.getAlign());
-    return true;
-  }
-  if (auto loadOp = dyn_cast<I64Load8SOp>(op)) {
-    writer.writeByte(wc::Opcode::I64Load8S);
-    emitMemarg(loadOp.getOffset(), loadOp.getAlign());
-    return true;
-  }
-  if (auto loadOp = dyn_cast<I64Load8UOp>(op)) {
-    writer.writeByte(wc::Opcode::I64Load8U);
-    emitMemarg(loadOp.getOffset(), loadOp.getAlign());
-    return true;
-  }
-  if (auto loadOp = dyn_cast<I64Load16SOp>(op)) {
-    writer.writeByte(wc::Opcode::I64Load16S);
-    emitMemarg(loadOp.getOffset(), loadOp.getAlign());
-    return true;
-  }
-  if (auto loadOp = dyn_cast<I64Load16UOp>(op)) {
-    writer.writeByte(wc::Opcode::I64Load16U);
-    emitMemarg(loadOp.getOffset(), loadOp.getAlign());
-    return true;
-  }
-  if (auto loadOp = dyn_cast<I64Load32SOp>(op)) {
-    writer.writeByte(wc::Opcode::I64Load32S);
-    emitMemarg(loadOp.getOffset(), loadOp.getAlign());
-    return true;
-  }
-  if (auto loadOp = dyn_cast<I64Load32UOp>(op)) {
-    writer.writeByte(wc::Opcode::I64Load32U);
-    emitMemarg(loadOp.getOffset(), loadOp.getAlign());
-    return true;
-  }
-
-  // Stores
-  if (auto storeOp = dyn_cast<I32StoreOp>(op)) {
-    writer.writeByte(wc::Opcode::I32Store);
-    emitMemarg(storeOp.getOffset(), storeOp.getAlign());
-    return true;
-  }
-  if (auto storeOp = dyn_cast<I64StoreOp>(op)) {
-    writer.writeByte(wc::Opcode::I64Store);
-    emitMemarg(storeOp.getOffset(), storeOp.getAlign());
-    return true;
-  }
-  if (auto storeOp = dyn_cast<F32StoreOp>(op)) {
-    writer.writeByte(wc::Opcode::F32Store);
-    emitMemarg(storeOp.getOffset(), storeOp.getAlign());
-    return true;
-  }
-  if (auto storeOp = dyn_cast<F64StoreOp>(op)) {
-    writer.writeByte(wc::Opcode::F64Store);
-    emitMemarg(storeOp.getOffset(), storeOp.getAlign());
-    return true;
-  }
-  // Sub-width stores
-  if (auto storeOp = dyn_cast<I32Store8Op>(op)) {
-    writer.writeByte(wc::Opcode::I32Store8);
-    emitMemarg(storeOp.getOffset(), storeOp.getAlign());
-    return true;
-  }
-  if (auto storeOp = dyn_cast<I32Store16Op>(op)) {
-    writer.writeByte(wc::Opcode::I32Store16);
-    emitMemarg(storeOp.getOffset(), storeOp.getAlign());
-    return true;
-  }
-  if (auto storeOp = dyn_cast<I64Store8Op>(op)) {
-    writer.writeByte(wc::Opcode::I64Store8);
-    emitMemarg(storeOp.getOffset(), storeOp.getAlign());
-    return true;
-  }
-  if (auto storeOp = dyn_cast<I64Store16Op>(op)) {
-    writer.writeByte(wc::Opcode::I64Store16);
-    emitMemarg(storeOp.getOffset(), storeOp.getAlign());
-    return true;
-  }
-  if (auto storeOp = dyn_cast<I64Store32Op>(op)) {
-    writer.writeByte(wc::Opcode::I64Store32);
-    emitMemarg(storeOp.getOffset(), storeOp.getAlign());
-    return true;
-  }
-
-  // Memory size/grow
-  if (isa<MemorySizeOp>(op)) {
-    writer.writeByte(wc::Opcode::MemorySize);
-    writer.writeByte(0x00); // memory index 0
-    return true;
-  }
-  if (isa<MemoryGrowOp>(op)) {
-    writer.writeByte(wc::Opcode::MemoryGrow);
-    writer.writeByte(0x00); // memory index 0
     return true;
   }
 
@@ -1290,12 +741,6 @@ bool OpcodeEmitter::emitStackSwitchingOp(Operation *op) {
     return emitHandlers(op, resumeThrowOp.getHandlers());
   }
 
-  if (isa<BarrierOp>(op)) {
-    // Barrier is currently modeled as an identity stack fence in WasmStack IR.
-    writer.writeByte(wc::Opcode::Nop);
-    return true;
-  }
-
   if (auto switchOp = dyn_cast<SwitchOp>(op)) {
     writer.writeByte(wc::Opcode::Switch);
     auto contIdx =
@@ -1316,21 +761,5 @@ bool OpcodeEmitter::emitStackSwitchingOp(Operation *op) {
     return true;
   }
 
-  return false;
-}
-
-//===----------------------------------------------------------------------===//
-// Miscellaneous operations
-//===----------------------------------------------------------------------===//
-
-bool OpcodeEmitter::emitMiscOp(Operation *op) {
-  if (isa<DropOp>(op)) {
-    writer.writeByte(wc::Opcode::Drop);
-    return true;
-  }
-  if (isa<SelectOp>(op)) {
-    writer.writeByte(wc::Opcode::Select);
-    return true;
-  }
   return false;
 }
