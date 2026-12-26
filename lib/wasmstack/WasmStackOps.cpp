@@ -96,6 +96,10 @@ LogicalResult DataOp::verify() {
       global.getExportName())
     return emitOpError("base ")
            << base << " must be an immutable i32 global that is not exported";
+  auto init = global.getInit().getOps<I32ConstOp>();
+  if (init.empty() || (*init.begin()).getValue() != getOffset())
+    return emitOpError("base ")
+           << base << " must be initialized to the offset of the segment";
   return success();
 }
 
