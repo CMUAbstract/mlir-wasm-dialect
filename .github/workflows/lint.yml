@@ -67,3 +67,23 @@ jobs:
 
       - run: cargo fmt --check
       - run: cargo clippy -- -D warnings
+
+  deslop-please:
+    name: deslop-please
+    runs-on: ubuntu-24.04
+    env:
+      DESLOP_PLEASE_VERSION: 0.3.0
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Install deslop-please
+        run: |
+          curl -fsSL https://raw.githubusercontent.com/deterministic-machines/deslop-please/v${DESLOP_PLEASE_VERSION}/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Check C++
+        run: deslop-please --lang cpp --allow .deslop-please.allow
+
+      - name: Check Rust
+        working-directory: toolchain/wasmtime-executor
+        run: deslop-please --lang rust
