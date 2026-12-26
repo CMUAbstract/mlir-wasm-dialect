@@ -17,7 +17,6 @@
 #include "mlir/Tools/mlir-translate/MlirTranslateMain.h"
 #include "mlir/Tools/mlir-translate/Translation.h"
 #include "wasmstack/WasmStackDialect.h"
-#include "wasmstack/WasmStackOps.h"
 #include "llvm/Support/CommandLine.h"
 
 using namespace mlir;
