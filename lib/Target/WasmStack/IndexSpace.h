@@ -6,10 +6,10 @@
 //
 //===----------------------------------------------------------------------===//
 
-#ifndef TARGET_WASMSTACK_INDEXSPACE_H
-#define TARGET_WASMSTACK_INDEXSPACE_H
+#ifndef LIB_TARGET_WASMSTACK_INDEXSPACE_H
+#define LIB_TARGET_WASMSTACK_INDEXSPACE_H
 
-#include "Target/WasmStack/WasmBinaryConstants.h"
+#include "WasmBinaryConstants.h"
 #include "mlir/IR/BuiltinAttributes.h"
 #include "mlir/IR/BuiltinTypes.h"
 #include "mlir/Support/LogicalResult.h"
@@ -148,4 +148,4 @@ private:
 
 } // namespace mlir::wasmstack
 
-#endif // TARGET_WASMSTACK_INDEXSPACE_H
+#endif // LIB_TARGET_WASMSTACK_INDEXSPACE_H

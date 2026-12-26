@@ -6,10 +6,10 @@
 //
 //===----------------------------------------------------------------------===//
 
-#ifndef TARGET_WASMSTACK_RELOCATIONTRACKER_H
-#define TARGET_WASMSTACK_RELOCATIONTRACKER_H
+#ifndef LIB_TARGET_WASMSTACK_RELOCATIONTRACKER_H
+#define LIB_TARGET_WASMSTACK_RELOCATIONTRACKER_H
 
-#include "Target/WasmStack/WasmBinaryConstants.h"
+#include "WasmBinaryConstants.h"
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/SmallVector.h"
 
@@ -64,4 +64,4 @@ private:
 
 } // namespace mlir::wasmstack
 
-#endif // TARGET_WASMSTACK_RELOCATIONTRACKER_H
+#endif // LIB_TARGET_WASMSTACK_RELOCATIONTRACKER_H

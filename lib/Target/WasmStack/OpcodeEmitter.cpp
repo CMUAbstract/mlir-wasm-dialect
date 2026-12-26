@@ -6,9 +6,9 @@
 //
 //===----------------------------------------------------------------------===//
 
-#include "Target/WasmStack/OpcodeEmitter.h"
-#include "Target/WasmStack/TypeEncoding.h"
-#include "Target/WasmStack/WasmBinaryConstants.h"
+#include "OpcodeEmitter.h"
+#include "TypeEncoding.h"
+#include "WasmBinaryConstants.h"
 #include "wasmstack/WasmStackOps.h"
 
 using namespace mlir;

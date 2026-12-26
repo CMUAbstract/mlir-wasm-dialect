@@ -6,8 +6,8 @@
 //
 //===----------------------------------------------------------------------===//
 
-#ifndef TARGET_WASMSTACK_WASMBINARYCONSTANTS_H
-#define TARGET_WASMSTACK_WASMBINARYCONSTANTS_H
+#ifndef LIB_TARGET_WASMSTACK_WASMBINARYCONSTANTS_H
+#define LIB_TARGET_WASMSTACK_WASMBINARYCONSTANTS_H
 
 #include <cstdint>
 
@@ -353,4 +353,4 @@ constexpr uint32_t wasmMetadataVersion = 2;
 
 } // namespace mlir::wasmstack::wasm
 
-#endif // TARGET_WASMSTACK_WASMBINARYCONSTANTS_H
+#endif // LIB_TARGET_WASMSTACK_WASMBINARYCONSTANTS_H
