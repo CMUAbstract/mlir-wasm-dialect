@@ -1,4 +1,4 @@
-"""MLIR pass pipelines used by ``wami compile``."""
+"""MLIR pass pipelines used by ``wami compile`` and ``wami cc``."""
 
 from __future__ import annotations
 
