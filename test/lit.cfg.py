@@ -220,6 +220,12 @@ from wami import pipelines  # noqa: E402
 
 config.substitutions.append(
     (
+        "%cir_to_core_pipeline",
+        "--pass-pipeline='" + pipelines.builtin_module(pipelines.CIR_TO_CORE) + "'",
+    )
+)
+config.substitutions.append(
+    (
         "%core_contract_pipeline",
         "--pass-pipeline='"
         + pipelines.builtin_module(pipelines.CORE_CONTRACT_TO_WASMSTACK)

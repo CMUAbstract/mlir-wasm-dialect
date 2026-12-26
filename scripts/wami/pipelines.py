@@ -98,6 +98,25 @@ WAMI_TO_WASMSTACK = (
 
 _ERASE_UNREACHABLE_BLOCKS = "erase-unreachable-blocks"
 
+# Structured ClangIR -> one flat CFG per function. Allocas are hoisted first
+# because a goto or a switch case may jump past a declaration, leaving its
+# alloca in a block that no longer dominates the uses.
+CIR_FLATTEN = (
+    "cir-hoist-allocas",
+    "cir-flatten-cfg",
+    "cir-goto-solver",
+    "cir-fold-empty-branches",
+)
+
+# Flat ClangIR -> the core contract: func, arith, math, cf and ub with linear
+# memory expressed in the wami dialect. The conversion erases unreachable blocks
+# itself: only after it has replaced label addresses by numbers may a block
+# whose label has its address taken disappear.
+CIR_TO_CORE = (
+    *CIR_FLATTEN,
+    "convert-cir-to-core",
+)
+
 # cf -> scf. The lift fails on unreachable blocks and leaves the function
 # half-transformed. The canonicalization after it removes most of the flag
 # and poison traffic the lift introduces; control-flow-sink and
@@ -143,6 +162,11 @@ CORE_CONTRACT_TO_WASMSTACK = (
     LOWER_FRAME,
     *CORE_TO_WASMSTACK,
     *FOLD_LOCALS,
+)
+
+CIR_TO_WASMSTACK = (
+    *CIR_TO_CORE,
+    *CORE_CONTRACT_TO_WASMSTACK,
 )
 
 SCF_TO_LLVM_DIALECT = (

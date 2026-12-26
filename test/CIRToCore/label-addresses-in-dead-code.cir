@@ -1,0 +1,37 @@
+// RUN: wasm-opt %s %cir_to_core_pipeline | FileCheck %s
+
+!s32i = !cir.int<s, 32>
+!void = !cir.void
+
+// Without a computed goto, nothing branches to a label whose address is taken.
+// Its address is still a non-zero number.
+
+module attributes {dlti.dl_spec = #dlti.dl_spec<!cir.ptr<!cir.void> = #cir.ptr_spec<size = 32, abi = 32, preferred = 32, index = 32>>} {
+
+// CHECK: wami.global private @table size 4 align 4 initializer "\02\00\00\00"
+cir.global "private" internal @table = #cir.block_addr_info<@address_in_global, "dead"> : !cir.ptr<!void> align(4)
+
+// CHECK-LABEL: func.func @address_in_code(
+// CHECK:         %[[ADDRESS:.*]] = arith.constant 1 : i32
+// CHECK-NEXT:    return %[[ADDRESS]] : i32
+// CHECK-NEXT:  }
+cir.func @address_in_code() -> !cir.ptr<!void> {
+  %0 = cir.block_address <@address_in_code, "dead"> : !cir.ptr<!void>
+  cir.return %0 : !cir.ptr<!void>
+^bb1:
+  cir.label "dead"
+  %1 = cir.const #cir.ptr<null> : !cir.ptr<!void>
+  cir.return %1 : !cir.ptr<!void>
+}
+
+// CHECK-LABEL: func.func @address_in_global(
+// CHECK:         return
+// CHECK-NEXT:  }
+cir.func @address_in_global() {
+  cir.return
+^bb1:
+  cir.label "dead"
+  cir.trap
+}
+
+}
