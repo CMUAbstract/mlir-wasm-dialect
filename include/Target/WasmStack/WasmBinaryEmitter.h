@@ -14,10 +14,10 @@
 
 namespace mlir::wasmstack {
 
-/// Emit a WasmStack module as a WebAssembly binary (.wasm) to the given stream.
-/// When relocatable is true, emits a relocatable object file (.o) with
-/// linking and relocation custom sections for use with wasm-ld.
-/// Returns success/failure.
+/// Emits the `wasmstack.module` that `moduleOp` is, or is the only one nested
+/// in, as a WebAssembly binary (.wasm). When `relocatable` is true, emits a
+/// relocatable object file (.o) with linking and relocation custom sections
+/// for use with wasm-ld.
 mlir::LogicalResult emitWasmBinary(Operation *moduleOp,
                                    llvm::raw_ostream &output,
                                    bool relocatable = false);
