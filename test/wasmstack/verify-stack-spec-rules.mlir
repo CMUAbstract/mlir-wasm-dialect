@@ -133,3 +133,14 @@ wasmstack.module @dead_code_result_type {
     wasmstack.f32.const 1.0
   }
 }
+
+// -----
+
+wasmstack.module @br_if_in_dead_code {
+  wasmstack.func @f : () -> i32 {
+    wasmstack.block @l : ([]) -> [i32] {
+      wasmstack.unreachable
+      wasmstack.br_if @l
+    }
+  }
+}
