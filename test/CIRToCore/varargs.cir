@@ -4,6 +4,7 @@
 !s32i = !cir.int<s, 32>
 !s64i = !cir.int<s, 64>
 !s128i = !cir.int<s, 128>
+!s65i = !cir.int<s, 65, bitint>
 !f128 = !cir.long_double<!cir.f128>
 !void = !cir.void
 
@@ -11,10 +12,11 @@
 !rec_C = !cir.struct<"C" {data !s8i}>
 !rec_D = !cir.struct<"D" {data !cir.double}>
 !rec_E = !cir.struct<"E" {}>
+!rec_B = !cir.struct<"B" {data !s65i}>
 !v4s32 = !cir.vector<4 x !s32i>
 !cfloat = !cir.complex<!cir.float>
 
-module attributes {dlti.dl_spec = #dlti.dl_spec<!cir.ptr<!cir.void> = #cir.ptr_spec<size = 32, abi = 32, preferred = 32, index = 32>>} {
+module attributes {cir.record_layouts = {B = #cir.record_layout<arg_passing_kind = can_pass_in_regs, has_trivial_dtor = true, record_align = 8>}, dlti.dl_spec = #dlti.dl_spec<!cir.ptr<!cir.void> = #cir.ptr_spec<size = 32, abi = 32, preferred = 32, index = 32>>} {
 
 // CHECK-LABEL: func.func private @printf(
 // CHECK-SAME:    i32, i32) -> i32
@@ -448,4 +450,32 @@ cir.func @vector_arguments_keep_their_memory_layout(%i: !s32i, %b: !cir.vector<2
   cir.return
 }
 
+
+// A `_BitInt` of more than 64 bits is aligned to 8 bytes, unlike an `__int128`,
+// also in the variadic buffer.
+
+// CHECK-LABEL: func.func @wide_bitint_slots(
+// CHECK:         [[BUFFER:%[^ ,:)]+]] = wami.alloca size 64 align 16 : i32
+// CHECK-NEXT:    wami.store [[BUFFER]], {{%[^ ,:)]+}} : i32
+// CHECK-NEXT:    [[OFFSET1:%[^ ,:)]+]] = arith.constant 8 : i32
+// CHECK-NEXT:    arith.addi [[BUFFER]], [[OFFSET1]] : i32
+// CHECK:         [[OFFSET2:%[^ ,:)]+]] = arith.constant 24 : i32
+// CHECK-NEXT:    arith.addi [[BUFFER]], [[OFFSET2]] : i32
+// CHECK:         [[OFFSET3:%[^ ,:)]+]] = arith.constant 48 : i32
+// CHECK-NEXT:    arith.addi [[BUFFER]], [[OFFSET3]] : i32
+// CHECK:         call @variadic(
+cir.func @wide_bitint_slots(%n: !s32i, %bits: !s65i, %record: !rec_B, %wide: !s128i) {
+  cir.call @variadic(%n, %n, %bits, %record, %wide) : (!s32i, !s32i, !s65i, !rec_B, !s128i) -> ()
+  cir.return
+}
+
+// CHECK-LABEL: func.func @va_arg_wide_bitint(
+// CHECK:         arith.constant 7 : i32
+// CHECK:         arith.constant -8 : i32
+// CHECK:         arith.constant 16 : i32
+// CHECK:         wami.scalar_load {{%[^ ,:)]+}} : i128
+cir.func @va_arg_wide_bitint(%list: !cir.ptr<!cir.ptr<!void>>) -> !s65i {
+  %0 = cir.va_arg %list : (!cir.ptr<!cir.ptr<!void>>) -> !s65i
+  cir.return %0 : !s65i
+}
 }
