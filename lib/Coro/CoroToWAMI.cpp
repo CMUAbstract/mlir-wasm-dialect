@@ -27,8 +27,15 @@ namespace mlir::coro {
 #include "Coro/CoroPasses.h.inc"
 
 namespace {
-/// Value of a runtime slot's state global.
-enum class SlotState : int32_t { Empty = 0, Ready = 1, Done = 2, Canceled = 3 };
+/// Value of a runtime slot's state global. A coroutine is Running while a
+/// resume of it is in progress, and finished from Done on.
+enum class SlotState : int32_t {
+  Empty = 0,
+  Ready = 1,
+  Running = 2,
+  Done = 3,
+  Canceled = 4
+};
 
 /// Storage for the coroutine created by one coro.spawn call site.
 struct RuntimeSlot {
@@ -50,8 +57,6 @@ struct KindRuntime {
   SmallVector<RuntimeSlot, 1> slots;
   FlatSymbolRefAttr tagSym;
   FlatSymbolRefAttr helperSym;
-  /// Null if the kind has several slots.
-  FlatSymbolRefAttr singleSlotContHelperSym;
 
   /// The resume signature and continuation type shared by all slots.
   const RuntimeSlot &signature() const { return slots.front(); }
@@ -106,14 +111,43 @@ static Value selectSlotState(OpBuilder &b, Location loc, Value handle,
   return selectedState;
 }
 
-/// Returns whether `state` is Ready, and traps if it is Empty. Computes
-/// Ready / state, which divides by zero for Empty, because WasmSSA has no
-/// unreachable op.
-static Value emitIsReadyOrTrapIfEmpty(OpBuilder &b, Location loc, Value state) {
-  static_assert(static_cast<int32_t>(SlotState::Empty) == 0 &&
-                static_cast<int32_t>(SlotState::Ready) == 1);
-  Value ready = createSlotStateConst(b, loc, SlotState::Ready);
-  return wasmssa::DivUIOp::create(b, loc, ready, state);
+/// Returns the continuation of the slot that `handle`, which must be valid,
+/// refers to. Avoids selecting a reference for a single slot so that runtimes
+/// without ref-select support can execute coroutines that have a single spawn
+/// site.
+static Value selectSlotCont(OpBuilder &b, Location loc, Value handle,
+                            ArrayRef<RuntimeSlot> slots) {
+  Value selectedCont = loadSlotCont(b, loc, slots.front());
+  for (const RuntimeSlot &slot : slots.drop_front()) {
+    Value match = emitHandleMatches(b, loc, handle, slot);
+    selectedCont =
+        createSelect(b, loc, loadSlotCont(b, loc, slot), selectedCont, match);
+  }
+  return selectedCont;
+}
+
+/// Updates the slot that `handle`, which must be valid, refers to. Avoids
+/// selecting a reference for a single slot, like selectSlotCont.
+static void storeSelectedSlot(OpBuilder &b, Location loc, Value handle,
+                              ArrayRef<RuntimeSlot> slots, Value state,
+                              Value cont) {
+  for (const RuntimeSlot &slot : slots) {
+    Value newState = state;
+    Value newCont = cont;
+    if (slots.size() > 1) {
+      Value match = emitHandleMatches(b, loc, handle, slot);
+      newState =
+          createSelect(b, loc, state, loadSlotState(b, loc, slot), match);
+      newCont = createSelect(b, loc, cont, loadSlotCont(b, loc, slot), match);
+    }
+    wasmssa::GlobalSetOp::create(b, loc, slot.stateGlobal, newState);
+    wasmssa::GlobalSetOp::create(b, loc, slot.contGlobal, newCont);
+  }
+}
+
+/// Divides by `value` because WasmSSA has no unreachable op.
+static void emitTrapIfZero(OpBuilder &b, Location loc, Value value) {
+  wasmssa::DivUIOp::create(b, loc, createI32Const(b, loc, 1), value);
 }
 
 /// Returns the op defining @symName, or a null op if the symbol is free. Fails
@@ -278,41 +312,6 @@ static FailureOr<wasmssa::FuncOp> ensureHelperFunc(ModuleOp module,
   return *existing;
 }
 
-/// Ensures `coro.rt.cont.<kind>(handle)`, which returns the continuation of the
-/// kind's only slot, or null if `handle` is not the slot's, so that resuming
-/// the result traps. Branches rather than selecting a reference so that
-/// runtimes without ref-select support can execute coroutines that have a
-/// single spawn site.
-static FailureOr<FlatSymbolRefAttr>
-ensureSingleSlotContHelper(ModuleOp module, StringRef kind,
-                           const RuntimeSlot &slot, OpBuilder &moduleBuilder) {
-  Location loc = module.getLoc();
-  Type contType = slot.getNullableContType();
-  FailureOr<wasmssa::FuncOp> helperFunc = ensureHelperFunc(
-      module, ("coro.rt.cont." + kind).str(),
-      moduleBuilder.getFunctionType(moduleBuilder.getI64Type(), contType),
-      moduleBuilder);
-  if (failed(helperFunc))
-    return failure();
-  auto helperSym = FlatSymbolRefAttr::get(helperFunc->getSymNameAttr());
-  if (!helperFunc->getBody().empty())
-    return helperSym;
-
-  Block *entry = helperFunc->addEntryBlock();
-  Block *onMismatch = &helperFunc->getBody().emplaceBlock();
-  OpBuilder b = OpBuilder::atBlockBegin(entry);
-  Value handle = wasmssa::LocalGetOp::create(b, loc, entry->getArgument(0));
-  Value matches = emitHandleMatches(b, loc, handle, slot);
-  auto ifOp = wasmssa::IfOp::create(b, loc, matches, /*inputs=*/ValueRange(),
-                                    /*target=*/onMismatch);
-  b.setInsertionPointToStart(ifOp.createIfBlock());
-  wasmssa::ReturnOp::create(b, loc, loadSlotCont(b, loc, slot));
-  b.setInsertionPointToStart(onMismatch);
-  Value nullCont = wami::RefNullOp::create(b, loc, contType);
-  wasmssa::ReturnOp::create(b, loc, nullCont);
-  return helperSym;
-}
-
 /// Ensures `coro.rt.resume.<kind>(cont, resume args...) -> (done, next cont,
 /// payloads...)`, which resumes `cont` until it yields or returns.
 static FailureOr<FlatSymbolRefAttr>
@@ -396,72 +395,6 @@ static void replaceResumeResults(wasmssa::FuncCallOp callOp,
   callOp.getResult(1).replaceAllUsesWith(helperCall.getResult(0));
   for (unsigned i = 2, e = callOp.getNumResults(); i < e; ++i)
     callOp.getResult(i).replaceAllUsesWith(helperCall.getResult(i));
-}
-
-static void lowerResumeSingleSlot(wasmssa::FuncCallOp callOp,
-                                  const KindRuntime &runtime) {
-  OpBuilder b(callOp);
-  Location loc = callOp.getLoc();
-  const RuntimeSlot &slot = runtime.slots.front();
-  auto contCall = wasmssa::FuncCallOp::create(
-      b, loc, slot.getNullableContType(), runtime.singleSlotContHelperSym,
-      callOp.getOperand(0));
-  wasmssa::FuncCallOp helperCall =
-      emitResumeHelperCall(b, callOp, runtime, contCall.getResult(0));
-  Value ready = createSlotStateConst(b, loc, SlotState::Ready);
-  Value doneState = createSlotStateConst(b, loc, SlotState::Done);
-  Value resumedState =
-      createSelect(b, loc, doneState, ready, helperCall.getResult(0));
-  wasmssa::GlobalSetOp::create(b, loc, slot.stateGlobal, resumedState);
-  wasmssa::GlobalSetOp::create(b, loc, slot.contGlobal,
-                               helperCall.getResult(1));
-  replaceResumeResults(callOp, helperCall);
-}
-
-static void lowerResumeMultiSlot(wasmssa::FuncCallOp callOp,
-                                 const KindRuntime &runtime) {
-  OpBuilder b(callOp);
-  Location loc = callOp.getLoc();
-  ArrayRef<RuntimeSlot> slots = runtime.slots;
-  Value nullCont = wami::RefNullOp::create(
-      b, loc, runtime.signature().getNullableContType());
-
-  SmallVector<Value> matches;
-  for (const RuntimeSlot &slot : slots)
-    matches.push_back(emitHandleMatches(b, loc, callOp.getOperand(0), slot));
-
-  Value selectedCont = nullCont;
-  Value selectedState = createSlotStateConst(b, loc, SlotState::Empty);
-  for (auto [slot, match] : llvm::zip_equal(slots, matches)) {
-    Value candidateCont = loadSlotCont(b, loc, slot);
-    Value candidateState = loadSlotState(b, loc, slot);
-    selectedCont = createSelect(b, loc, candidateCont, selectedCont, match);
-    selectedState = createSelect(b, loc, candidateState, selectedState, match);
-  }
-
-  Value ready = createSlotStateConst(b, loc, SlotState::Ready);
-  Value isReady =
-      wasmssa::EqOp::create(b, loc, b.getI32Type(), selectedState, ready);
-  Value safeCont = createSelect(b, loc, selectedCont, nullCont, isReady);
-  wasmssa::FuncCallOp helperCall =
-      emitResumeHelperCall(b, callOp, runtime, safeCont);
-  Value doneState = createSlotStateConst(b, loc, SlotState::Done);
-  Value resumedState =
-      createSelect(b, loc, doneState, ready, helperCall.getResult(0));
-
-  for (auto [slot, match] : llvm::zip_equal(slots, matches)) {
-    Value oldState = loadSlotState(b, loc, slot);
-    Value oldCont = loadSlotCont(b, loc, slot);
-    Value stateWhenReady =
-        createSelect(b, loc, resumedState, oldState, isReady);
-    Value contWhenReady =
-        createSelect(b, loc, helperCall.getResult(1), oldCont, isReady);
-    Value finalState = createSelect(b, loc, stateWhenReady, oldState, match);
-    Value finalCont = createSelect(b, loc, contWhenReady, oldCont, match);
-    wasmssa::GlobalSetOp::create(b, loc, slot.stateGlobal, finalState);
-    wasmssa::GlobalSetOp::create(b, loc, slot.contGlobal, finalCont);
-  }
-  replaceResumeResults(callOp, helperCall);
 }
 
 namespace {
@@ -607,13 +540,6 @@ LogicalResult CoroWAMILowering::materializeKindRuntime(StringRef kind,
     return failure();
   runtime.tagSym = *tagSym;
   runtime.helperSym = *helperSym;
-  if (runtime.slots.size() > 1)
-    return success();
-  FailureOr<FlatSymbolRefAttr> contHelperSym =
-      ensureSingleSlotContHelper(module, kind, signature, moduleBuilder);
-  if (failed(contHelperSym))
-    return failure();
-  runtime.singleSlotContHelperSym = *contHelperSym;
   return success();
 }
 
@@ -678,10 +604,26 @@ LogicalResult CoroWAMILowering::lowerResume(wasmssa::FuncCallOp callOp,
     return callOp.emitError(
         "resume payload result types do not match implementation");
 
-  if (runtime->singleSlotContHelperSym)
-    lowerResumeSingleSlot(callOp, *runtime);
-  else
-    lowerResumeMultiSlot(callOp, *runtime);
+  OpBuilder b(callOp);
+  Location loc = callOp.getLoc();
+  Value handle = callOp.getOperand(0);
+  Value state = selectSlotState(b, loc, handle, runtime->slots);
+  Value ready = createSlotStateConst(b, loc, SlotState::Ready);
+  emitTrapIfZero(b, loc,
+                 wasmssa::EqOp::create(b, loc, b.getI32Type(), state, ready));
+
+  Value cont = selectSlotCont(b, loc, handle, runtime->slots);
+  Value running = createSlotStateConst(b, loc, SlotState::Running);
+  Value nullCont = wami::RefNullOp::create(b, loc, cont.getType());
+  storeSelectedSlot(b, loc, handle, runtime->slots, running, nullCont);
+  wasmssa::FuncCallOp helperCall =
+      emitResumeHelperCall(b, callOp, *runtime, cont);
+  Value done = createSlotStateConst(b, loc, SlotState::Done);
+  Value resumedState =
+      createSelect(b, loc, done, ready, helperCall.getResult(0));
+  storeSelectedSlot(b, loc, handle, runtime->slots, resumedState,
+                    helperCall.getResult(1));
+  replaceResumeResults(callOp, helperCall);
   return success();
 }
 
@@ -725,20 +667,17 @@ LogicalResult CoroWAMILowering::lowerCancel(wasmssa::FuncCallOp callOp,
 
   OpBuilder b(callOp);
   Location loc = callOp.getLoc();
-  Value state = selectSlotState(b, loc, callOp.getOperand(0), runtime->slots);
-  emitIsReadyOrTrapIfEmpty(b, loc, state);
+  Value handle = callOp.getOperand(0);
+  Value state = selectSlotState(b, loc, handle, runtime->slots);
+  emitTrapIfZero(b, loc, state);
+  Value running = createSlotStateConst(b, loc, SlotState::Running);
+  emitTrapIfZero(b, loc,
+                 wasmssa::NeOp::create(b, loc, b.getI32Type(), state, running));
+
+  Value canceled = createSlotStateConst(b, loc, SlotState::Canceled);
   Value nullCont = wami::RefNullOp::create(
       b, loc, runtime->signature().getNullableContType());
-  Value canceled = createSlotStateConst(b, loc, SlotState::Canceled);
-  for (const RuntimeSlot &slot : runtime->slots) {
-    Value match = emitHandleMatches(b, loc, callOp.getOperand(0), slot);
-    Value oldState = loadSlotState(b, loc, slot);
-    Value oldCont = loadSlotCont(b, loc, slot);
-    Value newState = createSelect(b, loc, canceled, oldState, match);
-    Value newCont = createSelect(b, loc, nullCont, oldCont, match);
-    wasmssa::GlobalSetOp::create(b, loc, slot.stateGlobal, newState);
-    wasmssa::GlobalSetOp::create(b, loc, slot.contGlobal, newCont);
-  }
+  storeSelectedSlot(b, loc, handle, runtime->slots, canceled, nullCont);
   return success();
 }
 
@@ -757,9 +696,10 @@ LogicalResult CoroWAMILowering::lowerIsDone(wasmssa::FuncCallOp callOp,
   OpBuilder b(callOp);
   Location loc = callOp.getLoc();
   Value state = selectSlotState(b, loc, callOp.getOperand(0), runtime->slots);
-  Value isReady = emitIsReadyOrTrapIfEmpty(b, loc, state);
-  Value done = wasmssa::EqzOp::create(b, loc, b.getI32Type(), isReady);
-  callOp.getResult(0).replaceAllUsesWith(done);
+  emitTrapIfZero(b, loc, state);
+  Value done = createSlotStateConst(b, loc, SlotState::Done);
+  callOp.getResult(0).replaceAllUsesWith(
+      wasmssa::GeUIOp::create(b, loc, b.getI32Type(), state, done));
   return success();
 }
 

@@ -142,6 +142,7 @@ static LogicalResult validateKindAndComputeLayout(ModuleOp module,
   }
 
   SmallVector<Type> fields{IntegerType::get(ctx, 64), IntegerType::get(ctx, 1),
+                           IntegerType::get(ctx, 1),
                            LLVM::LLVMPointerType::get(ctx)};
   assert(fields.size() == SpawnArgsBase &&
          "fixed runtime fields must match RuntimeField");

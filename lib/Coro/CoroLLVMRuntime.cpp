@@ -232,6 +232,7 @@ static void buildSpawnHelperBody(LLVM::LLVMFuncOp helper,
       LLVM::CallOp::create(b, loc, decls.mallocFn, sizeI32).getResult(), info};
   rt.store(b, loc, MagicField, createLLVMConstU64(b, loc, info.magic));
   rt.storeDone(b, loc, false);
+  rt.storeRunning(b, loc, false);
   rt.clearFrame(b, loc);
   rt.storeFields(b, loc, SpawnArgsBase, entry->getArguments());
 
@@ -248,7 +249,7 @@ static void buildResumeHelperBody(LLVM::LLVMFuncOp helper,
   Block *entry = helper.addEntryBlock(b);
   Block *trapBlock = &body.emplaceBlock();
   Block *checkMagicBlock = &body.emplaceBlock();
-  Block *checkFinishedBlock = &body.emplaceBlock();
+  Block *checkResumableBlock = &body.emplaceBlock();
   Block *startBlock = &body.emplaceBlock();
   Block *firstStartBlock = &body.emplaceBlock();
   Block *resumeExistingBlock = &body.emplaceBlock();
@@ -256,14 +257,17 @@ static void buildResumeHelperBody(LLVM::LLVMFuncOp helper,
 
   auto resumeArgs = entry->getArguments().drop_front();
   ValidatedHandle validated = emitHandleValidation(
-      entry, trapBlock, checkMagicBlock, checkFinishedBlock, loc, info);
+      entry, trapBlock, checkMagicBlock, checkResumableBlock, loc, info);
   const RuntimeObjectRef &rt = validated.rt;
 
-  b.setInsertionPointToStart(checkFinishedBlock);
+  b.setInsertionPointToStart(checkResumableBlock);
   Value isFinished = rt.load(b, loc, DoneField);
-  LLVM::CondBrOp::create(b, loc, isFinished, trapBlock, startBlock);
+  Value isRunning = rt.load(b, loc, RunningField);
+  Value isNotResumable = LLVM::OrOp::create(b, loc, isFinished, isRunning);
+  LLVM::CondBrOp::create(b, loc, isNotResumable, trapBlock, startBlock);
 
   b.setInsertionPointToStart(startBlock);
+  rt.storeRunning(b, loc, true);
   rt.storeFields(b, loc, info.resumeArgsBase, resumeArgs);
   Value frame = rt.load(b, loc, FrameField);
   Value isFirstStart = LLVM::ICmpOp::create(b, loc, LLVM::ICmpPredicate::eq,
@@ -284,6 +288,7 @@ static void buildResumeHelperBody(LLVM::LLVMFuncOp helper,
   LLVM::BrOp::create(b, loc, collectBlock);
 
   b.setInsertionPointToStart(collectBlock);
+  rt.storeRunning(b, loc, false);
   SmallVector<Value> resumeResults{entry->getArgument(0),
                                    rt.load(b, loc, DoneField)};
   llvm::append_range(resumeResults, rt.loadFields(b, loc, info.payloadsBase,
@@ -325,12 +330,17 @@ static void buildCancelHelperBody(LLVM::LLVMFuncOp helper,
   Block *entry = helper.addEntryBlock(b);
   Block *trapBlock = &body.emplaceBlock();
   Block *checkMagicBlock = &body.emplaceBlock();
+  Block *checkRunningBlock = &body.emplaceBlock();
   Block *freeBlock = &body.emplaceBlock();
   Block *retBlock = &body.emplaceBlock();
   Block *destroyBlock = &body.emplaceBlock();
 
   auto [rt, nullPtr] = emitHandleValidation(entry, trapBlock, checkMagicBlock,
-                                            freeBlock, loc, info);
+                                            checkRunningBlock, loc, info);
+
+  b.setInsertionPointToStart(checkRunningBlock);
+  Value isRunning = rt.load(b, loc, RunningField);
+  LLVM::CondBrOp::create(b, loc, isRunning, trapBlock, freeBlock);
 
   b.setInsertionPointToStart(freeBlock);
   Value frame = rt.load(b, loc, FrameField);
