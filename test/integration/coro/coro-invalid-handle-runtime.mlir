@@ -3,16 +3,18 @@
 // RUN: not %run_wizard_bin --invoke resume_invalid --input %t.wami.wasm 2>&1 | FileCheck %s
 // RUN: not %run_wizard_bin --invoke is_done_invalid --input %t.wami.wasm 2>&1 | FileCheck %s
 // RUN: not %run_wizard_bin --invoke cancel_invalid --input %t.wami.wasm 2>&1 | FileCheck %s
+// RUN: not %run_wizard_bin --invoke is_done_beyond_address_space --input %t.wami.wasm 2>&1 | FileCheck %s
 // RUN: wasm-opt %s --coro-verify-intrinsics --coro-normalize -o %t.norm.mlir
 // RUN: mlir-opt %t.norm.mlir --lower-affine --convert-scf-to-cf --convert-arith-to-llvm="index-bitwidth=32" --convert-func-to-llvm="index-bitwidth=32" --memref-expand --expand-strided-metadata --finalize-memref-to-llvm="index-bitwidth=32" --convert-cf-to-llvm="index-bitwidth=32" --convert-to-llvm --reconcile-unrealized-casts -o %t.prellvm.mlir
 // RUN: wasm-opt %t.prellvm.mlir --coro-to-llvm -o %t.coro.llvm.mlir
 // RUN: mlir-translate %t.coro.llvm.mlir --mlir-to-llvmir -o %t.llvm.ll
 // RUN: opt -passes='coro-early,coro-split,coro-elide,coro-cleanup' %t.llvm.ll -o %t.llvm.opt.ll
 // RUN: llc -filetype=obj -mtriple=wasm32-wasi %t.llvm.opt.ll -o %t.llvm.o
-// RUN: wasm-ld --no-entry --allow-undefined --export=resume_invalid --export=is_done_invalid --export=cancel_invalid --export-memory -o %t.llvm.wasm %t.llvm.o
+// RUN: wasm-ld --no-entry --allow-undefined --export=resume_invalid --export=is_done_invalid --export=cancel_invalid --export=is_done_beyond_address_space --export-memory -o %t.llvm.wasm %t.llvm.o
 // RUN: not %run_wizard_bin --invoke resume_invalid --input %t.llvm.wasm 2>&1 | FileCheck %s
 // RUN: not %run_wizard_bin --invoke is_done_invalid --input %t.llvm.wasm 2>&1 | FileCheck %s
 // RUN: not %run_wizard_bin --invoke cancel_invalid --input %t.llvm.wasm 2>&1 | FileCheck %s
+// RUN: not %run_wizard_bin --invoke is_done_beyond_address_space --input %t.llvm.wasm 2>&1 | FileCheck %s
 
 // Every use of a handle that no coro.spawn returned traps in both lowerings.
 // CHECK: !trap
@@ -45,6 +47,15 @@ module {
 
   func.func @is_done_invalid() -> i32 attributes { exported } {
     %invalid = func.call @spawn_and_invalidate_handle() : () -> i64
+    %done = func.call @coro.is_done.oneshot(%invalid) : (i64) -> i1
+    %r = arith.extui %done : i1 to i32
+    return %r : i32
+  }
+
+  func.func @is_done_beyond_address_space() -> i32 attributes { exported } {
+    %h = func.call @coro.spawn.oneshot() : () -> i64
+    %address_space_size = arith.constant 4294967296 : i64
+    %invalid = arith.addi %h, %address_space_size : i64
     %done = func.call @coro.is_done.oneshot(%invalid) : (i64) -> i1
     %r = arith.extui %done : i1 to i32
     return %r : i32

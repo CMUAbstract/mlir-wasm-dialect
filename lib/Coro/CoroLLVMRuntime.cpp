@@ -9,6 +9,7 @@
 #include "CoroLLVMRuntime.h"
 
 #include "mlir/IR/SymbolTable.h"
+#include <limits>
 
 namespace mlir::coro {
 
@@ -183,7 +184,8 @@ struct ValidatedHandle {
 } // namespace
 
 /// Emits the prologue shared by the handle-taking helpers: `entry` converts the
-/// handle argument to a runtime object pointer and traps if it is null, then
+/// handle argument to a runtime object pointer and traps if it is null or not a
+/// wasm32 address, then
 /// `checkMagicBlock` branches to `validBlock` if the object's magic matches the
 /// kind and traps otherwise.
 static ValidatedHandle emitHandleValidation(Block *entry, Block *trapBlock,
@@ -198,7 +200,12 @@ static ValidatedHandle emitHandleValidation(Block *entry, Block *trapBlock,
   Value nullPtr = createLLVMNullPtr(b, loc);
   Value isNull =
       LLVM::ICmpOp::create(b, loc, LLVM::ICmpPredicate::eq, rt.ptr, nullPtr);
-  LLVM::CondBrOp::create(b, loc, isNull, trapBlock, checkMagicBlock);
+  Value isBeyondAddressSpace = LLVM::ICmpOp::create(
+      b, loc, LLVM::ICmpPredicate::ugt, entry->getArgument(0),
+      createLLVMConstU64(b, loc, std::numeric_limits<uint32_t>::max()));
+  Value pointsNowhere =
+      LLVM::OrOp::create(b, loc, isNull, isBeyondAddressSpace);
+  LLVM::CondBrOp::create(b, loc, pointsNowhere, trapBlock, checkMagicBlock);
 
   b.setInsertionPointToStart(checkMagicBlock);
   Value magic = rt.load(b, loc, MagicField);
