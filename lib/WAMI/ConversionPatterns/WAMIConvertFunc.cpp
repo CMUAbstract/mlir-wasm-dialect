@@ -66,6 +66,11 @@ static void createFuncImport(func::FuncOp op, FunctionType type,
       rewriter, op.getLoc(), op.getName(), moduleName, importName, type);
   copyLinkageAttributes(op, importOp);
   importOp->removeAttr(op.getSymVisibilityAttrName());
+  // The import name alone does not show that the declaration asked for it if it
+  // is the name of the symbol, but the linker treats such an import
+  // differently.
+  if (Attribute name = op->getAttr(WAMIDialect::getImportNameAttrName()))
+    importOp->setAttr(WAMIDialect::getImportNameAttrName(), name);
 }
 
 namespace {

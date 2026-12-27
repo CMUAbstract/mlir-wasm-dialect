@@ -13,7 +13,7 @@ func.func private @external(i32, i1) -> i1
 // CHECK: wasmssa.import_func "external_weak" from "env" as @external_weak : (f64) -> (i64, f32) {wasm.binding = "weak"}
 func.func private @external_weak(f64) -> (i64, f32) attributes { wasm.binding = "weak" }
 
-// CHECK: wasmssa.import_func "log" from "host" as @legacy_host_import : (i32) -> (){{$}}
+// CHECK: wasmssa.import_func "log" from "host" as @legacy_host_import : (i32) -> () {wasm.import_name = "log"}
 func.func private @legacy_host_import(i32) attributes { wasm.import_module = "host", wasm.import_name = "log" }
 
 // CHECK-LABEL:   wasmssa.func @static_helper(
