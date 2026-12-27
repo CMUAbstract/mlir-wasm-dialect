@@ -247,8 +247,17 @@ struct CopyOpLowering : CIRToCorePattern<cir::CopyOp> {
   }
 };
 
-/// wasm's memory.copy has memmove semantics, so it serves both libc functions.
-/// The libc functions themselves are never called: programs may redefine them.
+/// The length of a copy or fill: a value, or an attribute if it is constant.
+Value getByteCount(OpBuilder &builder, Location loc, Value length) {
+  return zextOrTruncToAddressWidth(builder, loc, length);
+}
+Value getByteCount(OpBuilder &builder, Location loc, uint64_t length) {
+  return createAddressConstant(builder, loc, length);
+}
+
+/// wasm's memory.copy has memmove semantics, so it serves every kind of copy.
+/// The libc functions themselves are never called: programs may redefine them,
+/// and the inline builtins promise not to call anything.
 template <typename SourceOp>
 struct MemoryCopyOpLowering : CIRToCorePattern<SourceOp> {
   using CIRToCorePattern<SourceOp>::CIRToCorePattern;
@@ -256,23 +265,23 @@ struct MemoryCopyOpLowering : CIRToCorePattern<SourceOp> {
   LogicalResult
   matchAndRewrite(SourceOp op, typename SourceOp::Adaptor adaptor,
                   ConversionPatternRewriter &rewriter) const override {
-    Value length =
-        zextOrTruncToAddressWidth(rewriter, op.getLoc(), adaptor.getLen());
+    Value length = getByteCount(rewriter, op.getLoc(), adaptor.getLen());
     rewriter.replaceOpWithNewOp<wami::MemoryCopyOp>(op, adaptor.getDst(),
                                                     adaptor.getSrc(), length);
     return success();
   }
 };
 
-struct MemSetOpLowering : CIRToCorePattern<cir::MemSetOp> {
-  using CIRToCorePattern::CIRToCorePattern;
+template <typename SourceOp>
+struct MemoryFillOpLowering : CIRToCorePattern<SourceOp> {
+  using CIRToCorePattern<SourceOp>::CIRToCorePattern;
 
   LogicalResult
-  matchAndRewrite(cir::MemSetOp op, OpAdaptor adaptor,
+  matchAndRewrite(SourceOp op, typename SourceOp::Adaptor adaptor,
                   ConversionPatternRewriter &rewriter) const override {
     Location loc = op.getLoc();
     Value byte = zextOrTruncToAddressWidth(rewriter, loc, adaptor.getVal());
-    Value length = zextOrTruncToAddressWidth(rewriter, loc, adaptor.getLen());
+    Value length = getByteCount(rewriter, loc, adaptor.getLen());
     rewriter.replaceOpWithNewOp<wami::MemoryFillOp>(op, adaptor.getDst(), byte,
                                                     length);
     return success();
@@ -290,8 +299,10 @@ void populateCIRConvertMemoryPatterns(ConversionContext &context,
                PtrStrideOpLowering, PtrDiffOpLowering, PtrMaskOpLowering>(
       context, mlirContext);
   patterns.add<CopyOpLowering, MemoryCopyOpLowering<cir::MemCpyOp>,
-               MemoryCopyOpLowering<cir::MemMoveOp>, MemSetOpLowering>(
-      context, mlirContext);
+               MemoryCopyOpLowering<cir::MemCpyInlineOp>,
+               MemoryCopyOpLowering<cir::MemMoveOp>,
+               MemoryFillOpLowering<cir::MemSetOp>,
+               MemoryFillOpLowering<cir::MemSetInlineOp>>(context, mlirContext);
 }
 
 } // namespace mlir::cirtocore
