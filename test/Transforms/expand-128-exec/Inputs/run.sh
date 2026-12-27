@@ -19,6 +19,7 @@ run_wasi=$4
 work=$5
 here=$(cd "$(dirname "$0")" && pwd)
 sysroot_lib=$wasi_sdk/share/wasi-sysroot/lib/wasm32-wasi
+builtins=$("$wasi_sdk/bin/clang" --target=wasm32-wasi --rtlib=compiler-rt -print-libgcc-file-name)
 
 mkdir -p "$work"
 python3 "$here/generate.py" "$work/ops.mlir" "$work/harness.c"
@@ -36,7 +37,7 @@ run_pass_order() {
   llc -mtriple=wasm32-wasi -O0 -filetype=obj "$work/$name.ll" -o "$work/$name.o"
   "$wasi_sdk/bin/wasm-ld" -m wasm32 --fatal-warnings -L"$sysroot_lib" \
     "$sysroot_lib/crt1-command.o" "$work/harness.o" "$work/$name.o" -lc \
-    "$wasi_sdk/lib/clang/19/lib/wasi/libclang_rt.builtins-wasm32.a" \
+    "$builtins" \
     --stack-first -z stack-size=8388608 -o "$work/$name.wasm"
   echo "== $name: $*"
   node "$run_wasi" "$work/$name.wasm"
