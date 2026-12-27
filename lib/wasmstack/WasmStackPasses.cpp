@@ -252,7 +252,8 @@ static LogicalResult lowerFuncImport(wasmssa::FuncImportOp importOp,
   wasmstack::FuncImportOp::create(
       builder, importOp.getLoc(), importOp.getSymName(),
       importOp.getModuleName(), importOp.getImportName(), importOp.getType(),
-      linkage->isWeak);
+      linkage->isWeak,
+      /*host=*/importOp->hasAttr(wami::WAMIDialect::getImportNameAttrName()));
   return success();
 }
 

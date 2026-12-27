@@ -7,11 +7,12 @@
 // RUN: wasm-objdump -x %t/host.wasm | FileCheck %s --check-prefix=HOST
 
 // A function imported from "env" under its own name is one that another object
-// defines, so the link fails when none does. Any other import names a function
-// of the host.
+// defines, so the link fails when none does. Any other import, and one marked
+// `host`, names a function of the host.
 
 // MISSING: undefined symbol: absent
-// HOST: <- host.absent
+// HOST-DAG: <- host.absent
+// HOST-DAG: <- env.present
 
 //--- missing.mlir
 wasmstack.module {
@@ -25,8 +26,10 @@ wasmstack.module {
 //--- host.mlir
 wasmstack.module {
   wasmstack.import_func "absent" from "host" as @absent : () -> ()
+  wasmstack.import_func "present" from "env" as @present : () -> () host
   wasmstack.func @caller : () -> () {
     wasmstack.call @absent : () -> ()
+    wasmstack.call @present : () -> ()
     wasmstack.return
   }
 }

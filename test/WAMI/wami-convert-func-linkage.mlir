@@ -7,6 +7,7 @@
 
 // CHECK: wasmssa.import_func "optional_hook" from "env" as @optional_hook : () -> () {wasm.binding = "weak"}
 // CHECK: wasmssa.import_func "required_hook" from "env" as @required_hook : () -> (){{$}}
+// CHECK: wasmssa.import_func "host_function" from "env" as @host_function : () -> () {wasm.import_name = "host_function"}
 // CHECK: wasmssa.func @static_helper() attributes {wasm.binding = "local"}
 // CHECK: wasmssa.func @weak_default() attributes {wasm.binding = "weak"}
 // CHECK: wasmssa.func @constructor() attributes {wasm.binding = "local", wasm.init_priority = 101 : i32}
@@ -16,6 +17,7 @@
 
 // STACK: wasmstack.import_func "optional_hook" from "env" as @optional_hook : () -> () weak
 // STACK: wasmstack.import_func "required_hook" from "env" as @required_hook : () -> (){{$}}
+// STACK: wasmstack.import_func "host_function" from "env" as @host_function : () -> () host
 // STACK: wasmstack.func @static_helper : () -> () local {
 // STACK: wasmstack.func @weak_default : () -> () weak {
 // STACK: wasmstack.func @constructor : () -> () local init_priority(101) {
@@ -25,6 +27,10 @@
 
 func.func private @optional_hook() attributes {wasm.binding = "weak"}
 func.func private @required_hook()
+
+// An import name makes this a function of the host, even if it is the name of
+// the symbol.
+func.func private @host_function() attributes {wasm.import_name = "host_function"}
 
 func.func private @static_helper() {
   return

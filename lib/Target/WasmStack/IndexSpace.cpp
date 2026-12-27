@@ -192,6 +192,10 @@ template <typename OpT> static uint32_t bindingFlags(OpT op) {
   return 0;
 }
 
+static uint32_t hostFlag(FuncImportOp import) {
+  return import.getHost() ? uint32_t(wasm::WASM_SYMBOL_EXPLICIT_NAME) : 0;
+}
+
 template <typename OpT> static uint32_t weakFlag(OpT import) {
   return import.getWeak() ? uint32_t(wasm::WASM_SYMBOL_BINDING_WEAK) : 0;
 }
@@ -233,9 +237,10 @@ void IndexSpace::addSymbol(SymbolInfo symbol) {
 
 void IndexSpace::addIndexedElementSymbols(Block &body) {
   for (FuncImportOp import : body.getOps<FuncImportOp>())
-    addSymbol({wasm::SymtabKind::Function, import.getSymName().str(),
-               getFuncIndex(import.getSymName()),
-               undefinedSymbolFlags(import) | weakFlag(import)});
+    addSymbol(
+        {wasm::SymtabKind::Function, import.getSymName().str(),
+         getFuncIndex(import.getSymName()),
+         undefinedSymbolFlags(import) | hostFlag(import) | weakFlag(import)});
   for (FuncOp func : body.getOps<FuncOp>())
     addSymbol({wasm::SymtabKind::Function, func.getSymName().str(),
                getFuncIndex(func.getSymName()),

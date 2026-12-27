@@ -42,7 +42,8 @@ def WAMI_Dialect : Dialect {
             return "wasm.init_priority";
         }
         /// Where the host finds an undefined function, instead of `env` and
-        /// the name of its symbol.
+        /// the name of its symbol. A function with an import name is always one
+        /// of the host, not of another object.
         static constexpr StringLiteral getImportModuleAttrName() {
             return "wasm.import_module";
         }

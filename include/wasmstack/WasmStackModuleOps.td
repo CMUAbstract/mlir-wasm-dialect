@@ -78,7 +78,8 @@ def WasmStack_FuncImportOp : WasmStack_Op<"import_func", [SymbolName, Symbol]> {
     In a relocatable object, an import from "env" under its own name is a
     symbol that another object has to define: the linker reports it as
     undefined otherwise, unless it is told to allow undefined symbols. Any other
-    import names a function of the host, which the linker keeps as an import.
+    import names a function of the host, which the linker keeps as an import. So
+    does one marked `host`, whatever its names are.
   }];
 
   let arguments = (ins
@@ -86,10 +87,11 @@ def WasmStack_FuncImportOp : WasmStack_Op<"import_func", [SymbolName, Symbol]> {
     StrAttr:$module_name,
     StrAttr:$import_name,
     TypeAttrOf<FunctionType>:$func_type,
-    UnitAttr:$weak
+    UnitAttr:$weak,
+    UnitAttr:$host
   );
 
-  let assemblyFormat = "$import_name `from` $module_name `as` $sym_name `:` $func_type (`weak` $weak^)? attr-dict";
+  let assemblyFormat = "$import_name `from` $module_name `as` $sym_name `:` $func_type (`weak` $weak^)? (`host` $host^)? attr-dict";
 
   let extraClassDeclaration = PublicSymbolDecls;
 }
