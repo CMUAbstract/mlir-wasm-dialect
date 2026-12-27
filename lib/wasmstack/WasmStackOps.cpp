@@ -143,8 +143,7 @@ static LogicalResult verifyBranchTarget(Operation *op, StringRef targetName) {
 static constexpr StringLiteral contTypeAttrName = "cont_type";
 static constexpr StringLiteral handlersAttrName = "handlers";
 
-static ParseResult parseResumeLike(OpAsmParser &parser,
-                                   OperationState &result) {
+ParseResult ResumeOp::parse(OpAsmParser &parser, OperationState &result) {
   FlatSymbolRefAttr contType;
   if (parser.parseAttribute(contType))
     return failure();
@@ -179,10 +178,10 @@ static ParseResult parseResumeLike(OpAsmParser &parser,
   return parser.parseOptionalAttrDict(result.attributes);
 }
 
-static void printResumeLike(OpAsmPrinter &p, Operation *op,
-                            FlatSymbolRefAttr contType, ArrayAttr handlers) {
+void ResumeOp::print(OpAsmPrinter &p) {
+  ArrayAttr handlers = getHandlers();
   p << ' ';
-  p.printSymbolName(contType.getValue());
+  p.printSymbolName(getContType());
 
   if (!handlers.empty()) {
     p << " (";
@@ -204,20 +203,21 @@ static void printResumeLike(OpAsmPrinter &p, Operation *op,
     p << ")";
   }
 
-  p.printOptionalAttrDict(op->getAttrs(), {contTypeAttrName, handlersAttrName});
+  p.printOptionalAttrDict((*this)->getAttrs(),
+                          {contTypeAttrName, handlersAttrName});
 }
 
-static LogicalResult verifyResumeHandlers(Operation *op, ArrayAttr handlers) {
-  if (!llvm::all_of(handlers, [](Attribute handler) {
+LogicalResult ResumeOp::verify() {
+  if (!llvm::all_of(getHandlers(), [](Attribute handler) {
         return isa<OnLabelHandlerAttr, OnSwitchHandlerAttr>(handler);
       }))
-    return op->emitOpError(
+    return emitOpError(
         "handlers must contain #wasmstack.on_label or #wasmstack.on_switch "
         "attributes");
   return success();
 }
 
-// Included last: the generated definitions of br/br_if and
-// resume/resume_throw call the static helpers above.
+// Included last: the generated definitions of br/br_if call the static helpers
+// above.
 #define GET_OP_CLASSES
 #include "wasmstack/WasmStackOps.cpp.inc"

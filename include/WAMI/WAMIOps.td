@@ -266,17 +266,6 @@ def WAMI_ResumeOp : WAMI_Op<"resume"> {
   let hasVerifier = 1;
 }
 
-def WAMI_ResumeThrowOp : WAMI_Op<"resume_throw"> {
-  let summary = "Resume continuation and throw on suspension";
-  let arguments = (ins
-    WAMI_ContType:$cont,
-    Variadic<AnyType>:$args,
-    FlatSymbolRefAttr:$cont_type,
-    ArrayAttr:$handlers
-  );
-  let hasVerifier = 1;
-}
-
 def WAMI_BarrierYieldOp : WAMI_Op<"barrier.yield", [Terminator]> {
   let summary = "Yield values from barrier";
   let arguments = (ins Variadic<AnyType>:$values);

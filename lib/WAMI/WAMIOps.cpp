@@ -182,28 +182,6 @@ static LogicalResult verifyResumeHandlers(Operation *op, ArrayAttr handlers,
   return success();
 }
 
-/// Verifies the part shared by wami.resume and wami.resume_throw and returns
-/// the signature of the resumed continuation.
-template <typename ResumeOpT>
-static FailureOr<FunctionType> verifyResumedContAndArgs(ResumeOpT op,
-                                                        StringRef opLabel) {
-  FailureOr<FunctionType> contSig =
-      resolveContSignature(op, op.getContTypeAttr(), opLabel);
-  if (failed(contSig))
-    return failure();
-
-  if (failed(verifyContValueType(op, op.getCont().getType(),
-                                 op.getContTypeAttr(), opLabel,
-                                 /*requireNonNull=*/false)))
-    return failure();
-
-  if (failed(verifyTypeSequence((opLabel + " argument types").str(),
-                                op.getArgs().getTypes(), contSig->getInputs(),
-                                op)))
-    return failure();
-  return contSig;
-}
-
 LogicalResult TypeContOp::verify() {
   if (failed(resolveTypeFuncSymbol(*this, getFuncTypeAttr(), "type.cont")))
     return failure();
@@ -320,8 +298,17 @@ LogicalResult SuspendOp::verify() {
 }
 
 LogicalResult ResumeOp::verify() {
-  FailureOr<FunctionType> contSig = verifyResumedContAndArgs(*this, "resume");
+  FailureOr<FunctionType> contSig =
+      resolveContSignature(*this, getContTypeAttr(), "resume");
   if (failed(contSig))
+    return failure();
+
+  if (failed(verifyContValueType(*this, getCont().getType(), getContTypeAttr(),
+                                 "resume", /*requireNonNull=*/false)))
+    return failure();
+
+  if (failed(verifyTypeSequence("resume argument types", getArgs().getTypes(),
+                                contSig->getInputs(), *this)))
     return failure();
 
   if (failed(verifyTypeSequence("resume result types", getResultTypes(),
@@ -329,12 +316,6 @@ LogicalResult ResumeOp::verify() {
     return failure();
 
   return verifyResumeHandlers(*this, getHandlers(), "resume handler");
-}
-
-LogicalResult ResumeThrowOp::verify() {
-  if (failed(verifyResumedContAndArgs(*this, "resume_throw")))
-    return failure();
-  return verifyResumeHandlers(*this, getHandlers(), "resume_throw handler");
 }
 
 LogicalResult BarrierOp::verifyRegions() {

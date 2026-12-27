@@ -110,7 +110,7 @@ private:
   void emitContNew(wami::ContNewOp contNewOp);
   void emitContBind(wami::ContBindOp contBindOp);
   void emitSuspend(wami::SuspendOp suspendOp);
-  template <typename DstOp, typename SrcOp> void emitResumeLike(SrcOp srcOp);
+  void emitResume(wami::ResumeOp srcOp);
   void emitBarrier(wami::BarrierOp barrierOp);
 
   /// Pushes the arguments and then the continuation of a resume or bind `op`.
@@ -398,10 +398,7 @@ void WasmStackEmitter::emitOperation(Operation *op) {
       .Case([&](wami::ContNewOp contNewOp) { emitContNew(contNewOp); })
       .Case([&](wami::ContBindOp contBindOp) { emitContBind(contBindOp); })
       .Case([&](wami::SuspendOp suspendOp) { emitSuspend(suspendOp); })
-      .Case([&](wami::ResumeOp resume) { emitResumeLike<ResumeOp>(resume); })
-      .Case([&](wami::ResumeThrowOp resume) {
-        emitResumeLike<ResumeThrowOp>(resume);
-      })
+      .Case([&](wami::ResumeOp resumeOp) { emitResume(resumeOp); })
       .Case([&](wami::BarrierOp barrierOp) { emitBarrier(barrierOp); })
       .Case([&](wasmssa::GlobalGetOp getOp) { emitGlobalGet(getOp); })
       .Case([&](wasmssa::GlobalSetOp setOp) { emitGlobalSet(setOp); })
@@ -802,15 +799,14 @@ ArrayAttr WasmStackEmitter::translateHandlers(Operation *op,
   return builder.getArrayAttr(handlers);
 }
 
-template <typename DstOp, typename SrcOp>
-void WasmStackEmitter::emitResumeLike(SrcOp srcOp) {
+void WasmStackEmitter::emitResume(wami::ResumeOp srcOp) {
   Location loc = srcOp.getLoc();
   if (!emitContOperandsFromLocals(srcOp, srcOp.getCont(), srcOp.getArgs()))
     return;
   ArrayAttr handlers = translateHandlers(srcOp, srcOp.getHandlers());
   if (!handlers)
     return;
-  DstOp::create(builder, loc, srcOp.getContTypeAttr(), handlers);
+  ResumeOp::create(builder, loc, srcOp.getContTypeAttr(), handlers);
   materializeResultsTopOfStackFirst(loc, srcOp->getResults());
 }
 

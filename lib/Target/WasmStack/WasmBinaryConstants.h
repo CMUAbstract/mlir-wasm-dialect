@@ -312,8 +312,6 @@ enum : uint8_t {
   ContBind = 0xE1,
   Suspend = 0xE2,
   Resume = 0xE3,
-  ResumeThrow = 0xE4,
-  ResumeThrowRef = 0xE5,
   Switch = 0xE6,
 };
 } // namespace Opcode

@@ -21,9 +21,6 @@
 // HEX: d2
 // HEX: e0
 // HEX: e6
-// HEX: d2
-// HEX: e0
-// HEX: e5
 
 wasmstack.module @emit_stack_switching {
   wasmstack.type.func @ft = () -> ()
@@ -65,10 +62,6 @@ wasmstack.module @emit_stack_switching {
     wasmstack.cont.new @peer_ct
     wasmstack.switch @peer_ct (tag: @yield)
     wasmstack.drop : !wasmstack.contref<@peer_ct>
-
-    wasmstack.ref.func @worker
-    wasmstack.cont.new @ct
-    wasmstack.resume_throw @ct (@yield -> switch)
     wasmstack.return
   }
 }

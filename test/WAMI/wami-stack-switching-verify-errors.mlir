@@ -105,27 +105,3 @@ module {
     wasmssa.return %payload : i32
   }
 }
-
-// -----
-
-module {
-  wami.type.func @gen_ft = (i32) -> i32
-  wami.type.cont @gen_ct = cont @gen_ft
-  wami.tag @yield : (i32) -> i32
-
-  wasmssa.func @bad_resume_throw(%x: !wasmssa<local ref to i32>) -> i32 {
-    %f = wami.ref.func @bad_resume_throw : !wami.funcref<@bad_resume_throw>
-    %c = wami.cont.new %f : !wami.funcref<@bad_resume_throw> as @gen_ct -> !wami.cont<@gen_ct>
-    %arg = wasmssa.local_get %x : !wasmssa<local ref to i32>
-
-    wasmssa.block : {
-    ^bb0:
-      // expected-error @+1 {{'wami.resume_throw' op requires zero results}}
-      %r = "wami.resume_throw"(%c, %arg) <{cont_type = @gen_ct, handlers = [#wami.on_label<tag = @yield, level = 0>]}> : (!wami.cont<@gen_ct>, i32) -> i32
-      wasmssa.return %r : i32
-    }> ^on_yield
-
-  ^on_yield(%payload: i32, %k: !wami.cont<@gen_ct>):
-    wasmssa.return %payload : i32
-  }
-}
