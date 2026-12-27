@@ -11,8 +11,11 @@ module {
   // CHECK-LABEL: llvm.func @coro.rt.llvm.spawn.generator
   // CHECK: llvm.mlir.constant(4984994536977733407 : i64)
   // CHECK-LABEL: llvm.func @coro.rt.llvm.resume.generator
-  // CHECK: llvm.icmp "eq"
-  // CHECK-NEXT: llvm.cond_br %{{.*}}, ^[[TRAP:bb[0-9]+]], ^[[CHECK_MAGIC:bb[0-9]+]]
+  // CHECK: %[[IS_NULL:.*]] = llvm.icmp "eq"
+  // CHECK: %[[ADDRESS_MAX:.*]] = llvm.mlir.constant(4294967295 : i64)
+  // CHECK-NEXT: %[[BEYOND:.*]] = llvm.icmp "ugt" %{{.*}}, %[[ADDRESS_MAX]]
+  // CHECK-NEXT: %[[POINTS_NOWHERE:.*]] = llvm.or %[[IS_NULL]], %[[BEYOND]]
+  // CHECK-NEXT: llvm.cond_br %[[POINTS_NOWHERE]], ^[[TRAP:bb[0-9]+]], ^[[CHECK_MAGIC:bb[0-9]+]]
   // CHECK: ^[[TRAP]]:
   // CHECK-NEXT: llvm.call @llvm.trap
   // CHECK: ^[[CHECK_MAGIC]]:
