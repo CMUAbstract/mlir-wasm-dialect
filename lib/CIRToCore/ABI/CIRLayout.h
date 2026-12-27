@@ -31,8 +31,8 @@ public:
   /// Bytes a load or store of a scalar of `type` accesses.
   uint64_t accessSizeOf(Type type);
 
-  /// Alignment in bytes, including the over-alignment that only the module's
-  /// record layout table records.
+  /// Alignment of the C type in bytes. That of a record comes from the module's
+  /// record layout table, because the type itself does not show over-alignment.
   uint64_t alignOf(Type type);
 
   /// Whether `record` is passed as its first member because it was declared

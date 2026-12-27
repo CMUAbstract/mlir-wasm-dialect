@@ -14,6 +14,10 @@
 
 namespace mlir::cirtocore {
 
+/// The C alignment of a `_BitInt` stops at this many bits on wasm32. ClangIR's
+/// data layout reports the alignment of LLVM's storage type, which does not.
+static constexpr uint64_t maxBitIntAlignmentBits = 64;
+
 CIRLayout::CIRLayout(ModuleOp module) : module(module), dataLayout(module) {}
 
 uint64_t CIRLayout::sizeOf(Type type) {
@@ -48,13 +52,13 @@ uint64_t CIRLayout::computeAlignOf(Type type) {
     return 1;
   if (auto array = dyn_cast<cir::ArrayType>(type))
     return alignOf(array.getElementType());
-  uint64_t alignment = dataLayout.getTypeABIAlignment(type);
-  auto record = dyn_cast<cir::RecordType>(type);
-  if (!record)
-    return alignment;
-  if (cir::RecordLayoutAttr recordLayout = lookupRecordLayout(record))
-    return std::max(alignment, recordLayout.getRecordAlign());
-  return alignment;
+  if (auto integer = dyn_cast<cir::IntType>(type);
+      integer && integer.isBitInt())
+    return integer.getBitIntAlignRequirement(maxBitIntAlignmentBits);
+  if (auto record = dyn_cast<cir::RecordType>(type))
+    if (cir::RecordLayoutAttr recordLayout = lookupRecordLayout(record))
+      return recordLayout.getRecordAlign();
+  return dataLayout.getTypeABIAlignment(type);
 }
 
 bool CIRLayout::isTransparentUnion(cir::RecordType record) const {

@@ -27,6 +27,8 @@
 namespace mlir::cirtocore {
 
 static constexpr uint64_t minimumSlotAlignment = 4;
+/// Integers of more than 64 bits are stored as two of 64 bits.
+static constexpr uint64_t minimumWideIntegerAlignment = 8;
 static constexpr uint64_t minimumBufferAlignment = 16;
 
 namespace {
@@ -36,9 +38,10 @@ struct SlotLayout {
 };
 } // namespace
 
-/// A slot holds one wasm-level value and is aligned to its size, except that a
-/// vector lies in its slot as it does elsewhere in memory. That is where
-/// `va_arg` of clang looks for it.
+/// A slot holds one wasm-level value and is aligned to its size, with two
+/// exceptions, because `va_arg` of clang goes by the C type. A vector lies in
+/// its slot as it does elsewhere in memory. A `_BitInt` of more than 64 bits is
+/// only aligned to 8 bytes, unlike an `__int128`.
 static SlotLayout getSlotLayout(CIRLayout &layout,
                                 const ValuePassing &passing) {
   if (passing.kind == PassingKind::Lanes)
@@ -46,6 +49,9 @@ static SlotLayout getSlotLayout(CIRLayout &layout,
         llvm::alignTo(layout.sizeOf(passing.sourceType), minimumSlotAlignment),
         std::max(layout.alignOf(passing.sourceType), minimumSlotAlignment)};
   uint64_t size = passing.abiType.getIntOrFloatBitWidth() / 8;
+  if (passing.abiType.isInteger(128))
+    return {size, std::max(layout.alignOf(passing.sourceType),
+                           minimumWideIntegerAlignment)};
   return {size, size};
 }
 
