@@ -6,17 +6,25 @@ and the memory of a variable-length array is released when the function returns.
 Accept the cleanups that a return makes unnecessary as well.
 
 ---
- clang/lib/CIR/CodeGen/CIRGenStmt.cpp                | 15 +++++++++++----
+ clang/lib/CIR/CodeGen/CIRGenStmt.cpp                | 16 ++++++++++++----
  clang/test/CIR/CodeGen/goto-indirect-cleanup-nyi.c  | 11 -----------
  .../test/CIR/CodeGen/goto-indirect-cleanup-nyi.cpp  | 18 ++++++++++++++++++
  clang/test/CIR/CodeGen/goto-indirect-vla.c          | 21 +++++++++++++++++++++
- 4 files changed, 50 insertions(+), 15 deletions(-)
+ 4 files changed, 51 insertions(+), 15 deletions(-)
 
 diff --git a/clang/lib/CIR/CodeGen/CIRGenStmt.cpp b/clang/lib/CIR/CodeGen/CIRGenStmt.cpp
-index 1460cdcad..b1322eb7e 100644
+index 1460cdcad..624dce2e2 100644
 --- a/clang/lib/CIR/CodeGen/CIRGenStmt.cpp
 +++ b/clang/lib/CIR/CodeGen/CIRGenStmt.cpp
-@@ -803,10 +803,17 @@ mlir::LogicalResult CIRGenFunction::emitGotoStmt(const clang::GotoStmt &s) {
+@@ -11,6 +11,7 @@
+ //===----------------------------------------------------------------------===//
+ 
+ #include "CIRGenBuilder.h"
++#include "CIRGenCleanup.h"
+ #include "CIRGenFunction.h"
+ 
+ #include "mlir/IR/Builders.h"
+@@ -803,10 +804,17 @@ mlir::LogicalResult CIRGenFunction::emitGotoStmt(const clang::GotoStmt &s) {
  mlir::LogicalResult
  CIRGenFunction::emitIndirectGotoStmt(const IndirectGotoStmt &s) {
    // An indirect goto with an active cleanup may leave its scope.  Determining
