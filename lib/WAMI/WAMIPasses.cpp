@@ -44,13 +44,15 @@ static void addIllegalSource(ConversionTarget &target) {
     target.addIllegalOp<DialectOrOp>();
 }
 
-/// Converts every op of `Sources`, each a dialect or a single op, in `module`
-/// with the patterns added by `populatePatterns`. All other source and target
-/// dialects stay legal, so that their ops (which may be cloned or created by
-/// patterns) are accepted by the conversion framework.
+/// Converts every op of `Sources`, each a dialect or a single op, in `roots`
+/// with the patterns added by `populatePatterns`. The roots are converted in
+/// the given order; they must hold every op to convert in `module`. All other
+/// source and target dialects stay legal, so that their ops (which may be
+/// cloned or created by patterns) are accepted by the conversion framework.
 template <typename... Sources>
 static LogicalResult convertDialects(ModuleOp module,
-                                     PopulatePatternsFn populatePatterns) {
+                                     PopulatePatternsFn populatePatterns,
+                                     ArrayRef<Operation *> roots) {
   MLIRContext *context = module.getContext();
   WAMITypeConverter typeConverter(context);
 
@@ -69,7 +71,30 @@ static LogicalResult convertDialects(ModuleOp module,
 
   RewritePatternSet patterns(context);
   populatePatterns(typeConverter, patterns);
-  return applyPartialConversion(module, target, std::move(patterns));
+  return applyPartialConversion(roots, target, std::move(patterns));
+}
+
+template <typename... Sources>
+static LogicalResult convertDialects(ModuleOp module,
+                                     PopulatePatternsFn populatePatterns) {
+  return convertDialects<Sources...>(module, populatePatterns,
+                                     module.getOperation());
+}
+
+/// Returns all scf operations that are not nested in others, last one first.
+/// The patterns move everything behind the operation they convert to a new
+/// block. In this order, each operation of a function body moves only once,
+/// whereas front to back it would move once for each scf operation before it.
+static SmallVector<Operation *> outermostScfOpsInReverse(ModuleOp module) {
+  SmallVector<Operation *> ops;
+  module->walk<WalkOrder::PreOrder>([&](Operation *op) {
+    if (!isa<scf::SCFDialect>(op->getDialect()))
+      return WalkResult::advance();
+    ops.push_back(op);
+    return WalkResult::skip();
+  });
+  std::reverse(ops.begin(), ops.end());
+  return ops;
 }
 
 static LogicalResult reconcileAllUnrealizedCasts(ModuleOp module) {
@@ -122,7 +147,8 @@ struct WAMIConvertScf final : impl::WAMIConvertScfBase<WAMIConvertScf> {
 
   void runOnOperation() override {
     if (failed(convertDialects<scf::SCFDialect>(
-            getOperation(), populateWAMIConvertScfPatterns)))
+            getOperation(), populateWAMIConvertScfPatterns,
+            outermostScfOpsInReverse(getOperation()))))
       signalPassFailure();
   }
 };
