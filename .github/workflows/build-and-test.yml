@@ -14,40 +14,72 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  # Tip of byeongjee/llvm-project@wami (WasmSSA
-  # compatibility patches on upstream llvm/llvm-project@4587c4f81f6c).
+  # Tip of byeongjee/llvm-project@wami: upstream llvm/llvm-project@4587c4f81f6c
+  # with WAMI's changes to WasmSSA and ClangIR.
   LLVM_COMMIT: 458bdffae4feb4c097575a285639e66da005c982
   LLVM_INSTALL_DIR: /home/runner/llvm-install
+  LLVM_ARCHIVE: llvm-install-ubuntu-24.04-x86_64.tar.xz
 
 jobs:
+  # The one LLVM install every other job uses. Building it takes hours, so it
+  # comes from the release of LLVM_COMMIT once there is one. Until then, the
+  # cache keeps the runs of a branch from building it again.
   build-llvm:
-    name: Build LLVM/MLIR (cached)
+    name: Get LLVM/MLIR and Clang with ClangIR
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
     steps:
-      - name: Cache LLVM install
-        id: cache-llvm
-        uses: actions/cache@v5
+      - name: Download the LLVM release
+        id: release
+        run: |
+          if gh release view "llvm-$LLVM_COMMIT" --repo "$GITHUB_REPOSITORY"; then
+            gh release download "llvm-$LLVM_COMMIT" --repo "$GITHUB_REPOSITORY" \
+              --pattern "$LLVM_ARCHIVE"
+            echo "found=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Restore the LLVM archive
+        id: cache
+        if: steps.release.outputs.found != 'true'
+        uses: actions/cache/restore@v5
         with:
-          path: ${{ env.LLVM_INSTALL_DIR }}
-          key: llvm-${{ env.LLVM_COMMIT }}-ubuntu-24.04-release-v2
+          path: ${{ env.LLVM_ARCHIVE }}
+          key: llvm-clangir-${{ env.LLVM_COMMIT }}-ubuntu-24.04-v1
+
+      - name: Decide whether to build LLVM
+        id: build
+        if: steps.release.outputs.found != 'true' && steps.cache.outputs.cache-hit != 'true'
+        run: echo "needed=true" >> "$GITHUB_OUTPUT"
 
       - name: Checkout LLVM
-        if: steps.cache-llvm.outputs.cache-hit != 'true'
+        if: steps.build.outputs.needed == 'true'
         uses: actions/checkout@v6
         with:
           repository: byeongjee/llvm-project
           ref: ${{ env.LLVM_COMMIT }}
           path: llvm-project
 
-      - name: Build LLVM/MLIR
-        if: steps.cache-llvm.outputs.cache-hit != 'true'
+      # Static Clang and MLIR tools take several gigabytes in the build tree and
+      # again in the install prefix. The preinstalled Android and .NET SDKs are
+      # not used here.
+      - name: Free disk space
+        if: steps.build.outputs.needed == 'true'
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet
+          df -h /
+
+      # Stripped, because a release asset has to stay below 2 GiB.
+      - name: Build LLVM/MLIR and Clang with ClangIR
+        if: steps.build.outputs.needed == 'true'
         run: |
           cmake -G Ninja -S llvm-project/llvm -B llvm-build \
             -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_INSTALL_PREFIX=${{ env.LLVM_INSTALL_DIR }} \
-            -DLLVM_ENABLE_PROJECTS=mlir \
+            -DCMAKE_INSTALL_PREFIX="$LLVM_INSTALL_DIR" \
+            -DLLVM_ENABLE_PROJECTS="clang;mlir" \
+            -DCLANG_ENABLE_CIR=ON \
             -DLLVM_EXPERIMENTAL_TARGETS_TO_BUILD=WebAssembly \
             -DLLVM_TARGETS_TO_BUILD=host \
             -DLLVM_ENABLE_ASSERTIONS=ON \
@@ -56,34 +88,46 @@ jobs:
             -DLLVM_INSTALL_UTILS=ON \
             -DLLVM_BUILD_EXAMPLES=OFF \
             -DLLVM_BUILD_TESTS=OFF \
-            -DMLIR_BUILD_TESTS=OFF
-          cmake --build llvm-build --target install
+            -DCLANG_INCLUDE_TESTS=OFF \
+            -DCLANG_ENABLE_STATIC_ANALYZER=OFF
+          cmake --build llvm-build --target install/strip
+          rm -rf llvm-build llvm-project
 
-      - name: Upload LLVM install
+      - name: Archive the LLVM install
+        if: steps.build.outputs.needed == 'true'
+        run: |
+          tar -C "$(dirname "$LLVM_INSTALL_DIR")" -cf - "$(basename "$LLVM_INSTALL_DIR")" \
+            | xz -T0 -2 > "$LLVM_ARCHIVE"
+          ls -l "$LLVM_ARCHIVE"
+
+      - name: Save the LLVM archive
+        if: steps.build.outputs.needed == 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: ${{ env.LLVM_ARCHIVE }}
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+
+      - name: Upload the LLVM archive for the other jobs
         uses: actions/upload-artifact@v7
         with:
           name: llvm-install
-          path: ${{ env.LLVM_INSTALL_DIR }}
+          path: ${{ env.LLVM_ARCHIVE }}
+          compression-level: 0
           retention-days: 7
 
-      # Cloud development environments download this instead of rebuilding
-      # LLVM, which takes about an hour there.
-      - name: Publish LLVM install as a release asset
-        if: github.event_name != 'pull_request'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: llvm-${{ env.LLVM_COMMIT }}
-          ASSET: llvm-install-ubuntu-24.04-x86_64.tar.xz
+      # Cloud development environments download this too, instead of building
+      # LLVM.
+      - name: Publish the LLVM archive as a release
+        if: github.event_name != 'pull_request' && steps.release.outputs.found != 'true'
         run: |
-          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+          # Another run may have published it while this one was building.
+          if gh release view "llvm-$LLVM_COMMIT" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
             exit 0
           fi
-          tar -C "$(dirname "$LLVM_INSTALL_DIR")" -cf - "$(basename "$LLVM_INSTALL_DIR")" \
-            | xz -T0 -2 > "$ASSET"
-          gh release create "$TAG" "$ASSET" --repo "$GITHUB_REPOSITORY" \
+          gh release create "llvm-$LLVM_COMMIT" "$LLVM_ARCHIVE" --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" --latest=false \
-            --title "Prebuilt LLVM/MLIR ($LLVM_COMMIT)" \
-            --notes "LLVM/MLIR install built by the build-llvm job for ubuntu-24.04 x86_64."
+            --title "Prebuilt LLVM/MLIR and Clang ($LLVM_COMMIT)" \
+            --notes "LLVM/MLIR and Clang with ClangIR, built by the build-llvm job for ubuntu-24.04 x86_64."
 
   build-and-test:
     name: Build WAMI and run tests
@@ -103,10 +147,11 @@ jobs:
         uses: actions/download-artifact@v8
         with:
           name: llvm-install
-          path: ${{ env.LLVM_INSTALL_DIR }}
 
-      - name: Fix LLVM permissions
-        run: chmod -R +x ${{ env.LLVM_INSTALL_DIR }}/bin/
+      - name: Unpack LLVM install
+        run: |
+          tar -xf "$LLVM_ARCHIVE" -C "$(dirname "$LLVM_INSTALL_DIR")"
+          rm "$LLVM_ARCHIVE"
 
       - name: Install WABT and lit
         run: |
@@ -170,11 +215,9 @@ jobs:
             ghcr.io/byeongjee/wami-toolchain:${{ github.sha }}
             ghcr.io/byeongjee/wami-toolchain:latest
 
-  # The ClangIR frontend needs an LLVM install that also holds Clang, built with
-  # the patches in llvm-patches. It is built, cached and used in one job because
-  # nothing else consumes it.
   build-and-test-cir:
     name: Build WAMI with ClangIR and run tests
+    needs: build-llvm
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -183,66 +226,15 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
-      - name: Restore LLVM install with ClangIR
-        id: cache-llvm-cir
-        uses: actions/cache/restore@v5
+      - name: Download LLVM install
+        uses: actions/download-artifact@v8
         with:
-          path: ${{ env.LLVM_INSTALL_DIR }}
-          key: llvm-cir-${{ env.LLVM_COMMIT }}-${{ hashFiles('llvm-patches/*.patch') }}-ubuntu-24.04-release-v1
+          name: llvm-install
 
-      - name: Checkout LLVM
-        if: steps.cache-llvm-cir.outputs.cache-hit != 'true'
-        uses: actions/checkout@v6
-        with:
-          repository: byeongjee/llvm-project
-          ref: ${{ env.LLVM_COMMIT }}
-          path: llvm-project
-
-      - name: Apply the LLVM patches
-        if: steps.cache-llvm-cir.outputs.cache-hit != 'true'
-        working-directory: llvm-project
+      - name: Unpack LLVM install
         run: |
-          for patch in "$GITHUB_WORKSPACE"/llvm-patches/*.patch; do
-            git apply "$patch"
-          done
-
-      # Static Clang and MLIR tools take several gigabytes in the build tree and
-      # again in the install prefix. The preinstalled Android and .NET SDKs are
-      # not used here.
-      - name: Free disk space
-        if: steps.cache-llvm-cir.outputs.cache-hit != 'true'
-        run: |
-          sudo rm -rf /usr/local/lib/android /usr/share/dotnet
-          df -h /
-
-      - name: Build LLVM/MLIR and Clang with ClangIR
-        if: steps.cache-llvm-cir.outputs.cache-hit != 'true'
-        run: |
-          cmake -G Ninja -S llvm-project/llvm -B llvm-build \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_INSTALL_PREFIX=${{ env.LLVM_INSTALL_DIR }} \
-            -DLLVM_ENABLE_PROJECTS="clang;mlir" \
-            -DCLANG_ENABLE_CIR=ON \
-            -DLLVM_EXPERIMENTAL_TARGETS_TO_BUILD=WebAssembly \
-            -DLLVM_TARGETS_TO_BUILD=host \
-            -DLLVM_ENABLE_ASSERTIONS=ON \
-            -DLLVM_ENABLE_ZLIB=OFF \
-            -DLLVM_ENABLE_ZSTD=OFF \
-            -DLLVM_INSTALL_UTILS=ON \
-            -DLLVM_BUILD_EXAMPLES=OFF \
-            -DLLVM_BUILD_TESTS=OFF \
-            -DCLANG_INCLUDE_TESTS=OFF \
-            -DCLANG_ENABLE_STATIC_ANALYZER=OFF
-          cmake --build llvm-build --target install
-          rm -rf llvm-build llvm-project
-
-      # Saved before WAMI is built, so that a failure below does not discard it.
-      - name: Save LLVM install with ClangIR
-        if: steps.cache-llvm-cir.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v5
-        with:
-          path: ${{ env.LLVM_INSTALL_DIR }}
-          key: ${{ steps.cache-llvm-cir.outputs.cache-primary-key }}
+          tar -xf "$LLVM_ARCHIVE" -C "$(dirname "$LLVM_INSTALL_DIR")"
+          rm "$LLVM_ARCHIVE"
 
       - name: Install WABT and lit
         run: |
@@ -306,7 +298,11 @@ jobs:
         uses: actions/download-artifact@v8
         with:
           name: llvm-install
-          path: ${{ env.LLVM_INSTALL_DIR }}
+
+      - name: Unpack LLVM install
+        run: |
+          tar -xf "$LLVM_ARCHIVE" -C "$(dirname "$LLVM_INSTALL_DIR")"
+          rm "$LLVM_ARCHIVE"
 
       - name: Download clang-tidy inputs
         uses: actions/download-artifact@v8

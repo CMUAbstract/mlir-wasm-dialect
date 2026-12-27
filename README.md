@@ -23,7 +23,6 @@ library-internal headers live next to their sources under `lib/`.
 - `include/CIRToCore`, `lib/CIRToCore`: ClangIR frontend (`convert-cir-to-core`),
   built only with `-DWAMI_ENABLE_CIR=ON`; see
   [docs/clangir-frontend.md](docs/clangir-frontend.md)
-- `llvm-patches`: patches to Clang that the ClangIR frontend needs
 - `benchmark/polybench`: benchmark scripts
 - `toolchain/local-executor`, `toolchain/mcu-wasm-executor`, `toolchain/wasmtime-executor`: runtime harnesses
 - `toolchain/wasi-executor`: runs WASI command modules on Node.js (`node:wasi`)
@@ -32,14 +31,17 @@ library-internal headers live next to their sources under `lib/`.
 
 Build LLVM/MLIR first, then this project.
 
-This repository currently requires a patched LLVM/MLIR from:
+This repository currently requires the LLVM/MLIR from:
 
 - https://github.com/byeongjee/llvm-project/tree/wami
 
-Using upstream LLVM/MLIR without these compatibility patches is not supported.
+Using upstream LLVM/MLIR without the changes of that branch is not supported.
 The exact LLVM commit CI builds against is pinned as `LLVM_COMMIT` in
 `.github/workflows/build-and-test.yml`. Building that LLVM requires
-CMake 3.31 or newer.
+CMake 3.31 or newer. For x86-64 Ubuntu 24.04, the
+[release](https://github.com/byeongjee/mlir-wasm-dialect/releases)
+`llvm-<LLVM_COMMIT>` holds a prebuilt install of it; `lit` is separate
+(`pip install lit`).
 
 Then configure and build this project:
 
@@ -52,13 +54,18 @@ cmake -G Ninja -S . -B build \
 cmake --build build --target check-wasm
 ```
 
-The ClangIR frontend, which compiles C, is optional: it needs an LLVM build that
-includes Clang with ClangIR and the patches in `llvm-patches`, and
+The ClangIR frontend, which compiles C, is optional: it needs an LLVM install
+that includes Clang with ClangIR, as the prebuilt one does, and
 `-DWAMI_ENABLE_CIR=ON` in the configure command above. See
 [docs/clangir-frontend.md](docs/clangir-frontend.md) for the build, the pass
 pipeline, the current results and the limitations.
 
 ## Test
+
+The tests that link objects need `wasm-ld` from LLD 19 or newer in `PATH`, such
+as wasi-sdk's: `PATH="$WASI_SDK_PATH/bin:$PATH"`. LLD 18, which Ubuntu 24.04
+packages, rejects some of the objects, so these tests are then reported as
+unsupported.
 
 Run focused suites:
 
@@ -211,7 +218,8 @@ Environment:
 - `WASI_SDK_PATH` (required): wasi-sdk install, used to link libc.
 - `MLIR_DIR` or `LLVM_BIN_DIR`: where `mlir-opt`, `mlir-translate`, `opt` and
   `llc` are taken from, before `PATH`.
-- `WASM_LD_BIN`: overrides `wasm-ld`.
+- `WASM_LD_BIN`: overrides `wasm-ld`. `wami cc --frontend=cir` needs LLD 19 or
+  newer.
 - `WAMI_CIR_CLANG`: a clang built with `CLANG_ENABLE_CIR=ON`, for
   `--frontend=cir`. Defaults to `clang` next to the LLVM tools above; `PATH` is
   not searched.

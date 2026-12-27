@@ -84,34 +84,47 @@ WAMI backend:
 | `lib/Transforms/TypeLegalization` | `ub-poison-to-zero`, `expand-f128`, `expand-wide-ints`, `legalize-int-widths` |
 | `lib/WAMI` | `wami-lower-frame`, `wami-lower-libm-math` and the conversion of the linear-memory operations |
 | `lib/wasmstack`, `lib/Target/WasmStack` | Linking operations of the `wasmstack` dialect and the relocatable object writer |
-| `llvm-patches` | Fixes to Clang, described below |
 
 `test/CIRToCore` tests the frontend, and the tests of the other passes are next
 to those of their library. `convert-cir-to-core` is the only part that depends on
 Clang; everything after it is built and tested without `WAMI_ENABLE_CIR`.
 
-## Build LLVM with ClangIR
+## Get LLVM with ClangIR
 
-The frontend needs an LLVM/MLIR install that also contains Clang with ClangIR.
-It is built from the `LLVM_COMMIT` pinned in
-`.github/workflows/build-and-test.yml`, with the patches in `llvm-patches`
-applied. The patches fix crashes, rejected programs and miscompilations in
-ClangIR for wasm32. Each patch file describes its change.
-
-`$WAMI` is this repository, `$PREFIX` the install directory and `$LLVM_COMMIT`
-the pinned commit:
+The frontend needs an LLVM/MLIR install that also contains Clang with ClangIR,
+from the `wami` branch of
+[byeongjee/llvm-project](https://github.com/byeongjee/llvm-project/tree/wami).
+On top of upstream LLVM, the branch fixes crashes, rejected programs and
+miscompilations of ClangIR for wasm32; its commit messages describe them. The
+commit to use is pinned as `LLVM_COMMIT` in
+`.github/workflows/build-and-test.yml`. In the commands below, `$WAMI` is this
+repository and `$PREFIX` the LLVM install:
 
 ```sh
-git clone https://github.com/byeongjee/llvm-project
+LLVM_COMMIT=$(sed -n 's/^ *LLVM_COMMIT: //p' "$WAMI/.github/workflows/build-and-test.yml")
+```
+
+On x86-64 Ubuntu 24.04, download the install that CI publishes for that commit:
+
+```sh
+curl -fL "https://github.com/byeongjee/mlir-wasm-dialect/releases/download/llvm-$LLVM_COMMIT/llvm-install-ubuntu-24.04-x86_64.tar.xz" \
+  | tar -xJ -C "$HOME"
+PREFIX=$HOME/llvm-install
+```
+
+Elsewhere, build it:
+
+```sh
+git clone --branch wami https://github.com/byeongjee/llvm-project
 cd llvm-project
 git checkout "$LLVM_COMMIT"
-for patch in "$WAMI"/llvm-patches/*.patch; do git apply "$patch"; done
 
 cmake -G Ninja -S llvm -B build \
   -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_INSTALL_PREFIX="$PREFIX" \
   -DLLVM_ENABLE_PROJECTS="clang;mlir" \
   -DCLANG_ENABLE_CIR=ON \
+  -DCLANG_ENABLE_STATIC_ANALYZER=OFF \
   -DLLVM_TARGETS_TO_BUILD="host;WebAssembly" \
   -DLLVM_ENABLE_ASSERTIONS=ON \
   -DLLVM_ENABLE_ZLIB=OFF \
@@ -120,24 +133,9 @@ cmake -G Ninja -S llvm -B build \
 cmake --build build --target install
 ```
 
-Later patches depend on earlier ones, so apply them in the order of their
-numbers, as the loop does. By topic:
-
-| Patches | Topic |
-|---|---|
-| 0001, 0006, 0008, 0009 | Calls: the wasm32 C ABI, atomic arguments, K&R definitions |
-| 0002-0004, 0012, 0017, 0023, 0027 | Variable-length arrays, pointer offsets, `offsetof`, `alloca` with an alignment |
-| 0005, 0010, 0011 | `_Atomic` objects and `bool` decrement |
-| 0007, 0014, 0015 | Volatile aggregates and conditional expressions with temporaries |
-| 0013, 0022, 0026 | Vectors: shifts, three elements, bit reversal |
-| 0018-0021 | Constant initializers and record layout |
-| 0016, 0024, 0025 | Functions that are constructor and destructor, alignment and inline memory builtins |
-| 0028 | Rejects `-finstrument-functions`, which ClangIR would ignore |
-
-Patches 0016 and 0026 change the definition of the CIR dialect, so WAMI has to be
-rebuilt after they are applied.
-
 ## Build WAMI
+
+The tests need `lit` (`pip install lit`), which is not part of an LLVM install.
 
 ```sh
 cd "$WAMI"
@@ -145,16 +143,22 @@ cmake -G Ninja -S . -B build \
   -DWAMI_ENABLE_CIR=ON \
   -DMLIR_DIR="$PREFIX/lib/cmake/mlir" \
   -DClang_DIR="$PREFIX/lib/cmake/clang" \
-  -DLLVM_EXTERNAL_LIT=/path/to/llvm-project/build/bin/llvm-lit \
+  -DLLVM_EXTERNAL_LIT="$(which lit)" \
   -DCMAKE_BUILD_TYPE=Release
 cmake --build build
-cmake --build build --target check-wasm
+PATH="$WASI_SDK_PATH/bin:$PATH" cmake --build build --target check-wasm
 ```
 
 Configuration fails if Clang was built without `CLANG_ENABLE_CIR`. The build
 directory must be `build` in the repository, where `wami` looks for `wasm-opt`
 and `wasm-emit`. The tests in `test/CIRToCore` are reported as unsupported in a
 build without `WAMI_ENABLE_CIR`.
+
+The tests that link take `wasm-ld` from `PATH`, where wasi-sdk's has to come
+first. LLD 18, which Ubuntu 24.04 packages, does not work: it rejects objects
+that contain `ref.func` with `invalid elemtype`. With LLD older than 19, or
+without [wasi-sdk](https://github.com/WebAssembly/wasi-sdk) in `WASI_SDK_PATH`,
+the tests that link or run programs are reported as unsupported.
 
 ## Compile and Run a C Program
 
@@ -180,7 +184,7 @@ wasi-sdk's clang.
 | `WASI_SDK_PATH` | wasi-sdk install. Required by both frontends. |
 | `WAMI_CIR_CLANG` | Clang built with ClangIR. |
 | `LLVM_BIN_DIR`, `MLIR_DIR` | Searched in this order for `clang` if `WAMI_CIR_CLANG` is unset: `$LLVM_BIN_DIR`, then the `bin` directory of the install that contains `$MLIR_DIR`. `PATH` is not searched. |
-| `WASM_LD_BIN` | Replaces wasi-sdk's `wasm-ld`. |
+| `WASM_LD_BIN` | Replaces wasi-sdk's `wasm-ld`. LLD 18 and older cannot link the objects of this frontend. |
 
 ## Run the GCC Torture Tests
 
