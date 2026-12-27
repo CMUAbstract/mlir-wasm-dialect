@@ -1,0 +1,57 @@
+// RUN: wasm-opt %s --convert-cir-to-core | FileCheck %s
+
+!s32i = !cir.int<s, 32>
+
+module attributes {"cir.instrument-function-entry-inlined" = "__mcount", dlti.dl_spec = #dlti.dl_spec<!cir.ptr<!cir.void> = #cir.ptr_spec<size = 32, abi = 32, preferred = 32, index = 32>>} {
+
+// CHECK-LABEL: func.func private @declaration(
+// CHECK-SAME:    )
+cir.func private @declaration()
+
+// CHECK-LABEL: func.func @bare_entry(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: i32) -> i32 {
+// CHECK-NEXT:    call @__cyg_profile_func_enter_bare() : () -> ()
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[ARG0]] : i32)
+// CHECK-NEXT:    [[BB1]]([[V0:%[^ ,:)]+]]: i32):
+// CHECK-NEXT:    return [[V0]] : i32
+// CHECK-NEXT:  }
+cir.func @bare_entry(%a: !s32i) -> !s32i attributes {"cir.instrument-function-entry-inlined" = "__cyg_profile_func_enter_bare"} {
+  cir.return %a : !s32i
+}
+
+// CHECK-LABEL: func.func @profiled(
+// CHECK-SAME:    ) {
+// CHECK-NEXT:    call @__mcount() : () -> ()
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]
+// CHECK-NEXT:    [[BB1]]:
+// CHECK-NEXT:    return
+// CHECK-NEXT:  }
+cir.func @profiled() attributes {"cir.instrument-function-entry-inlined" = "__mcount"} {
+  cir.return
+}
+
+// An inline definition stands for one of another object, which profiles itself.
+
+// CHECK-LABEL: func.func private @inline_copy(
+// CHECK-SAME:    ) {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]
+// CHECK-NEXT:    [[BB1]]:
+// CHECK-NEXT:    return
+// CHECK-NEXT:  }
+cir.func always_inline available_externally @inline_copy() attributes {"cir.instrument-function-entry-inlined" = "__mcount"} {
+  cir.return
+}
+
+// CHECK-LABEL: func.func @__cyg_profile_func_enter_bare(
+// CHECK-SAME:    ) {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]
+// CHECK-NEXT:    [[BB1]]:
+// CHECK-NEXT:    return
+// CHECK-NEXT:  }
+cir.func @__cyg_profile_func_enter_bare() {
+  cir.return
+}
+
+// CHECK: func.func private @__mcount()
+
+}

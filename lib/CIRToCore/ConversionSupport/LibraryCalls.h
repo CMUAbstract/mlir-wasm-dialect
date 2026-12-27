@@ -25,7 +25,8 @@ struct LibraryFunction {
   Type resultType;
 };
 
-/// Calls `function` with converted arguments and returns the converted result.
+/// Calls `function` with converted arguments and returns the converted result,
+/// which is null for a `void` function.
 /// Declares the function unless the module already does, and rejects modules
 /// that use its name for something incompatible.
 FailureOr<Value> callLibraryFunction(ConversionContext &context,
