@@ -116,6 +116,16 @@ func.func @bulk_memory_and_trap(%dst: i32, %src: i32, %size: i32, %byte: i32) {
   ub.unreachable
 }
 
+// CHECK-LABEL: func.func @memory_size_and_growth
+func.func @memory_size_and_growth(%delta: i32) -> (i32, i32) {
+  // CHECK: %[[SIZE:.*]] = wami.memory_size : i32
+  %size = wami.memory_size : i32
+  // CHECK: %[[PREVIOUS:.*]] = wami.memory_grow %{{.*}} : i32
+  %previous = wami.memory_grow %delta : i32
+  // CHECK: return %[[SIZE]], %[[PREVIOUS]]
+  return %size, %previous : i32, i32
+}
+
 // CHECK-LABEL: func.func @wasmssa_function_address
 // CHECK: wami.func_address @wasm_callee : i32
 wasmssa.func @wasm_callee() -> i32 {
