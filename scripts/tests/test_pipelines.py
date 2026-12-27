@@ -37,11 +37,12 @@ def test_wami_pipeline_ends_with_verified_wasmstack():
     )
 
 
-def test_cir_pipeline_verifies_wasmstack_before_and_after_folding_locals():
-    assert pipelines.CIR_TO_WASMSTACK[-4:] == (
+def test_cir_pipeline_verifies_wasmstack_before_and_after_reducing_locals():
+    assert pipelines.CIR_TO_WASMSTACK[-5:] == (
         "convert-to-wasmstack",
         "verify-wasmstack",
         "fold-wasmstack-locals",
+        "share-wasmstack-locals",
         "verify-wasmstack",
     )
 
@@ -50,7 +51,7 @@ def test_cir_pipeline_shares_the_core_lowering_of_the_wami_pipeline():
     shared = pipelines.CORE_TO_WASMSTACK
 
     assert pipelines.WAMI_TO_WASMSTACK[-len(shared) :] == shared
-    assert pipelines.CIR_TO_WASMSTACK[-len(shared) - 2 : -2] == shared
+    assert pipelines.CIR_TO_WASMSTACK[-len(shared) - 3 : -3] == shared
 
 
 def test_wami_pipeline_accepts_math_that_needs_the_c_library():
@@ -152,7 +153,7 @@ def test_core_contract_pipeline_is_the_backend_half_of_the_cir_pipeline():
         "wami-convert-scf, wami-convert-arith, wami-convert-math, "
         "wami-convert-func, reconcile-unrealized-casts, "
         "convert-to-wasmstack, verify-wasmstack, "
-        "fold-wasmstack-locals, verify-wasmstack)"
+        "fold-wasmstack-locals, share-wasmstack-locals, verify-wasmstack)"
     )
 
 
@@ -175,5 +176,5 @@ def test_cir_pipeline_is_the_documented_pass_sequence():
         "wami-convert-scf, wami-convert-arith, wami-convert-math, "
         "wami-convert-func, reconcile-unrealized-casts, "
         "convert-to-wasmstack, verify-wasmstack, "
-        "fold-wasmstack-locals, verify-wasmstack)"
+        "fold-wasmstack-locals, share-wasmstack-locals, verify-wasmstack)"
     )

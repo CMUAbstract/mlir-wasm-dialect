@@ -11,6 +11,7 @@ add_mlir_dialect_library(
   Stackification/TreeWalker.cpp
   Stackification/WasmStackEmitter.cpp
   FoldWasmStackLocals.cpp
+  ShareWasmStackLocals.cpp
   VerifyWasmStack.cpp
   ADDITIONAL_HEADER_DIRS
   ${PROJECT_SOURCE_DIR}/include/wasmstack
