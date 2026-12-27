@@ -256,6 +256,39 @@ struct BooleanBinaryPattern : public OpConversionPattern<OpT> {
   }
 };
 
+/// The only bit of an i1 is a leading and a trailing zero exactly if it is not
+/// set.
+template <typename OpT>
+struct BooleanZeroCountPattern : public OpConversionPattern<OpT> {
+  using OpConversionPattern<OpT>::OpConversionPattern;
+
+  LogicalResult
+  matchAndRewrite(OpT op, typename OpT::Adaptor adaptor,
+                  ConversionPatternRewriter &rewriter) const override {
+    if (!isBoolean(op.getType()))
+      return rewriter.notifyMatchFailure(op, "not an i1 operation");
+    Value isSet = arith::ConstantOp::create(rewriter, op.getLoc(),
+                                            rewriter.getBoolAttr(true));
+    rewriter.replaceOpWithNewOp<arith::XOrIOp>(op, adaptor.getOperand(), isSet);
+    return success();
+  }
+};
+
+/// The number of set bits of an i1 is the i1 itself.
+struct BooleanPopulationCountPattern
+    : public OpConversionPattern<math::CtPopOp> {
+  using OpConversionPattern::OpConversionPattern;
+
+  LogicalResult
+  matchAndRewrite(math::CtPopOp op, OpAdaptor adaptor,
+                  ConversionPatternRewriter &rewriter) const override {
+    if (!isBoolean(op.getType()))
+      return rewriter.notifyMatchFailure(op, "not an i1 operation");
+    rewriter.replaceOp(op, adaptor.getOperand());
+    return success();
+  }
+};
+
 struct CmpIPattern : public OpConversionPattern<arith::CmpIOp> {
   using OpConversionPattern::OpConversionPattern;
 
@@ -735,9 +768,11 @@ static void populateLegalizeIntWidthsPatterns(const TypeConverter &converter,
                IndexCastPattern<arith::IndexCastUIOp, Signedness::Unsigned>>(
       converter, context);
 
-  patterns
-      .add<CountLeadingZerosPattern, CountTrailingZerosPattern, AbsIPattern>(
-          converter, context);
+  patterns.add<CountLeadingZerosPattern, CountTrailingZerosPattern, AbsIPattern,
+               BooleanPopulationCountPattern,
+               BooleanZeroCountPattern<math::CountLeadingZerosOp>,
+               BooleanZeroCountPattern<math::CountTrailingZerosOp>>(converter,
+                                                                    context);
 
   patterns.add<FuncPattern, SwitchPattern, LoadPattern, StorePattern>(converter,
                                                                       context);
@@ -753,8 +788,8 @@ static bool isSensitiveToBooleanRepresentation(Operation *op) {
           arith::MaxSIOp, arith::DivSIOp, arith::RemSIOp, arith::CeilDivSIOp,
           arith::FloorDivSIOp, arith::AddUIExtendedOp, arith::SubUIExtendedOp,
           arith::MulSIExtendedOp, arith::MulUIExtendedOp,
-          math::CountLeadingZerosOp, math::CountTrailingZerosOp, math::AbsIOp>(
-          op))
+          math::CountLeadingZerosOp, math::CountTrailingZerosOp, math::CtPopOp,
+          math::AbsIOp>(op))
     return isBoolean(op->getResult(0).getType());
   if (auto compare = dyn_cast<arith::CmpIOp>(op))
     return isBoolean(compare.getLhs().getType()) &&
