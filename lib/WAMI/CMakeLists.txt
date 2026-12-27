@@ -4,6 +4,7 @@ add_mlir_dialect_library(
   WAMITypes.cpp
   WAMIOps.cpp
   WAMIPasses.cpp
+  WAMILowerLibmMath.cpp
   WAMITypeConverter.cpp
   ConversionPatterns/WAMIConversionUtils.cpp
   ConversionPatterns/WAMIConvertArith.cpp
