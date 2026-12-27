@@ -214,6 +214,22 @@ struct VecShuffleDynamicOpLowering
   }
 };
 
+/// Whether `vector` holds one `bool` for every bit of `integer`.
+static bool hasLaneForEveryBit(Type vector, Type integer) {
+  auto vectorType = dyn_cast<cir::VectorType>(vector);
+  auto integerType = dyn_cast<cir::IntType>(integer);
+  return vectorType && integerType &&
+         isa<cir::BoolType>(vectorType.getElementType()) &&
+         vectorType.getFixedSize() == integerType.getWidth();
+}
+
+/// The integer that fills the memory of `type`.
+static cir::IntType getStorageInteger(ConversionContext &context, Type type) {
+  return cir::IntType::get(type.getContext(),
+                           8 * context.getLayout().sizeOf(type),
+                           /*isSigned=*/false);
+}
+
 /// A bitcast reinterprets the memory of the vector. Every other cast between
 /// vectors was split into lanes before the conversion.
 struct VectorCastOpLowering : CIRToCorePattern<cir::CastOp> {
@@ -240,6 +256,10 @@ struct VectorCastOpLowering : CIRToCorePattern<cir::CastOp> {
 private:
   FailureOr<Value> reinterpret(cir::CastOp op, Value source,
                                OpBuilder &builder) const;
+  FailureOr<Value> packBools(cir::CastOp op, Value vector,
+                             OpBuilder &builder) const;
+  FailureOr<Value> unpackBools(cir::CastOp op, Value integer,
+                               OpBuilder &builder) const;
   LogicalResult requireSameSize(cir::CastOp op) const;
 };
 
@@ -261,13 +281,44 @@ LogicalResult VectorCastOpLowering::requireSameSize(cir::CastOp op) const {
                               describe(op.getType()));
 }
 
+/// A vector of `bool` can have fewer lanes than its memory has bits.
+FailureOr<Value> VectorCastOpLowering::packBools(cir::CastOp op, Value vector,
+                                                 OpBuilder &builder) const {
+  Location loc = op.getLoc();
+  FailureOr<Value> storage =
+      loadValue(context, builder, loc,
+                getStorageInteger(context, op.getSrc().getType()), vector);
+  if (failed(storage))
+    return failure();
+  return resizeInteger(builder, loc, *storage,
+                       cast<cir::IntType>(op.getType()).getWidth(),
+                       /*signExtend=*/false);
+}
+
+FailureOr<Value> VectorCastOpLowering::unpackBools(cir::CastOp op,
+                                                   Value integer,
+                                                   OpBuilder &builder) const {
+  Location loc = op.getLoc();
+  cir::IntType storageType = getStorageInteger(context, op.getType());
+  Value storage = resizeInteger(builder, loc, integer, storageType.getWidth(),
+                                /*signExtend=*/false);
+  Value vector = createTemporary(context, builder, loc, op.getType());
+  if (failed(storeValue(context, builder, loc, storageType, storage, vector)))
+    return failure();
+  return vector;
+}
+
 FailureOr<Value> VectorCastOpLowering::reinterpret(cir::CastOp op, Value source,
                                                    OpBuilder &builder) const {
-  if (failed(requireSameSize(op)))
-    return failure();
   Location loc = op.getLoc();
   Type sourceType = op.getSrc().getType();
   Type resultType = op.getType();
+  if (hasLaneForEveryBit(sourceType, resultType))
+    return packBools(op, source, builder);
+  if (hasLaneForEveryBit(resultType, sourceType))
+    return unpackBools(op, source, builder);
+  if (failed(requireSameSize(op)))
+    return failure();
   if (!isa<cir::VectorType>(resultType))
     return loadValue(context, builder, loc, resultType, source);
   if (isa<cir::VectorType>(sourceType))

@@ -138,21 +138,28 @@ struct ParityOpLowering : IntegerPattern<cir::BitParityOp> {
   }
 };
 
+/// Reverses the units of an integer of any width. The units of the next power
+/// of two pair up; the reversal moves the ones added on top to the bottom, from
+/// where they are shifted out.
 template <typename SourceOp, unsigned unitWidth>
-struct ReverseOpLowering : CIRToCorePattern<SourceOp> {
-  using CIRToCorePattern<SourceOp>::CIRToCorePattern;
+struct ReverseOpLowering : IntegerPattern<SourceOp> {
+  using IntegerPattern<SourceOp>::IntegerPattern;
 
-  LogicalResult
-  matchAndRewrite(SourceOp op, typename SourceOp::Adaptor adaptor,
-                  ConversionPatternRewriter &rewriter) const override {
-    auto type = dyn_cast<cir::IntType>(op.getType());
-    if (!type)
-      return rewriter.notifyMatchFailure(op, "not a scalar integer operation");
-    if (!llvm::isPowerOf2_32(type.getWidth()))
-      return unsupportedOnType(op, type);
-    rewriter.replaceOp(op, reverseUnits(ScalarBuilder(rewriter, op.getLoc()),
-                                        adaptor.getInput(), unitWidth));
-    return success();
+  Value convert(SourceOp op, typename SourceOp::Adaptor adaptor,
+                OpBuilder &builder) const override {
+    Location loc = op.getLoc();
+    ScalarBuilder scalars(builder, loc);
+    Value input = adaptor.getInput();
+    unsigned width = ScalarBuilder::widthOf(input);
+    unsigned pairedWidth = llvm::PowerOf2Ceil(width);
+    if (width == pairedWidth)
+      return reverseUnits(scalars, input, unitWidth);
+    Value widened =
+        resizeInteger(builder, loc, input, pairedWidth, /*signExtend=*/false);
+    Value reversed = scalars.shiftRight(
+        reverseUnits(scalars, widened, unitWidth), pairedWidth - width,
+        /*isSigned=*/false);
+    return resizeInteger(builder, loc, reversed, width, /*signExtend=*/false);
   }
 };
 
