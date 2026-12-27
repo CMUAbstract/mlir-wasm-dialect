@@ -74,6 +74,30 @@ def FoldWasmStackLocals : Pass<"fold-wasmstack-locals", "::mlir::ModuleOp"> {
   let dependentDialects = ["wasmstack::WasmStackDialect"];
 }
 
+def ShareWasmStackLocals : Pass<"share-wasmstack-locals", "::mlir::ModuleOp"> {
+  let summary = "Let locals whose values are never live together share an index";
+  let description = [{
+    convert-to-wasmstack gives each value its own local, so their number grows
+    with the size of the function, but engines accept no more than 50,000 per
+    function. This pass assigns the same index to locals of the same type if one
+    is last read before the other is first written. Copies of a local to itself
+    that result from this are erased.
+
+    A local may only share its index if its first write runs before all of its
+    other accesses. Otherwise the initial zero or the value from an earlier
+    iteration of a loop could be read. Parameters keep their indices.
+
+    ```mlir
+    wasmstack.local.set 0 : i32
+    wasmstack.local.get 0 : i32
+    wasmstack.local.get 0 : i32
+    wasmstack.add : i32
+    wasmstack.local.set 1 : i32  // may become `local.set 0`
+    ```
+  }];
+  let dependentDialects = ["wasmstack::WasmStackDialect"];
+}
+
 def VerifyWasmStack : Pass<"verify-wasmstack", "::mlir::ModuleOp"> {
   let summary = "Verify WasmStack dialect operations have valid stack semantics";
   let description = [{

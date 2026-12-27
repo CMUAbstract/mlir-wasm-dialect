@@ -63,8 +63,10 @@ WAMI backend:
 18. `reconcile-unrealized-casts`: removes the casts the conversions leave.
 19. `convert-to-wasmstack`: stackifies WasmSSA into the `wasmstack` dialect.
 20. `verify-wasmstack`: checks stack balance and types.
-21. `fold-wasmstack-locals`, followed by a second `verify-wasmstack`: removes
-    locals that hold one constant or a value that is read right away.
+21. `fold-wasmstack-locals`: removes locals that hold one constant or a value
+    that is read right away.
+22. `share-wasmstack-locals`, followed by a second `verify-wasmstack`: gives
+    locals that are never live together the same index.
 
 ## Source Layout
 
@@ -246,8 +248,6 @@ WebAssembly lacks, or trap in the output of both compilers.
 - `__attribute__((section))` is ignored on functions, as in LLVM, and rejected
   on variables for `.init_array` and `.fini_array`.
 - Long sequences of `if (...) return` nest as deeply as they are long, which
-  makes compile time quadratic: 4000 of them take about 40 seconds. A `switch`
-  is lowered to a binary search, but with tens of thousands of cases the
-  function has more locals than V8 accepts.
+  makes compile time quadratic: 4000 of them take about 40 seconds.
 - Other unsupported constructs stop `convert-cir-to-core` with an error that
   names them.
