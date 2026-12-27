@@ -130,6 +130,10 @@ LOWER_SETJMP = "lower-setjmp"
 
 LOWER_FRAME = _on_functions(("wami-lower-frame",))
 
+# Lifted C code keeps many values in locals. The result is verified again,
+# because this pass moves instructions that the first verification accepted.
+FOLD_LOCALS = ("fold-wasmstack-locals", "verify-wasmstack")
+
 # The core contract (cf form) -> wasmstack. This is the backend half of the
 # ClangIR pipeline and can be run on hand-written contract-level modules.
 CORE_CONTRACT_TO_WASMSTACK = (
@@ -138,6 +142,7 @@ CORE_CONTRACT_TO_WASMSTACK = (
     *CORE_LEGALIZE_FOR_WASM,
     LOWER_FRAME,
     *CORE_TO_WASMSTACK,
+    *FOLD_LOCALS,
 )
 
 SCF_TO_LLVM_DIALECT = (
