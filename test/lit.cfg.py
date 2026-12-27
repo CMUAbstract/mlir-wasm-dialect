@@ -3,7 +3,9 @@
 
 import glob
 import os
+import re
 import shutil
+import subprocess
 import sys
 
 import lit.formats
@@ -93,13 +95,28 @@ if all(tool.was_resolved for tool in wabt_tools):
 if shutil.which("wasm-interp", path=config.environment.get("PATH", "")):
     config.available_features.add("wasm_interp")
 
+# LLD 18 reads a table number that declarative element segments do not have, so it
+# rejects objects that contain ref.func with "invalid elemtype".
+OLDEST_USABLE_LLD = 19
+
+
+def is_usable_lld(wasm_ld):
+    banner = subprocess.run(
+        [wasm_ld, "--version"], capture_output=True, text=True
+    ).stdout
+    version = re.search(r"\bLLD (\d+)\.", banner)
+    return version is not None and int(version[1]) >= OLDEST_USABLE_LLD
+
+
 # Optional wasm-ld used by relocatable/linking tests.
-wasm_ld_tool = ToolSubst("wasm-ld", command=FindTool("wasm-ld"), unresolved="ignore")
-llvm_config.add_tool_substitutions(
-    [wasm_ld_tool], tool_dirs + [config.environment.get("PATH", "")]
-)
-if wasm_ld_tool.was_resolved:
-    config.available_features.add("wasm_ld")
+wasm_ld_dirs = tool_dirs + [config.environment.get("PATH", "")]
+wasm_ld = lit.util.which("wasm-ld", os.pathsep.join(wasm_ld_dirs))
+if wasm_ld:
+    llvm_config.add_tool_substitutions(
+        [ToolSubst("wasm-ld", command=wasm_ld)], wasm_ld_dirs
+    )
+    if is_usable_lld(wasm_ld):
+        config.available_features.add("wasm_ld")
 
 # Optional LLVM-backend tools used by pure LLVM -> Wasm integration tests.
 # (Includes explicit LLVM coroutine optimization pipeline via `opt`.)
@@ -113,7 +130,7 @@ llvm_backend_tools = [
 llvm_config.add_tool_substitutions(
     llvm_backend_tools, tool_dirs + [config.environment.get("PATH", "")]
 )
-if all(tool.was_resolved for tool in llvm_backend_tools) and wasm_ld_tool.was_resolved:
+if all(tool.was_resolved for tool in llvm_backend_tools) and wasm_ld:
     config.available_features.add("llvm_wasm_backend")
 
 # Optional wasmtime execution integration tests (opt-in).
@@ -182,6 +199,7 @@ wasi_runner = os.path.join(
 )
 if (
     os.path.isfile(wasi_sdk_ld)
+    and is_usable_lld(wasi_sdk_ld)
     and os.path.isfile(wasi_crt1)
     and wasi_builtins
     and wasi_node
