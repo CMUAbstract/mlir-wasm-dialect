@@ -189,6 +189,14 @@ LogicalResult TypeContOp::verify() {
   return success();
 }
 
+LogicalResult wami::ReturnOp::verify() {
+  auto function = (*this)->getParentOfType<FunctionOpInterface>();
+  if (!function)
+    return emitOpError("must be inside a function");
+  return verifyTypeSequence("result", getResults().getTypes(),
+                            function.getResultTypes(), *this);
+}
+
 LogicalResult RefNullOp::verify() {
   if (auto contTy = dyn_cast<ContType>(getResult().getType());
       contTy && !contTy.getNullable()) {

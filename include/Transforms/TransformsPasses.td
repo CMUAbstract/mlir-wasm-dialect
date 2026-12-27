@@ -230,8 +230,8 @@ def LegalizeIntWidths : Pass<"legalize-int-widths", "ModuleOp"> {
     trunci and fptosi/fptoui to i1), math.ctlz/cttz/ctpop/absi, ub.poison,
     func.func/call/call_indirect/constant/return, cf branches and block
     arguments, scf.if/while/index_switch/execute_region and their
-    terminators, and wami.scalar_load/scalar_store of i8 and i16, which become
-    wami.load `from i8|i16` and wami.store `to i8|i16`.
+    terminators, wami.return, and wami.scalar_load/scalar_store of i8 and i16,
+    which become wami.load `from i8|i16` and wami.store `to i8|i16`.
 
     Errors (the pass fails instead of guessing): narrow integers in the
     signature of a function that is not a private definition, since the

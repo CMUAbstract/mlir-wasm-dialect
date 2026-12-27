@@ -112,6 +112,7 @@ private:
   void emitCall(wasmssa::FuncCallOp callOp);
   void emitCallIndirect(wami::CallIndirectOp callOp);
   void emitTry(wami::TryOp tryOp);
+  void emitEarlyReturn(wami::ReturnOp returnOp);
 
   void emitRefFunc(wami::RefFuncOp refFuncOp);
   void emitRefNull(wami::RefNullOp refNullOp);
@@ -417,6 +418,7 @@ void WasmStackEmitter::emitOperation(Operation *op) {
           [&](auto) { emitBulkMemoryOp<MemoryFillOp>(op); })
       .Case<wami::TrapOp>(
           [&](auto) { UnreachableOp::create(builder, op->getLoc()); })
+      .Case([&](wami::ReturnOp returnOp) { emitEarlyReturn(returnOp); })
       .Case<wami::SelectOp, wasmssa::SelectOp>(
           [&](auto selectOp) { emitSelect(selectOp); })
       .Case([&](wami::RefFuncOp refFuncOp) { emitRefFunc(refFuncOp); })
@@ -794,6 +796,11 @@ void WasmStackEmitter::emitTry(wami::TryOp tryOp) {
     emitNestedRegion(tryOp.getHandler(), wasmTry.getHandler());
   if (!hasFailed)
     materializeResultsTopOfStackFirst(loc, tryOp->getResults());
+}
+
+void WasmStackEmitter::emitEarlyReturn(wami::ReturnOp returnOp) {
+  if (emitOperands(returnOp.getResults()))
+    ReturnOp::create(builder, returnOp.getLoc());
 }
 
 void WasmStackEmitter::emitRefFunc(wami::RefFuncOp refFuncOp) {

@@ -696,6 +696,7 @@ static void populateLegalizeIntWidthsPatterns(const TypeConverter &converter,
                RebuildWithConvertedTypes<func::CallIndirectOp>,
                RebuildWithConvertedTypes<func::ConstantOp>,
                RebuildWithConvertedTypes<func::ReturnOp>,
+               RebuildWithConvertedTypes<wami::ReturnOp>,
                RebuildWithConvertedTypes<cf::BranchOp>,
                RebuildWithConvertedTypes<cf::CondBranchOp>>(converter, context);
 
