@@ -366,6 +366,25 @@ func.func @cttz_i8_zero() -> i64 {
 }
 
 // popcount((uint8_t)255) == 8
+// The bit of an i1 is a leading and a trailing zero if it is not set.
+// CHECK-LABEL: func.func @zero_counts_i1
+// CHECK-NEXT:    %[[SET:.*]] = arith.constant 0 : i64
+// CHECK-NEXT:    %[[CLEAR:.*]] = arith.constant 1 : i64
+// CHECK-NEXT:    return %[[SET]], %[[SET]], %[[CLEAR]], %[[CLEAR]]
+func.func @zero_counts_i1() -> (i64, i64, i64, i64) {
+  %true = arith.constant true
+  %false = arith.constant false
+  %a = math.ctlz %true : i1
+  %b = math.cttz %true : i1
+  %c = math.ctlz %false : i1
+  %d = math.cttz %false : i1
+  %e = arith.extui %a : i1 to i64
+  %f = arith.extui %b : i1 to i64
+  %g = arith.extui %c : i1 to i64
+  %h = arith.extui %d : i1 to i64
+  return %e, %f, %g, %h : i64, i64, i64, i64
+}
+
 // CHECK-LABEL: func.func @ctpop_i8
 // CHECK-NEXT:    %[[RESULT:.*]] = arith.constant 8 : i64
 // CHECK-NEXT:    return %[[RESULT]]
@@ -373,6 +392,16 @@ func.func @ctpop_i8() -> i64 {
   %a = arith.constant -1 : i8
   %r = math.ctpop %a : i8
   %widened = arith.extui %r : i8 to i64
+  return %widened : i64
+}
+
+// CHECK-LABEL: func.func @ctpop_i1
+// CHECK-NEXT:    %[[RESULT:.*]] = arith.constant 1 : i64
+// CHECK-NEXT:    return %[[RESULT]]
+func.func @ctpop_i1() -> i64 {
+  %a = arith.constant true
+  %r = math.ctpop %a : i1
+  %widened = arith.extui %r : i1 to i64
   return %widened : i64
 }
 

@@ -123,14 +123,6 @@ func.func @i1_mulsi_extended(%a: i1, %b: i1) -> i1 {
 
 // -----
 
-func.func @i1_ctlz(%a: i1) -> i1 {
-  // expected-error @+1 {{failed to legalize operation 'math.ctlz' that was explicitly marked illegal}}
-  %r = math.ctlz %a : i1
-  return %r : i1
-}
-
-// -----
-
 func.func @i1_absi(%a: i1) -> i1 {
   // expected-error @+1 {{failed to legalize operation 'math.absi' that was explicitly marked illegal}}
   %r = math.absi %a : i1
