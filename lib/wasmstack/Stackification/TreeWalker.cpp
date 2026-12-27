@@ -23,20 +23,60 @@ struct DepInfo {
   bool writesMemory = false;
   bool hasSideEffects = false;
 };
+
+/// Decides which operations of a region can be moved or repeated without
+/// changing its behavior.
+class CodeMotionAnalysis {
+public:
+  explicit CodeMotionAnalysis(Region &region) {
+    region.walk([&](Operation *op) {
+      if (isa<wasmssa::LocalSetOp, wasmssa::LocalTeeOp>(op))
+        writtenLocals.insert(op->getOperand(0));
+    });
+  }
+
+  /// Whether cloning `op` per use is cheaper than storing its result in a
+  /// local.
+  bool shouldRematerialize(Operation *op) const {
+    return isa<wasmssa::ConstOp>(op) || readsUnwrittenLocal(op);
+  }
+
+  /// Whether `defOp` can be moved to immediately before `insertBefore`, which
+  /// must follow it in the same block, without reordering observable effects.
+  bool isSafeToMove(Operation *defOp, Operation *insertBefore) const {
+    return defOp->getBlock() == insertBefore->getBlock() &&
+           findMoveTarget(defOp,
+                          [&](Operation *op) { return op == insertBefore; });
+  }
+
+  /// Whether `defOp` can be moved to immediately before a user of `value` in
+  /// the same block.
+  bool isSafeToMoveToAnyUser(Operation *defOp, Value value) const {
+    return findMoveTarget(defOp, [&](Operation *op) {
+      return llvm::is_contained(op->getOperands(), value);
+    });
+  }
+
+private:
+  bool readsUnwrittenLocal(Operation *op) const {
+    auto localGet = dyn_cast<wasmssa::LocalGetOp>(op);
+    return localGet && !writtenLocals.contains(localGet.getLocalVar());
+  }
+
+  DepInfo queryDependencies(Operation *op) const;
+
+  /// Returns the first operation after `defOp` that satisfies `isTarget`, or
+  /// null if `defOp` cannot be moved that far.
+  Operation *findMoveTarget(Operation *defOp,
+                            function_ref<bool(Operation *)> isTarget) const;
+
+  /// Recorded up front: a parameter can have a user for each case of a switch,
+  /// too many to look through at each of its reads.
+  DenseSet<Value> writtenLocals;
+};
 } // namespace
 
-static bool readsUnwrittenLocal(Operation *op) {
-  auto localGet = dyn_cast<wasmssa::LocalGetOp>(op);
-  return localGet && llvm::all_of(localGet.getLocalVar().getUsers(),
-                                  llvm::IsaPred<wasmssa::LocalGetOp>);
-}
-
-/// Whether cloning `op` per use is cheaper than storing its result in a local.
-static bool shouldRematerialize(Operation *op) {
-  return isa<wasmssa::ConstOp>(op) || readsUnwrittenLocal(op);
-}
-
-static DepInfo queryDependencies(Operation *op) {
+DepInfo CodeMotionAnalysis::queryDependencies(Operation *op) const {
   DepInfo info;
 
   if (shouldRematerialize(op))
@@ -124,38 +164,18 @@ static bool mayInterfere(const DepInfo &moved, const DepInfo &crossed) {
   return memoryHazard || moved.hasSideEffects || crossed.hasSideEffects;
 }
 
-/// Whether `defOp` can be moved to immediately before `insertBefore`, which
-/// must follow it in the same block, without reordering observable effects.
-static bool isSafeToMove(Operation *defOp, Operation *insertBefore) {
-  if (defOp->getBlock() != insertBefore->getBlock())
-    return false;
-
+Operation *CodeMotionAnalysis::findMoveTarget(
+    Operation *defOp, function_ref<bool(Operation *)> isTarget) const {
   DepInfo defDeps = queryDependencies(defOp);
-  Operation *crossed = defOp->getNextNode();
-  for (; crossed && crossed != insertBefore; crossed = crossed->getNextNode())
+  for (Operation *crossed = defOp->getNextNode(); crossed;
+       crossed = crossed->getNextNode()) {
+    if (isTarget(crossed))
+      return crossed;
     if (!shouldRematerialize(crossed) &&
         mayInterfere(defDeps, queryDependencies(crossed)))
-      return false;
-  bool insertBeforeFollowsDef = crossed == insertBefore;
-  return insertBeforeFollowsDef;
-}
-
-/// An operand must be read on demand, from a local, when a different earlier
-/// operand is not guaranteed to be on the stack already: pre-emitting it would
-/// put it below that earlier operand. A repeated operand (`%x, %x`) is exempt
-/// and keeps its tee/local.get path, unless it is cloned for each use.
-static bool mustMaterializeOnDemand(Operation *op, unsigned operandIdx,
-                                    const DenseSet<Operation *> &stackified) {
-  auto earlierOperands = op->getOperands().take_front(operandIdx);
-  Value operand = op->getOperand(operandIdx);
-  Operation *defOp = operand.getDefiningOp();
-  if (llvm::is_contained(earlierOperands, operand) &&
-      !(defOp && shouldRematerialize(defOp)))
-    return false;
-  return llvm::any_of(earlierOperands, [&](Value earlier) {
-    Operation *earlierDef = earlier.getDefiningOp();
-    return !earlierDef || !stackified.contains(earlierDef);
-  });
+      return nullptr;
+  }
+  return nullptr;
 }
 
 /// Values crossing a region boundary through structured control flow are read
@@ -188,7 +208,7 @@ private:
 class TreeWalker {
 public:
   TreeWalker(Region &region, StackificationPlan &plan)
-      : useCount(region), plan(plan) {}
+      : useCount(region), codeMotion(region), plan(plan) {}
 
   void processBlock(Block &block);
 
@@ -203,9 +223,15 @@ private:
   void rematerializeForUse(Operation *defOp, Operation *user,
                            unsigned operandIdx);
 
+  /// An operand must be read on demand, from a local, when a different earlier
+  /// operand is not guaranteed to be on the stack already: pre-emitting it
+  /// would put it below that earlier operand. A repeated operand (`%x, %x`) is
+  /// exempt and keeps its tee/local.get path, unless it is cloned for each use.
+  bool mustMaterializeOnDemand(Operation *op, unsigned operandIdx) const;
+
   /// Whether `defOp` can be moved immediately before one of the several users
   /// of `value`, which then consumes it from the stack.
-  bool canUseTee(Operation *defOp, Value value);
+  bool canUseTee(Operation *defOp, Value value) const;
 
   /// Whether `op` pushes a value that is still on the stack at `later`, which
   /// follows it in the same block.
@@ -213,7 +239,7 @@ private:
 
   bool isConsumedFromStackTop(Value teeValue) const;
 
-  bool canStackify(Operation *defOp, Operation *useOp);
+  bool canStackify(Operation *defOp, Operation *useOp) const;
 
   /// Operations whose result stays on the value stack until the operation
   /// they were placed in front of consumes it.
@@ -221,6 +247,7 @@ private:
 
   /// Snapshot taken before the walk rewires any operand.
   const UseCountAnalysis useCount;
+  const CodeMotionAnalysis codeMotion;
   StackificationPlan &plan;
 };
 } // namespace
@@ -249,6 +276,20 @@ void TreeWalker::rematerializeForUse(Operation *defOp, Operation *user,
   processOperation(clone);
 }
 
+bool TreeWalker::mustMaterializeOnDemand(Operation *op,
+                                         unsigned operandIdx) const {
+  auto earlierOperands = op->getOperands().take_front(operandIdx);
+  Value operand = op->getOperand(operandIdx);
+  Operation *defOp = operand.getDefiningOp();
+  if (llvm::is_contained(earlierOperands, operand) &&
+      !(defOp && codeMotion.shouldRematerialize(defOp)))
+    return false;
+  return llvm::any_of(earlierOperands, [&](Value earlier) {
+    Operation *earlierDef = earlier.getDefiningOp();
+    return !earlierDef || !stackifiedOps.contains(earlierDef);
+  });
+}
+
 void TreeWalker::processOperation(Operation *op) {
   for (Region &region : op->getRegions())
     for (Block &block : region)
@@ -266,8 +307,7 @@ void TreeWalker::processOperation(Operation *op) {
     // reference names a local and never is a stack value.
     bool isBlockArgument = !defOp;
     if (isBlockArgument || isa<wasmssa::LocalRefType>(operand.getType()) ||
-        requiresLocalBackedOperands(op) ||
-        mustMaterializeOnDemand(op, i, stackifiedOps)) {
+        requiresLocalBackedOperands(op) || mustMaterializeOnDemand(op, i)) {
       plan.requireLocal(operand);
       continue;
     }
@@ -277,7 +317,7 @@ void TreeWalker::processOperation(Operation *op) {
       continue;
     }
 
-    if (shouldRematerialize(defOp)) {
+    if (codeMotion.shouldRematerialize(defOp)) {
       // While other uses remain, the definition stays in place: some of them
       // may read its local.
       if (defOp->hasOneUse())
@@ -287,6 +327,9 @@ void TreeWalker::processOperation(Operation *op) {
       continue;
     }
 
+    bool isAlreadyPlanned = plan.isLocal(operand) || plan.isTee(operand);
+    if (isAlreadyPlanned)
+      continue;
     if (canUseTee(defOp, operand))
       plan.requireTee(operand);
     else
@@ -294,11 +337,9 @@ void TreeWalker::processOperation(Operation *op) {
   }
 }
 
-bool TreeWalker::canUseTee(Operation *defOp, Value value) {
+bool TreeWalker::canUseTee(Operation *defOp, Value value) const {
   return !useCount.hasSingleUse(value) &&
-         llvm::any_of(value.getUsers(), [&](Operation *user) {
-           return isSafeToMove(defOp, user);
-         });
+         codeMotion.isSafeToMoveToAnyUser(defOp, value);
 }
 
 static Operation *getFirstUserInDefiningBlock(Value value) {
@@ -335,10 +376,10 @@ void TreeWalker::demoteUnconsumableTees() {
       plan.requireLocal(value);
 }
 
-bool TreeWalker::canStackify(Operation *defOp, Operation *useOp) {
+bool TreeWalker::canStackify(Operation *defOp, Operation *useOp) const {
   return defOp->getNumResults() == 1 &&
          useCount.hasSingleUse(defOp->getResult(0)) &&
-         isSafeToMove(defOp, useOp);
+         codeMotion.isSafeToMove(defOp, useOp);
 }
 
 void stackifyRegion(Region &region, StackificationPlan &plan) {
