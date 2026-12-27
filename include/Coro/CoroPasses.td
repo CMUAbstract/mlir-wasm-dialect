@@ -63,6 +63,8 @@ def CoroToWAMI : Pass<"coro-to-wami", "ModuleOp"> {
     coroutines alive at once must spawn each of them from its own call site.
 
     Resuming a finished coroutine, one that returned or was canceled, traps.
+    Resuming or canceling a running coroutine, one whose resume is in progress,
+    traps, and is_done on it returns false.
     Resume, is_done and cancel trap if no spawn of the kind has returned the
     handle.
   }];
@@ -84,6 +86,8 @@ def CoroToLLVM : Pass<"coro-to-llvm", "ModuleOp"> {
       is null or does not point to a runtime object of the kind
 
     Resuming a finished coroutine, one that returned or was canceled, traps.
+    Resuming or canceling a running coroutine, one whose resume is in progress,
+    traps, and is_done on it returns false.
   }];
   let dependentDialects = [
     "LLVM::LLVMDialect"

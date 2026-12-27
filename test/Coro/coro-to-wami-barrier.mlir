@@ -6,8 +6,10 @@
 
 // CHECK-LABEL: wasmssa.func exported @main
 // CHECK: "wami.barrier"() ({
-// CHECK-NEXT: %[[CONT:.*]] = wasmssa.call @coro.rt.cont.oneshot
-// CHECK-NEXT: %[[RESUMED:.*]]:3 = wasmssa.call @coro.rt.resume.oneshot(%[[CONT]],
+// CHECK-NOT: ^bb
+// CHECK: %[[CONT:.*]] = wasmssa.global_get @coro_slot_1_cont
+// CHECK-NOT: ^bb
+// CHECK: %[[RESUMED:.*]]:3 = wasmssa.call @coro.rt.resume.oneshot(%[[CONT]],
 // CHECK-NOT: ^bb
 // CHECK: wami.barrier.yield %[[RESUMED]]#2 : i32
 

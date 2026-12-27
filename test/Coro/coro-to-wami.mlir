@@ -32,13 +32,6 @@ module {
 // CHECK: wami.tag @coro_tag_generator : (i32) -> i32
 // CHECK-LABEL: wasmssa.func @coro.rt.resume.generator
 // CHECK: wami.resume %{{.*}}(%{{.*}}) @coro_ct_generator_b0 [#wami.on_label<tag = @coro_tag_generator, level = 0>]
-// CHECK-LABEL: wasmssa.func @coro.rt.cont.generator
-// CHECK: %[[MATCHES:.*]] = wasmssa.eq
-// CHECK-NEXT: wasmssa.if %[[MATCHES]] : {
-// CHECK-NEXT: %[[SLOT_CONT:.*]] = wasmssa.global_get @coro_slot_1_cont
-// CHECK-NEXT: wasmssa.return %[[SLOT_CONT]]
-// CHECK: %[[NULL:.*]] = wami.ref.null
-// CHECK-NEXT: wasmssa.return %[[NULL]]
 // CHECK-NOT: wasmssa.import_func "coro.{{.*}}generator"
 // CHECK: wasmssa.import_func "coro.log"
 // CHECK-NOT: wasmssa.import_func
@@ -46,20 +39,35 @@ module {
 // CHECK: wami.ref.func @coro.impl.generator
 // CHECK: wami.cont.new
 // CHECK: wasmssa.global_set @coro_slot_1_cont
-// CHECK: %[[CONT:.*]] = wasmssa.call @coro.rt.cont.generator
-// CHECK-NEXT: wasmssa.call @coro.rt.resume.generator(%[[CONT]],
+
+// resume divides by whether the state is Ready to trap otherwise, and marks the
+// slot Running during the call.
+// CHECK: %[[RESUME_STATE:.*]] = wami.select
+// CHECK-NEXT: %[[READY:.*]] = wasmssa.const 1 : i32
+// CHECK-NEXT: %[[IS_READY:.*]] = wasmssa.eq %[[RESUME_STATE]] %[[READY]]
+// CHECK: wasmssa.div_ui %{{.*}} %[[IS_READY]]
+// CHECK-NEXT: %[[CONT:.*]] = wasmssa.global_get @coro_slot_1_cont
+// CHECK-NEXT: %[[RUNNING:.*]] = wasmssa.const 2 : i32
+// CHECK: wasmssa.global_set @coro_slot_1_state to %[[RUNNING]]
+// CHECK: %[[RESUMED:.*]]:3 = wasmssa.call @coro.rt.resume.generator(%[[CONT]],
+// CHECK-NEXT: %[[DONE:.*]] = wasmssa.const 3 : i32
+// CHECK-NEXT: %[[NEXT_STATE:.*]] = wami.select %[[RESUMED]]#0, %[[DONE]], %[[READY]]
+// CHECK-NEXT: wasmssa.global_set @coro_slot_1_state to %[[NEXT_STATE]]
+// CHECK-NEXT: wasmssa.global_set @coro_slot_1_cont to %[[RESUMED]]#1
 
 // is_done and cancel divide by the state, which is 0 for an invalid handle, to
-// trap.
+// trap. cancel also divides by whether the state is not Running.
 // CHECK: %[[EMPTY:.*]] = wasmssa.const 0 : i32
 // CHECK: %[[MATCH:.*]] = wasmssa.eq
 // CHECK-NEXT: %[[SLOT_STATE:.*]] = wasmssa.global_get @coro_slot_1_state
 // CHECK-NEXT: %[[STATE:.*]] = wami.select %[[MATCH]], %[[SLOT_STATE]], %[[EMPTY]]
-// CHECK-NEXT: %[[READY:.*]] = wasmssa.const 1 : i32
-// CHECK-NEXT: %[[IS_READY:.*]] = wasmssa.div_ui %[[READY]] %[[STATE]]
-// CHECK-NEXT: wasmssa.eqz %[[IS_READY]]
+// CHECK: wasmssa.div_ui %{{.*}} %[[STATE]]
+// CHECK-NEXT: %[[FIRST_FINISHED:.*]] = wasmssa.const 3 : i32
+// CHECK-NEXT: wasmssa.ge_ui %[[STATE]] %[[FIRST_FINISHED]]
 // CHECK: %[[CANCEL_STATE:.*]] = wami.select
 // CHECK: wasmssa.div_ui %{{.*}} %[[CANCEL_STATE]]
+// CHECK: %[[NOT_RUNNING:.*]] = wasmssa.ne %[[CANCEL_STATE]]
+// CHECK: wasmssa.div_ui %{{.*}} %[[NOT_RUNNING]]
 // CHECK: wasmssa.global_set @coro_slot_1_state
 // CHECK-NEXT: wasmssa.global_set @coro_slot_1_cont
 // CHECK-NOT: wasmssa.call @coro.spawn.generator

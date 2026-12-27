@@ -36,11 +36,13 @@ struct CoroLLVMRuntimeDecls {
 };
 
 /// Field indices of a coroutine's runtime object:
-/// {magic: i64, done: i1, frame: ptr, spawn args..., resume args...,
-/// payloads...}.
+/// {magic: i64, done: i1, running: i1, frame: ptr, spawn args...,
+/// resume args..., payloads...}. `running` is set while a resume is in
+/// progress.
 enum RuntimeField : unsigned {
   MagicField,
   DoneField,
+  RunningField,
   FrameField,
   SpawnArgsBase
 };
@@ -111,6 +113,10 @@ struct RuntimeObjectRef {
 
   void storeDone(OpBuilder &b, Location loc, bool done) const {
     store(b, loc, DoneField, createLLVMConstI1(b, loc, done));
+  }
+
+  void storeRunning(OpBuilder &b, Location loc, bool running) const {
+    store(b, loc, RunningField, createLLVMConstI1(b, loc, running));
   }
 
   void clearFrame(OpBuilder &b, Location loc) const {

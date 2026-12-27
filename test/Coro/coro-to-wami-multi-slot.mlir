@@ -25,8 +25,8 @@ module {
   // CHECK-NEXT: %[[SELECTED1:.*]] = wami.select %{{.*}}, %[[STATE1]], %[[EMPTY]]
   // CHECK: %[[STATE2:.*]] = wasmssa.global_get @coro_slot_2_state
   // CHECK-NEXT: %[[SELECTED2:.*]] = wami.select %{{.*}}, %[[STATE2]], %[[SELECTED1]]
-  // CHECK: %[[IS_READY:.*]] = wasmssa.div_ui %{{.*}} %[[SELECTED2]]
-  // CHECK-NEXT: wasmssa.eqz %[[IS_READY]]
+  // CHECK: wasmssa.div_ui %{{.*}} %[[SELECTED2]]
+  // CHECK: wasmssa.ge_ui %[[SELECTED2]]
   func.func @is_done(%h: i64) -> i1 {
     %done = func.call @coro.is_done.task(%h) : (i64) -> i1
     return %done : i1

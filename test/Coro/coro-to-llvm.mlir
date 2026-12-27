@@ -19,13 +19,19 @@ module {
   // CHECK: ^[[TRAP]]:
   // CHECK-NEXT: llvm.call @llvm.trap
   // CHECK: ^[[CHECK_MAGIC]]:
-  // CHECK: llvm.cond_br %{{.*}}, ^[[CHECK_FINISHED:bb[0-9]+]], ^[[TRAP]]
-  // CHECK-NEXT: ^[[CHECK_FINISHED]]:
+  // CHECK: llvm.cond_br %{{.*}}, ^[[CHECK_RESUMABLE:bb[0-9]+]], ^[[TRAP]]
+  // CHECK-NEXT: ^[[CHECK_RESUMABLE]]:
   // CHECK-NEXT: %[[DONE_PTR:.*]] = llvm.getelementptr %{{.*}}[0, 1]
   // CHECK-NEXT: %[[FINISHED:.*]] = llvm.load %[[DONE_PTR]]
-  // CHECK-NEXT: llvm.cond_br %[[FINISHED]], ^[[TRAP]],
+  // CHECK-NEXT: %[[RUNNING_PTR:.*]] = llvm.getelementptr %{{.*}}[0, 2]
+  // CHECK-NEXT: %[[RUNNING:.*]] = llvm.load %[[RUNNING_PTR]]
+  // CHECK-NEXT: %[[NOT_RESUMABLE:.*]] = llvm.or %[[FINISHED]], %[[RUNNING]]
+  // CHECK-NEXT: llvm.cond_br %[[NOT_RESUMABLE]], ^[[TRAP]],
   // CHECK-LABEL: llvm.func @coro.rt.llvm.is_done.generator
   // CHECK-LABEL: llvm.func @coro.rt.llvm.cancel.generator
+  // CHECK: %[[CANCEL_RUNNING_PTR:.*]] = llvm.getelementptr %{{.*}}[0, 2]
+  // CHECK-NEXT: %[[CANCEL_RUNNING:.*]] = llvm.load %[[CANCEL_RUNNING_PTR]]
+  // CHECK-NEXT: llvm.cond_br %[[CANCEL_RUNNING]], ^{{bb[0-9]+}}, ^{{bb[0-9]+}}
   // CHECK: %[[FRAME:.*]] = llvm.load %{{.*}} : !llvm.ptr -> !llvm.ptr
   // CHECK-NEXT: %[[NEVER_STARTED:.*]] = llvm.icmp "eq" %[[FRAME]]
   // CHECK-NEXT: llvm.cond_br %[[NEVER_STARTED]], ^[[CANCELED:bb[0-9]+]], ^[[DESTROY:bb[0-9]+]]
