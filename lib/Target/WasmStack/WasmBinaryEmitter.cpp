@@ -301,13 +301,32 @@ static LogicalResult emitGlobalSection(SectionSink &sink,
   return success();
 }
 
+namespace {
+
+struct Export {
+  StringRef name;
+  wc::ExportKind kind;
+  uint32_t index;
+};
+
+} // namespace
+
+static void writeExportSection(SectionSink &sink, ArrayRef<Export> exports) {
+  if (exports.empty())
+    return;
+
+  BinaryWriter section;
+  section.writeULEB128(exports.size());
+  for (const Export &entry : exports) {
+    section.writeString(entry.name);
+    section.writeByte(entry.kind);
+    section.writeULEB128(entry.index);
+  }
+  sink.writeSection(wc::SectionId::Export, section);
+}
+
 static void emitExportSection(SectionSink &sink, const IndexSpace &indexSpace,
                               wasmstack::ModuleOp module) {
-  struct Export {
-    StringRef name;
-    wc::ExportKind kind;
-    uint32_t index;
-  };
   SmallVector<Export> exports;
   auto addIfExported = [&](auto op, wc::ExportKind kind, uint32_t index) {
     if (std::optional<StringRef> name = op.getExportName())
@@ -327,17 +346,20 @@ static void emitExportSection(SectionSink &sink, const IndexSpace &indexSpace,
       addIfExported(tag, wc::ExportKind::Tag,
                     indexSpace.getTagIndex(tag.getSymName()));
   }
-  if (exports.empty())
-    return;
+  writeExportSection(sink, exports);
+}
 
-  BinaryWriter section;
-  section.writeULEB128(exports.size());
-  for (const Export &entry : exports) {
-    section.writeString(entry.name);
-    section.writeByte(entry.kind);
-    section.writeULEB128(entry.index);
-  }
-  sink.writeSection(wc::SectionId::Export, section);
+/// A symbol flag tells the linker to export a function. It does so under the
+/// name of the symbol unless the export section of the object has another one.
+static void emitExportNames(SectionSink &sink, const IndexSpace &indexSpace,
+                            wasmstack::ModuleOp module) {
+  SmallVector<Export> exports;
+  for (FuncOp func : moduleOps<FuncOp>(module))
+    if (std::optional<StringRef> name = func.getExportName();
+        name && *name != func.getSymName())
+      exports.push_back({*name, wc::ExportKind::Func,
+                         indexSpace.getFuncIndex(func.getSymName())});
+  writeExportSection(sink, exports);
 }
 
 static void emitDataCountSection(SectionSink &sink,
@@ -745,14 +767,15 @@ LogicalResult mlir::wasmstack::emitWasmBinary(Operation *op,
     return failure();
   emitFunctionSection(sink, indexSpace, module);
   emitTableSection(sink, tableSizes);
-  // A relocatable object imports its memory and expresses exports as symbol
-  // flags.
+  // A relocatable object imports its memory.
   if (!relocatable)
     emitMemorySection(sink, module);
   emitTagSection(sink, indexSpace, module);
   if (failed(emitGlobalSection(sink, indexSpace, module)))
     return failure();
-  if (!relocatable)
+  if (relocatable)
+    emitExportNames(sink, indexSpace, module);
+  else
     emitExportSection(sink, indexSpace, module);
   if (failed(emitElementSection(sink, indexSpace, module)))
     return failure();

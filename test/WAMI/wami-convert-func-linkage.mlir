@@ -12,6 +12,7 @@
 // CHECK: wasmssa.func @constructor() attributes {wasm.binding = "local", wasm.init_priority = 101 : i32}
 // CHECK: wasmssa.func @global_function() {
 // CHECK: wasmssa.func exported @exported_function() {
+// CHECK: wasmssa.func @renamed_export() attributes {wasm.export_name = "entry"}
 
 // STACK: wasmstack.import_func "optional_hook" from "env" as @optional_hook : () -> () weak
 // STACK: wasmstack.import_func "required_hook" from "env" as @required_hook : () -> (){{$}}
@@ -20,6 +21,7 @@
 // STACK: wasmstack.func @constructor : () -> () local init_priority(101) {
 // STACK: wasmstack.func @global_function : () -> () {
 // STACK: wasmstack.func @exported_function : () -> () export("exported_function") {
+// STACK: wasmstack.func @renamed_export : () -> () export("entry") {
 
 func.func private @optional_hook() attributes {wasm.binding = "weak"}
 func.func private @required_hook()
@@ -42,5 +44,9 @@ func.func @global_function() {
 
 // An export is visible outside of the object, so it overrides the visibility.
 func.func private @exported_function() attributes {exported} {
+  return
+}
+
+func.func private @renamed_export() attributes {wasm.export_name = "entry"} {
   return
 }

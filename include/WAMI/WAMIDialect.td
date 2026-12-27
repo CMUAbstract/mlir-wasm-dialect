@@ -41,6 +41,18 @@ def WAMI_Dialect : Dialect {
         static constexpr StringLiteral getInitPriorityAttrName() {
             return "wasm.init_priority";
         }
+        /// Where the host finds an undefined function, instead of `env` and
+        /// the name of its symbol.
+        static constexpr StringLiteral getImportModuleAttrName() {
+            return "wasm.import_module";
+        }
+        static constexpr StringLiteral getImportNameAttrName() {
+            return "wasm.import_name";
+        }
+        /// The name under which the linked module exports a function.
+        static constexpr StringLiteral getExportNameAttrName() {
+            return "wasm.export_name";
+        }
     }];
 
     let dependentDialects = [

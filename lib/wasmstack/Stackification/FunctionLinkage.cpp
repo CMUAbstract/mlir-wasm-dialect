@@ -26,17 +26,33 @@ static FailureOr<IntegerAttr> parseInitPriority(Operation *funcOp,
       .getI32IntegerAttr(priority.getValue().getZExtValue());
 }
 
-static bool isExported(Operation *funcOp) {
+/// Returns null unless `funcOp` is exported. An `exported` function goes by the
+/// name of its symbol unless it has a separate export name.
+static FailureOr<StringAttr> findExportName(Operation *funcOp) {
   auto definition = dyn_cast<wasmssa::FuncOp>(funcOp);
-  return definition && definition.getExported();
+  if (!definition)
+    return StringAttr();
+  Attribute name = funcOp->getAttr(wami::WAMIDialect::getExportNameAttrName());
+  if (!name)
+    return definition.getExported() ? definition.getSymNameAttr()
+                                    : StringAttr();
+  if (auto exportName = dyn_cast<StringAttr>(name))
+    return exportName;
+  return funcOp->emitError(wami::WAMIDialect::getExportNameAttrName())
+         << " must be a string, but got " << name;
 }
 
 FailureOr<FunctionLinkage> FunctionLinkage::get(Operation *funcOp) {
   FunctionLinkage linkage;
   linkage.isRetained = funcOp->hasAttr(wami::WAMIDialect::getRetainAttrName());
 
+  FailureOr<StringAttr> exportName = findExportName(funcOp);
+  if (failed(exportName))
+    return failure();
+  linkage.exportName = *exportName;
+
   if (auto visibility = funcOp->getAttrOfType<StringAttr>("sym_visibility"))
-    linkage.isLocal = visibility.getValue() == "private" && !isExported(funcOp);
+    linkage.isLocal = visibility.getValue() == "private" && !linkage.exportName;
 
   if (Attribute binding =
           funcOp->getAttr(wami::WAMIDialect::getBindingAttrName())) {

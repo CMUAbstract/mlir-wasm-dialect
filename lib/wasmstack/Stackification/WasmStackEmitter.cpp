@@ -156,18 +156,16 @@ private:
 LogicalResult WasmStackEmitter::emitFunction(wasmssa::FuncOp srcFunc) {
   Location loc = srcFunc.getLoc();
   FunctionType srcType = srcFunc.getFunctionType();
-  StringAttr exportName;
-  if (srcFunc.getExported())
-    exportName = builder.getStringAttr(srcFunc.getSymName());
   FailureOr<FunctionLinkage> linkage = FunctionLinkage::get(srcFunc);
   if (failed(linkage))
     return failure();
 
   FunctionType dstType = toWasmStackFunctionType(
       builder.getContext(), srcType.getInputs(), srcType.getResults());
-  auto dstFunc = FuncOp::create(builder, loc, srcFunc.getName(), dstType,
-                                exportName, linkage->isLocal, linkage->isWeak,
-                                linkage->isRetained, linkage->initPriority);
+  auto dstFunc =
+      FuncOp::create(builder, loc, srcFunc.getName(), dstType,
+                     linkage->exportName, linkage->isLocal, linkage->isWeak,
+                     linkage->isRetained, linkage->initPriority);
   builder.setInsertionPointToStart(&dstFunc.getBody().emplaceBlock());
 
   for (unsigned localIdx :
