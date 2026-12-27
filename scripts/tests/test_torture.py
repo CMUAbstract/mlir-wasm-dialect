@@ -3,12 +3,17 @@
 from __future__ import annotations
 
 import json
+import logging
+import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
 from wami import torture
+from wami.cc import CcOptions, Compilation, Stage
 from wami.dejagnu import parse_directives
 from wami.errors import ConfigError
+from wami.runner import Captured
 from wami.torture import CaseResult, TortureCase, TortureOptions
 
 pytestmark = pytest.mark.unit
@@ -143,6 +148,101 @@ class TestCflags:
             "-fno-inline",
             "-std=gnu89",
         )
+
+
+def _captured(returncode: int | None, stderr: str = "") -> Captured:
+    return Captured(returncode=returncode, stdout="", stderr=stderr, seconds=1.5)
+
+
+class TestRunCase:
+    """How the outcomes of the tools and the program become a status."""
+
+    run_timeout: float
+
+    @pytest.fixture
+    def run_case(self, project, tmp_path, monkeypatch):
+        def run_case(
+            stages: tuple[Stage, ...] = (Stage("clang", _captured(0)),),
+            run: Captured | None = None,
+            source: str = "int main(void) { return 0; }",
+        ) -> CaseResult:
+            def fake_compile(env, opts: CcOptions) -> Compilation:
+                succeeded = all(stage.outcome.succeeded for stage in stages)
+                return Compilation(stages, opts.output if succeeded else None)
+
+            def fake_run(env, module, *, timeout, preopens) -> Captured:
+                assert run is not None, "a program that was not built is run"
+                self.run_timeout = timeout
+                return run
+
+            monkeypatch.setattr(torture, "compile_c", fake_compile)
+            monkeypatch.setattr(torture, "run_wasi_module", fake_run)
+            case = TortureCase("t", (_write(tmp_path / "t.c", source),))
+            opts = _options(tmp_path, run_timeout=10.0, compile_timeout=120.0)
+            return torture._run_case(project, case, opts, tmp_path / "work")
+
+        return run_case
+
+    def test_a_program_that_exits_with_zero_passes(self, run_case):
+        assert run_case(run=_captured(0)) == _result("t", seconds=3.0)
+
+    @pytest.mark.parametrize(
+        ("run", "status", "diagnostic"),
+        [
+            (_captured(3), "run-fail", "exit code 3"),
+            (
+                _captured(134, "wasi-executor: trap: unreachable\n"),
+                "run-fail",
+                "trap: unreachable",
+            ),
+            (_captured(None), "timeout", "no result within 10s"),
+        ],
+    )
+    def test_a_program_that_does_not(self, run_case, run, status, diagnostic):
+        assert run_case(run=run) == _result(
+            "t", status, stage="run", diagnostic=diagnostic, seconds=3.0
+        )
+
+    @pytest.mark.parametrize(
+        ("stage", "outcome", "status", "diagnostic"),
+        [
+            (
+                "clang",
+                _captured(1, "t.c:1:1: error: no\n"),
+                "compile-fail",
+                "error: no",
+            ),
+            ("wasm-opt", _captured(-11), "compile-fail", None),
+            (
+                "wasm-ld",
+                _captured(1, "wasm-ld: error: undefined symbol: f\n"),
+                "link-fail",
+                "wasm-ld: error: undefined symbol: f",
+            ),
+            ("clang", _captured(None), "timeout", "no result within 120s"),
+            ("wasm-ld", _captured(None), "timeout", "no result within 120s"),
+        ],
+    )
+    def test_a_failing_tool_is_the_stage_that_failed(
+        self, run_case, stage, outcome, status, diagnostic
+    ):
+        assert run_case(stages=(Stage(stage, outcome),)) == _result(
+            "t", status, stage=stage, diagnostic=diagnostic, seconds=1.5
+        )
+
+    def test_a_test_for_another_target_is_skipped_without_building_it(self, run_case):
+        result = run_case(
+            stages=(), source='/* { dg-skip-if "" { ! { i?86-*-* x86_64-*-* } } } */'
+        )
+
+        assert (result.status, result.stage, result.seconds) == ("skipped", None, 0.0)
+        assert result.conditions
+
+    def test_the_timeout_factor_of_the_test_scales_the_run_only(self, run_case):
+        result = run_case(run=_captured(None), source="/* { dg-timeout-factor 4 } */")
+
+        assert self.run_timeout == 40.0
+        assert result.diagnostic == "no result within 40s"
 
 
 class TestFirstDiagnostic:
@@ -284,6 +384,7 @@ class TestBaseline:
         assert comparison.expected_to_pass == 2
         assert comparison.passing == 2
         assert comparison.regressions == ()
+        assert comparison.absent == ("z",)
 
     def test_a_test_the_baseline_never_saw_is_not_expected_to_pass(self):
         new = _result("new", "run-fail", stage="run")
@@ -316,6 +417,94 @@ class TestBaseline:
 
         assert "baseline: 1 of 2 expected passes pass, 1 regressions" in summary
         assert "REGRESSION b: run-fail [run] trap: unreachable" in summary
+        assert "2 baseline tests not in this run: c, z" in summary
+
+
+def _git(directory: Path, *args: str) -> str:
+    identity = ("-c", "user.name=t", "-c", "user.email=t@example.com")
+    return subprocess.run(
+        ["git", "-C", directory, *identity, *args],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
+class TestSuiteCommit:
+    @pytest.fixture
+    def commit(self, suite: Path) -> str:
+        _git(suite.parent, "init", "-q")
+        _git(suite.parent, "add", "execute")
+        _git(suite.parent, "commit", "-q", "-m", "suite", "--no-gpg-sign")
+        return _git(suite.parent, "rev-parse", "HEAD")
+
+    def test_a_directory_of_a_checkout_has_its_commit(self, suite, commit):
+        assert torture.suite_commit(suite) == commit
+        assert torture.suite_commit(suite.parent) == commit
+
+    def test_an_untracked_directory_in_a_checkout_has_none(self, suite, commit):
+        assert torture.suite_commit(_write(suite / "new" / "x.c").parent) is None
+
+    def test_a_directory_outside_of_git_has_none(self, suite):
+        assert torture.suite_commit(suite) is None
+
+
+class TestRequireComparable:
+    @pytest.fixture
+    def baseline_of(self, tmp_path):
+        def baseline_of(opts: TortureOptions, commit: str | None) -> torture.Baseline:
+            document = torture.report_document(opts, commit, [_result("a")], None)
+            return torture.read_baseline(
+                _write(tmp_path / "base.json", json.dumps(document))
+            )
+
+        return baseline_of
+
+    def test_the_same_build_at_the_same_commit_may_lie_elsewhere(
+        self, suite, tmp_path, baseline_of, caplog
+    ):
+        baseline = baseline_of(_options(tmp_path), "cf1")
+
+        with caplog.at_level(logging.WARNING):
+            torture.require_comparable(baseline, _options(suite), "cf1")
+        assert caplog.messages == []
+
+    def test_another_commit_is_refused(self, suite, baseline_of):
+        baseline = baseline_of(_options(suite), "cf1")
+
+        with pytest.raises(ConfigError, match="another suite commit: cf1, not cf2"):
+            torture.require_comparable(baseline, _options(suite), "cf2")
+
+    @pytest.mark.parametrize(
+        ("overrides", "message"),
+        [
+            ({"cflags": ("-DX",)}, "another --cflags"),
+            ({"libraries": ("m",)}, "another --libraries"),
+        ],
+    )
+    def test_other_build_options_are_refused(
+        self, suite, baseline_of, overrides, message
+    ):
+        baseline = baseline_of(_options(suite), "cf1")
+
+        with pytest.raises(ConfigError, match=message):
+            torture.require_comparable(baseline, _options(suite, **overrides), "cf1")
+
+    def test_another_path_of_an_unknown_commit_is_a_warning(
+        self, suite, tmp_path, baseline_of, caplog
+    ):
+        baseline = baseline_of(_options(tmp_path), None)
+
+        with caplog.at_level(logging.WARNING):
+            torture.require_comparable(baseline, _options(suite), "cf1")
+        assert "may hold other tests" in caplog.text
+
+    def test_a_report_without_build_options_is_a_configuration_error(self, tmp_path):
+        report = _write(tmp_path / "x.json", '{"tests": []}')
+
+        with pytest.raises(ConfigError, match="how its tests were built"):
+            torture.read_baseline(report)
 
 
 class TestReport:
@@ -328,7 +517,7 @@ class TestReport:
         ]
         report = tmp_path / "report.json"
         report.write_text(
-            json.dumps(torture.report_document(_options(suite), results, None))
+            json.dumps(torture.report_document(_options(suite), None, results, None))
         )
 
         assert torture.statuses_in_report(report) == {
@@ -342,11 +531,14 @@ class TestReport:
     def test_document_records_how_the_suite_was_built(self, suite):
         document = torture.report_document(
             _options(suite, cflags=("-DX",), libraries=("setjmp",)),
+            "cf12239e",
             [_result("a")],
             None,
         )
 
         assert document["frontend"] == "llvm"
+        assert document["suite"] == str(suite)
+        assert document["suite_commit"] == "cf12239e"
         assert document["cflags"] == [*torture.BASE_CFLAGS, "-DX"]
         assert document["libraries"] == ["setjmp"]
         assert document["summary"] == torture.status_counts([_result("a")])
@@ -355,7 +547,10 @@ class TestReport:
         broken = _result("b", "run-fail", stage="run")
         comparison = torture.compare_with_baseline([broken], {"b": "pass", "z": "pass"})
         document = torture.report_document(
-            _options(suite, baseline=tmp_path / "base.json"), [broken], comparison
+            _options(suite, baseline=tmp_path / "base.json"),
+            None,
+            [broken],
+            comparison,
         )
 
         assert document["baseline"] == {
@@ -363,6 +558,7 @@ class TestReport:
             "expected_to_pass": 1,
             "passing": 0,
             "regressions": ["b"],
+            "absent": ["z"],
         }
 
     def test_a_file_that_is_not_a_report_is_a_configuration_error(self, tmp_path):
