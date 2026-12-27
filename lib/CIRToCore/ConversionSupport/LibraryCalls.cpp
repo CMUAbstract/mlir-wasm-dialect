@@ -84,6 +84,8 @@ FailureOr<Value> callLibraryFunction(ConversionContext &context,
   if (signature->returnsThroughPointer())
     return loadValue(context, builder, loc, result.sourceType,
                      coreArguments.front());
+  if (isa<cir::VoidType>(function.resultType))
+    return Value();
   return createReceivedValue(context, builder, loc, result, call.getResults());
 }
 

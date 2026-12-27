@@ -7,6 +7,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "../ConversionSupport/ConversionUtils.h"
+#include "../ConversionSupport/FunctionInstrumentation.h"
 #include "../ConversionSupport/PassedValues.h"
 #include "../Diagnostics.h"
 #include "CIRConversionPatterns.h"
@@ -146,6 +147,8 @@ FuncOpLowering::moveBody(cir::FuncOp op, func::FuncOp function,
            "received value does not have the converted parameter type");
     bodyArguments.push_back(*received);
   }
+  if (failed(callEntryHooks(context, rewriter, op)))
+    return failure();
   cf::BranchOp::create(rewriter, loc, *bodyEntry, bodyArguments);
   return success();
 }
@@ -166,6 +169,8 @@ FuncOpLowering::matchAndRewrite(cir::FuncOp op, OpAdaptor adaptor,
       op.getLinkage() == cir::GlobalLinkageKind::AvailableExternallyLinkage;
   bool isDefinition =
       !op.isDeclaration() && (!isInlineCopy || mustBeInlined(op));
+  if (isDefinition && failed(verifyInstrumentation(op)))
+    return failure();
   auto function = func::FuncOp::create(rewriter, loc, symbol->coreName,
                                        signature->coreType);
   if (isInlineCopy)
