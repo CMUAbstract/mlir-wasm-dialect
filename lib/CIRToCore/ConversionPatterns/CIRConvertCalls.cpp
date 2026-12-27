@@ -114,8 +114,8 @@ CallOpLowering::lowerArguments(cir::CallOp op, cir::FuncType calledType,
                                ArrayRef<Value> arguments,
                                OpBuilder &builder) const {
   Location loc = op.getLoc();
-  FailureOr<LoweredSignature> signature =
-      context.getABI().lowerSignature(calledType, loc);
+  FailureOr<LoweredSignature> signature = context.getABI().lowerSignature(
+      calledType, {op.getArgAttrsAttr(), op.getResAttrsAttr()}, loc);
   if (failed(signature))
     return failure();
   size_t fixedCount = signature->parameters.size();

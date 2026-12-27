@@ -39,6 +39,10 @@ public:
   /// with `__attribute__((transparent_union))`.
   bool isTransparentUnion(cir::RecordType record) const;
 
+  /// Whether a member of `record` was declared `_Atomic`, or as an array of
+  /// `_Atomic` elements. Its type does not tell.
+  bool isAtomicMember(cir::RecordType record, unsigned memberIndex) const;
+
   uint64_t memberOffset(cir::RecordType record, unsigned memberIndex);
 
 private:

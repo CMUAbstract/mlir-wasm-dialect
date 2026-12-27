@@ -54,8 +54,8 @@ FailureOr<Value> callLibraryFunction(ConversionContext &context,
                                      const LibraryFunction &function,
                                      ArrayRef<Value> arguments) {
   FailureOr<LoweredSignature> signature = context.getABI().lowerSignature(
-      function.parameterTypes, function.resultType,
-      /*isVariadic=*/false, loc);
+      cir::FuncType::get(function.parameterTypes, function.resultType),
+      /*attributes=*/{}, loc);
   if (failed(signature))
     return failure();
   FailureOr<std::string> callee = getOrDeclareFunction(

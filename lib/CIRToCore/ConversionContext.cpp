@@ -61,6 +61,7 @@ void ConversionContext::recordFunction(cir::FuncOp function) {
   cir::FuncType type = function.getFunctionType();
   FunctionSymbol &symbol = functions[name];
   symbol.type = type;
+  symbol.attributes = {function.getArgAttrsAttr(), function.getResAttrsAttr()};
   symbol.isDefinition = !function.isDeclaration();
   symbol.coreName =
       isParameterlessMain(name, type) ? "__main_void" : name.str();
@@ -109,8 +110,9 @@ void ConversionContext::inferUnprototypedDeclarations() {
     StringRef name = getNamedCallee(call);
     if (!pending.erase(name))
       return;
-    cir::FuncType &type = functions[name].type;
-    type = getCallSiteType(call, type.getReturnType());
+    FunctionSymbol &symbol = functions[name];
+    symbol.type = getCallSiteType(call, symbol.type.getReturnType());
+    symbol.attributes.parameters = call.getArgAttrsAttr();
   });
 }
 
@@ -120,8 +122,10 @@ void ConversionContext::inferUnprototypedAliases() {
       continue;
     StringRef name = function.getSymName();
     StringRef target = findAliasTarget(name).value_or(name);
-    if (const FunctionSymbol *aliasee = lookupFunction(target))
+    if (const FunctionSymbol *aliasee = lookupFunction(target)) {
       functions[name].type = aliasee->type;
+      functions[name].attributes = aliasee->attributes;
+    }
   }
 }
 
@@ -141,7 +145,7 @@ ConversionContext::lookupFunctionByCoreName(StringRef coreName) const {
 FailureOr<LoweredSignature>
 ConversionContext::lowerSignature(const FunctionSymbol &function,
                                   Location loc) const {
-  return abi.lowerSignature(function.type, loc);
+  return abi.lowerSignature(function.type, function.attributes, loc);
 }
 
 Type ConversionContext::lookupGlobalType(StringRef sourceName) const {

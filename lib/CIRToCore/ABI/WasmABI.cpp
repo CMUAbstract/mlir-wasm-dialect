@@ -16,6 +16,8 @@
 #include "../Diagnostics.h"
 #include "RecordABI.h"
 
+#include "clang/CIR/Dialect/IR/CIRDialect.h"
+
 namespace mlir::cirtocore {
 
 /// Functions with more parameters cannot be instantiated by any JavaScript
@@ -94,6 +96,11 @@ FailureOr<ValuePassing> WasmABI::classifyLanes(Type sourceType,
   return passing;
 }
 
+static ValuePassing classifyIndirect(Type type) {
+  Type addressType = CIRToCoreTypeConverter::getAddressType(type.getContext());
+  return ValuePassing{PassingKind::Indirect, type, addressType, false};
+}
+
 FailureOr<ValuePassing>
 WasmABI::classifyObject(Type sourceType, Type viewedType, Location loc) const {
   if (auto vector = dyn_cast<cir::VectorType>(viewedType))
@@ -111,13 +118,19 @@ WasmABI::classifyObject(Type sourceType, Type viewedType, Location loc) const {
       return classifyUnwrapped(sourceType, element, loc);
     }
   }
-  Type addressType =
-      CIRToCoreTypeConverter::getAddressType(sourceType.getContext());
-  return ValuePassing{PassingKind::Indirect, sourceType, addressType, false};
+  return classifyIndirect(sourceType);
 }
 
-FailureOr<ValuePassing> WasmABI::classifyArgument(Type type,
+/// ClangIR gives an `_Atomic` record the type of its value. Clang never looks
+/// into one to classify it.
+static bool isAtomicRecord(Type type, bool isAtomic) {
+  return isAtomic && isa<cir::RecordType>(type);
+}
+
+FailureOr<ValuePassing> WasmABI::classifyArgument(Type type, bool isAtomic,
                                                   Location loc) const {
+  if (isAtomicRecord(type, isAtomic))
+    return classifyIndirect(type);
   auto record = dyn_cast<cir::RecordType>(type);
   if (record && layout.isTransparentUnion(record))
     return classifyObject(type, record.getElementType(0), loc);
@@ -143,9 +156,12 @@ static bool needsTwoWasmValues(Type abiType) {
   return isa<Float128Type>(abiType);
 }
 
-FailureOr<ValuePassing> WasmABI::classifyResult(Type type, Location loc) const {
+FailureOr<ValuePassing> WasmABI::classifyResult(Type type, bool isAtomic,
+                                                Location loc) const {
   if (isa<cir::VoidType>(type))
     return ValuePassing{PassingKind::Ignore, type, Type(), false};
+  if (isAtomicRecord(type, isAtomic))
+    return ValuePassing{PassingKind::SRet, type, Type(), false};
   FailureOr<ValuePassing> passing = classifyValue(type, loc);
   if (failed(passing) || passing->kind == PassingKind::Ignore)
     return passing;
@@ -155,21 +171,27 @@ FailureOr<ValuePassing> WasmABI::classifyResult(Type type, Location loc) const {
   return passing;
 }
 
-FailureOr<LoweredSignature> WasmABI::lowerSignature(cir::FuncType type,
-                                                    Location loc) const {
-  return lowerSignature(type.getInputs(), type.getReturnType(), type.isVarArg(),
-                        loc);
+/// Whether the value at `index` was declared `_Atomic`. `attributes` can be
+/// null or, for a call with surplus arguments, longer than the signature.
+static bool isDeclaredAtomic(ArrayAttr attributes, size_t index) {
+  if (!attributes || index >= attributes.size())
+    return false;
+  auto dictionary = dyn_cast<DictionaryAttr>(attributes[index]);
+  return dictionary &&
+         dictionary.contains(cir::CIRDialect::getAtomicAlignAttrName());
 }
 
 FailureOr<LoweredSignature>
-WasmABI::lowerSignature(ArrayRef<Type> parameterTypes, Type resultType,
-                        bool isVariadic, Location loc) const {
-  MLIRContext *context = resultType.getContext();
+WasmABI::lowerSignature(cir::FuncType type,
+                        const SignatureAttributes &attributes,
+                        Location loc) const {
+  MLIRContext *context = type.getContext();
   Type addressType = CIRToCoreTypeConverter::getAddressType(context);
   LoweredSignature signature;
-  signature.isVariadic = isVariadic;
+  signature.isVariadic = type.isVarArg();
 
-  FailureOr<ValuePassing> result = classifyResult(resultType, loc);
+  FailureOr<ValuePassing> result = classifyResult(
+      type.getReturnType(), isDeclaredAtomic(attributes.results, 0), loc);
   if (failed(result))
     return failure();
   signature.result = *result;
@@ -177,14 +199,15 @@ WasmABI::lowerSignature(ArrayRef<Type> parameterTypes, Type resultType,
   SmallVector<Type> coreParameters;
   if (signature.returnsThroughPointer())
     coreParameters.push_back(addressType);
-  for (Type parameterType : parameterTypes) {
-    FailureOr<ValuePassing> parameter = classifyArgument(parameterType, loc);
+  for (auto [index, parameterType] : llvm::enumerate(type.getInputs())) {
+    FailureOr<ValuePassing> parameter = classifyArgument(
+        parameterType, isDeclaredAtomic(attributes.parameters, index), loc);
     if (failed(parameter))
       return failure();
     signature.parameters.push_back(*parameter);
     coreParameters.append(parameter->valueCount(), parameter->abiType);
   }
-  if (isVariadic)
+  if (signature.isVariadic)
     coreParameters.push_back(addressType);
   unsigned wasmParameterCount =
       coreParameters.size() +
