@@ -47,6 +47,8 @@ void populateCIRConvertVarArgsPatterns(ConversionContext &context,
                                        RewritePatternSet &patterns);
 void populateCIRConvertVectorsPatterns(ConversionContext &context,
                                        RewritePatternSet &patterns);
+void populateCIRConvertWasmIntrinsicsPatterns(ConversionContext &context,
+                                              RewritePatternSet &patterns);
 
 } // namespace mlir::cirtocore
 

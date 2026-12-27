@@ -345,3 +345,42 @@ cir.func @original() {
 // expected-error@+1 {{failed to legalize operation 'cir.func'}}
 cir.func @alias() alias(@original) attributes {"cir.wasm-export-name" = "entry"}
 }
+
+// -----
+
+!s32i = !cir.int<s, 32>
+!u32i = !cir.int<u, 32>
+module attributes {dlti.dl_spec = #dlti.dl_spec<!cir.ptr<!cir.void> = #cir.ptr_spec<size = 32, abi = 32, preferred = 32, index = 32>>} {
+cir.func @second_memory() -> !u32i {
+  %0 = cir.const #cir.int<1> : !s32i
+// expected-error@+2 {{convert-cir-to-core: unsupported LLVM intrinsic 'wasm.memory.size' on a memory other than memory 0}}
+// expected-error@+1 {{failed to legalize operation 'cir.call_llvm_intrinsic'}}
+  %1 = cir.call_llvm_intrinsic "wasm.memory.size" %0 : (!s32i) -> !u32i
+  cir.return %1 : !u32i
+}
+}
+
+// -----
+
+!u32i = !cir.int<u, 32>
+module attributes {dlti.dl_spec = #dlti.dl_spec<!cir.ptr<!cir.void> = #cir.ptr_spec<size = 32, abi = 32, preferred = 32, index = 32>>} {
+cir.func @thread_local_storage() -> !u32i {
+// expected-error@+2 {{convert-cir-to-core: unsupported LLVM intrinsic 'wasm.tls.size'}}
+// expected-error@+1 {{failed to legalize operation 'cir.call_llvm_intrinsic'}}
+  %0 = cir.call_llvm_intrinsic "wasm.tls.size" : () -> !u32i
+  cir.return %0 : !u32i
+}
+}
+
+// -----
+
+!s32i = !cir.int<s, 32>
+!s64i = !cir.int<s, 64>
+module attributes {dlti.dl_spec = #dlti.dl_spec<!cir.ptr<!cir.void> = #cir.ptr_spec<size = 32, abi = 32, preferred = 32, index = 32>>} {
+cir.func @wait_for_another_thread(%p: !cir.ptr<!s32i>, %e: !s32i, %t: !s64i) -> !s32i {
+// expected-error@+2 {{convert-cir-to-core: unsupported LLVM intrinsic 'wasm.memory.atomic.wait32'}}
+// expected-error@+1 {{failed to legalize operation 'cir.call_llvm_intrinsic'}}
+  %0 = cir.call_llvm_intrinsic "wasm.memory.atomic.wait32" %p, %e, %t : (!cir.ptr<!s32i>, !s32i, !s64i) -> !s32i
+  cir.return %0 : !s32i
+}
+}

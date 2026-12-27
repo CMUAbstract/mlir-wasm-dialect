@@ -162,6 +162,12 @@ static LogicalResult splitAccumulation(ConversionContext &context, SourceOp op,
   return success();
 }
 
+static bool isElementwise(cir::LLVMIntrinsicCallOp call) {
+  StringRef name = call.getIntrinsicName();
+  return name == "fptosi.sat" || name == "fptoui.sat" || name == "wasm.pmin" ||
+         name == "wasm.pmax";
+}
+
 static bool isElementwise(Operation *op) {
   if (op->getNumResults() != 1 ||
       !isa<cir::VectorType>(op->getResult(0).getType()))
@@ -169,6 +175,8 @@ static bool isElementwise(Operation *op) {
   if (auto cast = dyn_cast<cir::CastOp>(op))
     return cast.getKind() != cir::CastKind::bitcast &&
            isa<cir::VectorType>(cast.getSrc().getType());
+  if (auto call = dyn_cast<cir::LLVMIntrinsicCallOp>(op))
+    return isElementwise(call);
   return isa<cir::AddOp, cir::SubOp, cir::MulOp, cir::DivOp, cir::RemOp,
              cir::AndOp, cir::OrOp, cir::XorOp, cir::MaxOp, cir::MinOp,
              cir::ShiftOp, cir::IncOp, cir::DecOp, cir::MinusOp, cir::NotOp>(
