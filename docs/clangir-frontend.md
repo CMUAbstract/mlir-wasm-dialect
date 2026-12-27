@@ -222,9 +222,8 @@ checkouts, another commit of the suite. Useful options:
 ### Results
 
 At `-O0`, with GCC commit `cf12239e7a30` (1840 tests) and wasi-sdk 25,
-wasi-sdk's clang passes 1720 tests. Without the files from `gcc.dg` it passes
-1717; in that setup, the ClangIR frontend passes the same tests and 8 more, 1725
-in total. CI runs the comparison with `gcc.dg`.
+wasi-sdk's clang passes 1720 tests. The ClangIR frontend passes the same tests
+and 8 more, 1728 in total.
 
 Clang rejects 97 of the tests in the baseline. About a quarter of these, 25,
 use `__builtin_setjmp`, `__builtin_longjmp` or `__builtin_return_address`, which
@@ -269,22 +268,31 @@ variable-length arrays in structures and some builtins. Of the remaining tests,
   wrong values, even within one object, for vectors of several `char`, `short`
   or `_Bool` elements and for some lengths of other vectors.
 - Atomic operations are lowered to plain memory accesses, because the modules
-  are single-threaded. Plain loads and stores of `_Atomic` objects larger than 8
-  bytes are errors, because Clang calls library functions for them, which ClangIR
-  does not support yet. wasi-sdk does not provide these functions either.
-- An `_Atomic float` passed directly as a variadic argument is not promoted to
-  `double`, so `va_arg` reads a wrong value. This is a bug of Clang that both
-  frontends share; a cast to `double` avoids it.
-- `__builtin_wasm_*` functions are errors, because ClangIR has no lowering for
-  them. `-finstrument-functions` and `-pg` are errors too.
+  are single-threaded.
+- For `_Atomic` objects larger than 8 bytes, Clang calls `__atomic_load`,
+  `__atomic_store`, `__atomic_exchange` and `__atomic_compare_exchange`, which
+  no library of wasi-sdk defines, so linking fails with an undefined symbol in
+  both frontends. Compile `compiler-rt/lib/builtins/atomic.c` of LLVM with
+  `clang --target=wasm32-wasip1 -O2 -c` and link its object to use them.
+- Of the `__builtin_wasm_*` functions, those for memory size, growth, copy and
+  fill work on memory 0, and those for scalar minimum, maximum and conversion of
+  floating-point numbers to integers, trapping or saturating, work as well. The
+  ones for thread-local storage and for atomic wait and notify are errors. Clang
+  rejects those that need a feature the target does not have, such as
+  `simd128`.
+- `-finstrument-functions` and `-finstrument-functions-after-inlining` are
+  errors: the hooks receive the return address, which WebAssembly code cannot
+  observe. `-finstrument-function-entry-bare` calls
+  `__cyg_profile_func_enter_bare` and `-Xclang -pg` calls `__mcount` at the
+  entry of each function; wasi-libc defines neither, so the program has to.
+  Clang ignores a plain `-pg` for this target without a warning.
 - Inline assembly is supported only if its template is empty or contains only
   comments; `nop` is an instruction and rejected. The alternatives of an operand
   have to be tied to the same output. File-scope assembly with any other
   contents is an error.
-- The function attributes `import_module`, `import_name` and `export_name` have
-  no effect and no diagnostic, because ClangIR drops them before `wami` sees the
-  program. An imported function is an undefined symbol at link time; a function
-  can be exported with `wasm-ld --export=<name>` instead.
+- `export_name` has no effect on a `static` function, as with wasi-sdk's clang,
+  because the linker does not see it, and is an error on a variable and on a
+  function alias.
 - Variables of address space 1, which LLVM places in WebAssembly globals, are
   errors.
 - `__attribute__((section))` is ignored on functions, as in LLVM, and rejected
