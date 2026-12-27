@@ -35,3 +35,9 @@ def test_wami_pipeline_ends_with_verified_wasmstack():
         "convert-to-wasmstack",
         "verify-wasmstack",
     )
+
+
+def test_wami_pipeline_accepts_math_that_needs_the_c_library():
+    passes = pipelines.WAMI_TO_WASMSTACK
+
+    assert passes.index("wami-lower-libm-math") < passes.index("wami-convert-math")

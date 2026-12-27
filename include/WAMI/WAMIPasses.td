@@ -45,7 +45,8 @@ def WAMIConvertMath : Pass<"wami-convert-math", "ModuleOp"> {
       meaning.
     - `absi`, `isnan`, `isinf`, `isfinite` expand to a few instructions.
 
-    Any other math operation is rejected.
+    Any other math operation is rejected. wami-lower-libm-math replaces those
+    that the C library implements.
   }];
   let dependentDialects = [
     "wasmssa::WasmSSADialect",
@@ -127,6 +128,21 @@ def WAMIConvertAll : Pass<"wami-convert-all", "ModuleOp"> {
     "func::FuncDialect",
     "scf::SCFDialect",
     "memref::MemRefDialect"
+  ];
+}
+
+def WAMILowerLibmMath : Pass<"wami-lower-libm-math", "ModuleOp"> {
+  let summary = "Lower math operations without an instruction to libm calls";
+  let description = [{
+    Replaces `fma`, `round`, `powf`, `atan2` and the exponential, logarithmic,
+    trigonometric and hyperbolic functions of the math dialect on `f32` and
+    `f64` by calls to the C library function of the same name (`fmaf`/`fma`,
+    ...), which is declared when the module does not declare it yet. The
+    result needs a C library at link time. The pass runs before
+    `wami-convert-*`, which reject these operations.
+  }];
+  let dependentDialects = [
+    "func::FuncDialect"
   ];
 }
 

@@ -63,6 +63,19 @@ LLVM_PREPROCESS = (
     "cse",
 )
 
+LOWER_LIBM_MATH = "wami-lower-libm-math"
+
+CORE_TO_WASMSTACK = (
+    LOWER_LIBM_MATH,
+    "wami-convert-scf",
+    "wami-convert-arith",
+    "wami-convert-math",
+    "wami-convert-func",
+    "reconcile-unrealized-casts",
+    "convert-to-wasmstack",
+    "verify-wasmstack",
+)
+
 WAMI_TO_WASMSTACK = (
     *WAMI_PREPROCESS,
     # Lower memref; address math is emitted as arith ops.
@@ -80,14 +93,7 @@ WAMI_TO_WASMSTACK = (
     "canonicalize",
     "loop-invariant-code-motion",
     "cse",
-    # Lower the remaining dialects to WasmStack.
-    "wami-convert-scf",
-    "wami-convert-arith",
-    "wami-convert-math",
-    "wami-convert-func",
-    "reconcile-unrealized-casts",
-    "convert-to-wasmstack",
-    "verify-wasmstack",
+    *CORE_TO_WASMSTACK,
 )
 
 SCF_TO_LLVM_DIALECT = (
