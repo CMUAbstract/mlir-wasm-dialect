@@ -86,6 +86,26 @@ def WAMI_TrapOp : WAMI_Op<"trap"> {
   let assemblyFormat = "attr-dict";
 }
 
+def WAMI_ReturnOp : WAMI_Op<"return"> {
+  let summary = "Return from the enclosing function";
+  let description = [{
+    Leaves the enclosing function with the given results (WebAssembly
+    `return`). Like `wami.trap`, the op is not a terminator and declares no
+    side-effect traits, so it can sit at any depth of structured control flow;
+    the code behind it is never executed.
+
+    Example:
+    ```mlir
+    scf.if %failed {
+      wami.return %status : i32
+    }
+    ```
+  }];
+  let arguments = (ins Variadic<AnyType>:$results);
+  let assemblyFormat = "($results^ `:` type($results))? attr-dict";
+  let hasVerifier = 1;
+}
+
 def WAMI_TruncSOp : WAMI_Op<"trunc_s", [Pure]> {
   let summary = "Truncate float to signed integer";
   let description = [{

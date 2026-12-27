@@ -61,6 +61,11 @@ static LogicalResult convertDialects(ModuleOp module,
                          memref::MemRefDialect, ub::UBDialect>();
   target.addLegalOp<UnrealizedConversionCastOp>();
   (addIllegalSource<Sources>(target), ...);
+  // Its operands have the types of the function's results.
+  bool convertsFunctions = (std::is_same_v<Sources, func::FuncDialect> || ...);
+  if (convertsFunctions)
+    target.addDynamicallyLegalOp<ReturnOp>(
+        [&](ReturnOp op) { return typeConverter.isLegal(op); });
 
   RewritePatternSet patterns(context);
   populatePatterns(typeConverter, patterns);

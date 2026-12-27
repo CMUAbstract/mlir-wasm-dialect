@@ -134,6 +134,17 @@ struct ReturnOpLowering : public OpConversionPattern<func::ReturnOp> {
   }
 };
 
+struct EarlyReturnOpConversion : public OpConversionPattern<ReturnOp> {
+  using OpConversionPattern<ReturnOp>::OpConversionPattern;
+
+  LogicalResult
+  matchAndRewrite(ReturnOp op, OpAdaptor adaptor,
+                  ConversionPatternRewriter &rewriter) const override {
+    rewriter.replaceOpWithNewOp<ReturnOp>(op, adaptor.getResults());
+    return success();
+  }
+};
+
 struct CallOpLowering : public OpConversionPattern<func::CallOp> {
   using OpConversionPattern<func::CallOp>::OpConversionPattern;
 
@@ -186,8 +197,9 @@ struct UnreachableOpLowering : public OpConversionPattern<ub::UnreachableOp> {
 
 void populateWAMIConvertFuncPatterns(TypeConverter &typeConverter,
                                      RewritePatternSet &patterns) {
-  patterns.add<FuncOpLowering, ReturnOpLowering, CallOpLowering,
-               UnreachableOpLowering>(typeConverter, patterns.getContext());
+  patterns.add<FuncOpLowering, ReturnOpLowering, EarlyReturnOpConversion,
+               CallOpLowering, UnreachableOpLowering>(typeConverter,
+                                                      patterns.getContext());
 }
 
 } // namespace mlir::wami

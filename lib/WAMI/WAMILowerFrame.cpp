@@ -143,13 +143,12 @@ private:
   }
 
   void restoreStackPointerBeforeReturns(Value callerStackPointer) {
-    for (Block &block : function.getBody()) {
-      auto returnOp = dyn_cast<func::ReturnOp>(block.getTerminator());
-      if (!returnOp)
-        continue;
-      OpBuilder builder(returnOp);
-      StackRestoreOp::create(builder, returnOp.getLoc(), callerStackPointer);
-    }
+    function.walk([&](Operation *op) {
+      if (!isa<func::ReturnOp, ReturnOp>(op))
+        return;
+      OpBuilder builder(op);
+      StackRestoreOp::create(builder, op->getLoc(), callerStackPointer);
+    });
   }
 
   func::FuncOp function;
