@@ -61,10 +61,14 @@ static void appendFieldTypes(Type member, SmallVectorImpl<Type> &fields) {
 
 Type getSingleElement(cir::RecordType record, CIRLayout &layout) {
   SmallVector<Type> fields;
-  for (auto [type, kind] :
-       llvm::zip_equal(record.getMembers(), record.getMemberKinds()))
-    if (!isEmptyMember(type, kind))
-      appendFieldTypes(type, fields);
+  bool isAtomic = false;
+  for (auto [index, type, kind] :
+       llvm::enumerate(record.getMembers(), record.getMemberKinds())) {
+    if (isEmptyMember(type, kind))
+      continue;
+    appendFieldTypes(type, fields);
+    isAtomic |= layout.isAtomicMember(record, index);
+  }
   if (fields.size() != 1)
     return nullptr;
 
@@ -73,7 +77,7 @@ Type getSingleElement(cir::RecordType record, CIRLayout &layout) {
        array && array.getSize() == 1; array = dyn_cast<cir::ArrayType>(element))
     element = array.getElementType();
   if (auto nested = dyn_cast<cir::RecordType>(element))
-    element = getSingleElement(nested, layout);
+    element = isAtomic ? Type() : getSingleElement(nested, layout);
   if (!element || (isAggregateType(element) && !isa<cir::VectorType>(element)))
     return nullptr;
   return layout.sizeOf(element) == layout.sizeOf(record) ? element : nullptr;

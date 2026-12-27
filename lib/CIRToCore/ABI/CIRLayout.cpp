@@ -64,6 +64,13 @@ bool CIRLayout::isTransparentUnion(cir::RecordType record) const {
   return recordLayout && recordLayout.getTransparentUnion();
 }
 
+bool CIRLayout::isAtomicMember(cir::RecordType record,
+                               unsigned memberIndex) const {
+  cir::RecordLayoutAttr recordLayout = lookupRecordLayout(record);
+  return recordLayout &&
+         llvm::is_contained(recordLayout.getAtomicMembers(), memberIndex);
+}
+
 uint64_t CIRLayout::memberOffset(cir::RecordType record, unsigned memberIndex) {
   SmallVector<uint64_t> &offsets = memberOffsets[record];
   if (offsets.empty())

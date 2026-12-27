@@ -54,6 +54,13 @@ struct ValuePassing {
   unsigned valueCount() const;
 };
 
+/// The attributes ClangIR gives the parameters and results of a function or of
+/// a call, as arrays of dictionaries; null if there are none.
+struct SignatureAttributes {
+  ArrayAttr parameters;
+  ArrayAttr results;
+};
+
 struct LoweredSignature {
   ValuePassing result;
   SmallVector<ValuePassing> parameters;
@@ -73,18 +80,18 @@ public:
   WasmABI(const TypeConverter &typeConverter, CIRLayout &layout)
       : typeConverter(typeConverter), layout(layout) {}
 
-  FailureOr<ValuePassing> classifyArgument(Type type, Location loc) const;
-  FailureOr<ValuePassing> classifyResult(Type type, Location loc) const;
+  FailureOr<ValuePassing> classifyArgument(Type type, bool isAtomic,
+                                           Location loc) const;
+  FailureOr<ValuePassing> classifyResult(Type type, bool isAtomic,
+                                         Location loc) const;
   /// Classifies an argument that travels in the buffer of a variadic call; its
   /// wasm-level value is what the buffer holds.
   FailureOr<ValuePassing> classifyVariadicArgument(Type type,
                                                    Location loc) const;
 
-  FailureOr<LoweredSignature> lowerSignature(cir::FuncType type,
-                                             Location loc) const;
-  FailureOr<LoweredSignature> lowerSignature(ArrayRef<Type> parameterTypes,
-                                             Type resultType, bool isVariadic,
-                                             Location loc) const;
+  FailureOr<LoweredSignature>
+  lowerSignature(cir::FuncType type, const SignatureAttributes &attributes,
+                 Location loc) const;
 
 private:
   FailureOr<ValuePassing> classifyScalar(Type type, Location loc) const;

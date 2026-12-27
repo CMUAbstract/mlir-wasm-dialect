@@ -1,0 +1,59 @@
+// RUN: wasm-opt %s --convert-cir-to-core | FileCheck %s
+
+// ClangIR gives an `_Atomic` record the type of its value and marks where it
+// was declared. Clang passes such a record in memory even if its only member is
+// a scalar, and likewise a record around it.
+
+!s32i = !cir.int<s, 32>
+!rec_One = !cir.struct<"One" {data !s32i}>
+!rec_AtomicScalar = !cir.struct<"AtomicScalar" {data !s32i}>
+!rec_AtomicRecord = !cir.struct<"AtomicRecord" {data !rec_One}>
+!rec_PlainRecord = !cir.struct<"PlainRecord" {data !rec_One}>
+
+module attributes {cir.record_layouts = {
+  AtomicScalar = #cir.record_layout<arg_passing_kind = can_pass_in_regs, has_trivial_dtor = true, record_align = 4, atomic_members = [0]>,
+  AtomicRecord = #cir.record_layout<arg_passing_kind = can_pass_in_regs, has_trivial_dtor = true, record_align = 4, atomic_members = [0]>
+}, dlti.dl_spec = #dlti.dl_spec<!cir.ptr<!cir.void> = #cir.ptr_spec<size = 32, abi = 32, preferred = 32, index = 32>>} {
+
+// CHECK-LABEL: func.func private @atomic_scalar(
+// CHECK-SAME:    i32) -> i32
+cir.func private @atomic_scalar(!s32i {cir.atomic_align = 4 : i64}) -> (!s32i {cir.atomic_align = 4 : i64})
+// CHECK-LABEL: func.func private @plain_record(
+// CHECK-SAME:    i32) -> i32
+cir.func private @plain_record(!rec_One) -> !rec_One
+// CHECK-LABEL: func.func private @atomic_record(
+// CHECK-SAME:    i32, i32){{$}}
+cir.func private @atomic_record(!rec_One {cir.atomic_align = 4 : i64}) -> (!rec_One {cir.atomic_align = 4 : i64})
+// CHECK-LABEL: func.func private @record_of_atomic_scalar(
+// CHECK-SAME:    i32) -> i32
+cir.func private @record_of_atomic_scalar(!rec_AtomicScalar) -> !rec_AtomicScalar
+// CHECK-LABEL: func.func private @record_of_atomic_record(
+// CHECK-SAME:    i32, i32){{$}}
+cir.func private @record_of_atomic_record(!rec_AtomicRecord) -> !rec_AtomicRecord
+// CHECK-LABEL: func.func private @record_of_plain_record(
+// CHECK-SAME:    i32) -> i32
+cir.func private @record_of_plain_record(!rec_PlainRecord) -> !rec_PlainRecord
+
+// CHECK-LABEL: func.func @calls_agree_with_declarations(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: i32, [[ARG1:%[^ ,:)]+]]: i32) {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[ARG0]], [[ARG1]] : i32, i32)
+// CHECK-NEXT:    [[BB1]]([[V0:%[^ ,:)]+]]: i32, [[V1:%[^ ,:)]+]]: i32):
+// CHECK-NEXT:    [[V2:%[^ ,:)]+]] = wami.alloca size 4 align 4 : i32
+// CHECK-NEXT:    [[V3:%[^ ,:)]+]] = wami.alloca size 4 align 4 : i32
+// CHECK-NEXT:    [[V4:%[^ ,:)]+]] = arith.constant 4 : i32
+// CHECK-NEXT:    wami.memory_copy [[V3]], [[V0]], [[V4]]
+// CHECK-NEXT:    call @atomic_record([[V2]], [[V3]]) : (i32, i32) -> ()
+// CHECK-NEXT:    [[V5:%[^ ,:)]+]] = wami.alloca size 4 align 4 : i32
+// CHECK-NEXT:    [[V6:%[^ ,:)]+]] = wami.alloca size 4 align 4 : i32
+// CHECK-NEXT:    [[V7:%[^ ,:)]+]] = arith.constant 4 : i32
+// CHECK-NEXT:    wami.memory_copy [[V6]], [[V2]], [[V7]]
+// CHECK-NEXT:    wami.call_indirect [[V1]]([[V5]], [[V6]]) : (i32, i32) -> ()
+// CHECK-NEXT:    return
+// CHECK-NEXT:  }
+cir.func @calls_agree_with_declarations(%r: !rec_One {cir.atomic_align = 4 : i64}, %f: !cir.ptr<!cir.func<(!rec_One) -> !rec_One>>) {
+  %0 = cir.call @atomic_record(%r) : (!rec_One {cir.atomic_align = 4 : i64}) -> (!rec_One {cir.atomic_align = 4 : i64})
+  %1 = cir.call %f(%0) : (!cir.ptr<!cir.func<(!rec_One) -> !rec_One>>, !rec_One {cir.atomic_align = 4 : i64}) -> (!rec_One {cir.atomic_align = 4 : i64})
+  cir.return
+}
+
+}
