@@ -121,6 +121,10 @@ static LogicalResult lowerGlobalInitializer(wasmssa::GlobalOp srcGlobal,
   return success();
 }
 
+/// strength-reduce proves that loop bounds do not wrap by assuming that
+/// allocations end at least one page below 2GiB.
+static constexpr int32_t maxLinearMemoryPages = (1 << 15) - 1;
+
 /// A default linear memory is emitted when data segments, memory accesses or
 /// the malloc/free runtime imports are present.
 static bool needsLinearMemory(ArrayRef<wasmssa::FuncImportOp> imports,
@@ -227,7 +231,8 @@ LogicalResult ConvertToWasmStack::convertModule(mlir::ModuleOp module) {
 
     memory = wasmstack::MemoryOp::create(
         builder, module.getLoc(), builder.getStringAttr(memorySym),
-        builder.getI32IntegerAttr(1), IntegerAttr(),
+        builder.getI32IntegerAttr(1),
+        builder.getI32IntegerAttr(maxLinearMemoryPages),
         builder.getStringAttr("memory"));
   }
 

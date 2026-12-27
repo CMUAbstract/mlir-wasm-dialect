@@ -15,6 +15,9 @@ from .runner import Output, run
 
 logger = logging.getLogger(__name__)
 
+# strength-reduce assumes that allocations end at least one page below 2GiB.
+_MAX_LINEAR_MEMORY_BYTES = 2**31 - 2**16
+
 Compiler = Literal["wami", "llvm"]
 COMPILERS: tuple[Compiler, ...] = ("wami", "llvm")
 
@@ -97,6 +100,7 @@ def _link_with_libc(
             "--no-entry",
             "--allow-undefined",
             "--export-memory",
+            f"--max-memory={_MAX_LINEAR_MEMORY_BYTES}",
             *(f"--export={name}" for name in exports),
             "-L",
             wasi_sdk / "share" / "wasi-sysroot" / "lib" / "wasm32-wasi",

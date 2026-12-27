@@ -34,7 +34,8 @@ def StrengthReduce : Pass<"strength-reduce", "ModuleOp"> {
 
     The bounds change only if range analysis proves that they do not wrap around
     in the 32 bits of a WebAssembly index. It assumes that memory from malloc
-    ends at least 64KiB below 2GiB.
+    ends at least 64KiB below 2GiB, which convert-to-wasmstack and the
+    `wami compile` link step enforce with a maximum memory size.
   }];
   let dependentDialects = [
     "arith::ArithDialect",
