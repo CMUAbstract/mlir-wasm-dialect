@@ -48,8 +48,8 @@ cir.func @static_allocas() -> !cir.ptr<!rec_S> {
 // CHECK-NEXT:  }
 cir.func @dynamic_allocas(%n: !u64i) -> !cir.ptr<!s32i> {
   %0 = cir.stacksave : !cir.ptr<!u8i>
-  %1 = cir.alloca "bytes" align(16) size(%n) : !cir.ptr<!u8i>
-  %2 = cir.alloca "words" align(16) size(%n) : !cir.ptr<!s32i>
+  %1 = cir.alloca "bytes" align(16) size(%n) : !cir.ptr<!u8i>, !u64i
+  %2 = cir.alloca "words" align(16) size(%n) : !cir.ptr<!s32i>, !u64i
   cir.stackrestore %0 : !cir.ptr<!u8i>
   cir.return %2 : !cir.ptr<!s32i>
 }
