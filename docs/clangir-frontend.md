@@ -86,8 +86,10 @@ WAMI backend:
 | `lib/wasmstack`, `lib/Target/WasmStack` | Linking operations of the `wasmstack` dialect and the relocatable object writer |
 
 `test/CIRToCore` tests the frontend, and the tests of the other passes are next
-to those of their library. `convert-cir-to-core` is the only part that depends on
-Clang; everything after it is built and tested without `WAMI_ENABLE_CIR`.
+to those of their library. `test/integration/c-frontend` compiles C programs and
+runs them, and checks the calling convention against wasi-sdk's clang.
+`convert-cir-to-core` is the only part that depends on Clang; everything after
+it is built and tested without `WAMI_ENABLE_CIR`.
 
 ## Get LLVM with ClangIR
 
@@ -267,6 +269,10 @@ variable-length arrays in structures and some builtins. Of the remaining tests,
   element of the argument its own slot of at least 4 bytes, so `va_arg` reads
   wrong values, even within one object, for vectors of several `char`, `short`
   or `_Bool` elements and for some lengths of other vectors.
+- For some other variadic arguments, too, wasi-sdk's clang disagrees with its own
+  `va_arg`, and a ClangIR object agrees with one side of it. A variadic
+  `__int128` lies at a multiple of 16 bytes, where `va_arg` of both compilers
+  looks; a call compiled by wasi-sdk's clang only aligns it to 8.
 - Atomic operations are lowered to plain memory accesses, because the modules
   are single-threaded.
 - For `_Atomic` objects larger than 8 bytes, Clang calls `__atomic_load`,

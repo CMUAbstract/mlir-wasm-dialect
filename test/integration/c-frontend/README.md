@@ -14,6 +14,10 @@ Most tests go through
 3. `wasm-emit --mlir-to-wasm --relocatable`
 4. `%wasi_link` and `%run_wasi`, as in `test/integration/c-backend`
 
+`abi.c` checks the calling convention. It is compiled once with ClangIR and once
+with wasi-sdk's clang (`%wasi_clang`), and each object calls the functions of the
+other with every type listed in `Inputs/abi-cases.def`.
+
 ## Environment
 
 The tests need the lit feature `cir_clang`. It is enabled when `wasi_exec` is (see
