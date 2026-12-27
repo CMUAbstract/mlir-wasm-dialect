@@ -18,17 +18,15 @@
 
 namespace mlir::wami {
 
-static constexpr StringLiteral importModuleAttr = "wasm.import_module";
-static constexpr StringLiteral importNameAttr = "wasm.import_name";
-
 /// Copies the attributes that are not part of the identity of the function
 /// (visibility, `exported`, `wasm.*` linkage hints).
 static void copyLinkageAttributes(func::FuncOp source, Operation *target) {
   for (const NamedAttribute &namedAttr : source->getAttrs()) {
     StringRef name = namedAttr.getName();
     if (name != source.getFunctionTypeAttrName() &&
-        name != SymbolTable::getSymbolAttrName() && name != importModuleAttr &&
-        name != importNameAttr)
+        name != SymbolTable::getSymbolAttrName() &&
+        name != WAMIDialect::getImportModuleAttrName() &&
+        name != WAMIDialect::getImportNameAttrName())
       target->setAttr(namedAttr.getName(), namedAttr.getValue());
   }
 }
@@ -57,9 +55,11 @@ static void createFuncImport(func::FuncOp op, FunctionType type,
                              ConversionPatternRewriter &rewriter) {
   StringRef moduleName = defaultImportModule;
   StringRef importName = op.getName();
-  if (auto moduleAttr = op->getAttrOfType<StringAttr>(importModuleAttr))
+  if (auto moduleAttr =
+          op->getAttrOfType<StringAttr>(WAMIDialect::getImportModuleAttrName()))
     moduleName = moduleAttr.getValue();
-  if (auto importAttr = op->getAttrOfType<StringAttr>(importNameAttr))
+  if (auto importAttr =
+          op->getAttrOfType<StringAttr>(WAMIDialect::getImportNameAttrName()))
     importName = importAttr.getValue();
 
   auto importOp = wasmssa::FuncImportOp::create(
@@ -113,7 +113,9 @@ struct FuncOpLowering : public OpConversionPattern<func::FuncOp> {
     // wasmssa.func prints no symbol visibility, so the binding is what keeps a
     // function private in a textual round trip. An export is visible outside of
     // the object whatever the symbol visibility says.
-    if (op.isPrivate() && !newFuncOp.getExported() &&
+    bool isExported = newFuncOp.getExported() ||
+                      newFuncOp->hasAttr(WAMIDialect::getExportNameAttrName());
+    if (op.isPrivate() && !isExported &&
         !op->hasAttr(WAMIDialect::getBindingAttrName()))
       newFuncOp->setAttr(WAMIDialect::getBindingAttrName(),
                          rewriter.getStringAttr("local"));
