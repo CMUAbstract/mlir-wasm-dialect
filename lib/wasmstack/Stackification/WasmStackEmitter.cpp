@@ -107,6 +107,7 @@ private:
   void emitStackSave(wami::StackSaveOp saveOp);
   void emitStackRestore(wami::StackRestoreOp restoreOp);
   template <typename DstOp> void emitBulkMemoryOp(Operation *op);
+  template <typename DstOp> void emitMemorySizeOp(Operation *op);
   void emitGlobalGet(wasmssa::GlobalGetOp globalGetOp);
   void emitGlobalSet(wasmssa::GlobalSetOp globalSetOp);
   void emitCall(wasmssa::FuncCallOp callOp);
@@ -416,6 +417,10 @@ void WasmStackEmitter::emitOperation(Operation *op) {
           [&](auto) { emitBulkMemoryOp<MemoryCopyOp>(op); })
       .Case<wami::MemoryFillOp>(
           [&](auto) { emitBulkMemoryOp<MemoryFillOp>(op); })
+      .Case<wami::MemorySizeOp>(
+          [&](auto) { emitMemorySizeOp<MemorySizeOp>(op); })
+      .Case<wami::MemoryGrowOp>(
+          [&](auto) { emitMemorySizeOp<MemoryGrowOp>(op); })
       .Case<wami::TrapOp>(
           [&](auto) { UnreachableOp::create(builder, op->getLoc()); })
       .Case([&](wami::ReturnOp returnOp) { emitEarlyReturn(returnOp); })
@@ -740,6 +745,14 @@ template <typename DstOp>
 void WasmStackEmitter::emitBulkMemoryOp(Operation *op) {
   if (emitOperands(op->getOperands()))
     DstOp::create(builder, op->getLoc());
+}
+
+template <typename DstOp>
+void WasmStackEmitter::emitMemorySizeOp(Operation *op) {
+  if (!emitOperands(op->getOperands()))
+    return;
+  DstOp::create(builder, op->getLoc());
+  materializeResult(op->getLoc(), op->getResult(0));
 }
 
 void WasmStackEmitter::emitGlobalGet(wasmssa::GlobalGetOp globalGetOp) {

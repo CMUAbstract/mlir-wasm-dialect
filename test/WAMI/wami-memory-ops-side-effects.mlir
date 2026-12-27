@@ -91,6 +91,17 @@ func.func @memory_fill_separates_loads(%addr: i32, %byte: i32, %size: i32) -> (i
   return %before, %after : i32, i32
 }
 
+// CHECK-LABEL: func.func @memory_growth_separates_memory_sizes
+// CHECK: wami.memory_size
+// CHECK: wami.memory_grow
+// CHECK: wami.memory_size
+func.func @memory_growth_separates_memory_sizes(%delta: i32) -> (i32, i32) {
+  %before = wami.memory_size : i32
+  %unused = wami.memory_grow %delta : i32
+  %after = wami.memory_size : i32
+  return %before, %after : i32, i32
+}
+
 // CHECK-LABEL: func.func @calls_separate_loads
 // CHECK: wami.load
 // CHECK: wami.call_indirect

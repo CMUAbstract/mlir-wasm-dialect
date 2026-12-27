@@ -338,4 +338,47 @@ def WAMI_MemoryFillOp : WAMI_Op<"memory_fill", [MemoryEffects<[MemWrite]>]> {
   let assemblyFormat = "$destination `,` $value `,` $size attr-dict";
 }
 
+def WAMI_MemorySizeOp : WAMI_Op<"memory_size", [MemoryEffects<[MemRead]>]> {
+  let summary = "Read the size of linear memory";
+  let description = [{
+    Yields the current size of linear memory in pages of 64 KiB. Corresponds to
+    the WebAssembly instruction `memory.size`.
+
+    Example:
+    ```mlir
+    %pages = wami.memory_size : i32
+    ```
+  }];
+  let results = (outs I32:$result);
+  let assemblyFormat = "attr-dict `:` type($result)";
+  let builders = [
+    OpBuilder<(ins), [{
+      build($_builder, $_state, $_builder.getI32Type());
+    }]>
+  ];
+}
+
+def WAMI_MemoryGrowOp
+    : WAMI_Op<"memory_grow", [MemoryEffects<[MemRead, MemWrite]>]> {
+  let summary = "Add pages to linear memory";
+  let description = [{
+    Enlarges linear memory by `delta` pages of 64 KiB and yields its previous
+    size in pages, or -1 if it cannot grow by that much. Corresponds to the
+    WebAssembly instruction `memory.grow`.
+
+    Example:
+    ```mlir
+    %previous = wami.memory_grow %delta : i32
+    ```
+  }];
+  let arguments = (ins I32:$delta);
+  let results = (outs I32:$result);
+  let assemblyFormat = "$delta attr-dict `:` type($result)";
+  let builders = [
+    OpBuilder<(ins "::mlir::Value":$delta), [{
+      build($_builder, $_state, $_builder.getI32Type(), delta);
+    }]>
+  ];
+}
+
 #endif // WAMI_MEMORY_OPS

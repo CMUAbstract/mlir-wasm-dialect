@@ -157,7 +157,8 @@ static RuntimeRequirements collectRuntimeRequirements(mlir::ModuleOp module) {
           needs.indirectFunctionTable |= holdsFunctionAddress(globalOp);
         })
         .Case<wami::DataOp, wami::LoadOp, wami::StoreOp, wami::MemoryCopyOp,
-              wami::MemoryFillOp>([&](auto) { needs.linearMemory = true; })
+              wami::MemoryFillOp, wami::MemorySizeOp, wami::MemoryGrowOp>(
+            [&](auto) { needs.linearMemory = true; })
         .Case<wami::StackSaveOp, wami::StackRestoreOp>(
             [&](auto) { needs.stackPointer = true; })
         .Case<wami::CallIndirectOp, wami::FuncAddressOp>(

@@ -49,6 +49,13 @@
 // CHECK-NEXT: wasmstack.local.get 2 : i32
 // CHECK-NEXT: wasmstack.memory.fill
 
+// CHECK-LABEL: wasmstack.func @memory_size_and_growth
+// CHECK: wasmstack.local.get 0 : i32
+// CHECK-NEXT: wasmstack.memory.grow
+// CHECK-NEXT: wasmstack.drop : i32
+// CHECK-NEXT: wasmstack.memory.size
+// CHECK-NEXT: wasmstack.return
+
 // CHECK-LABEL: wasmstack.func @trap_then_continue
 // CHECK: wasmstack.if
 // CHECK-NEXT: wasmstack.unreachable
@@ -129,6 +136,13 @@ module {
     %zero = wasmssa.const 0 : i32
     wami.memory_fill %dst, %zero, %len
     wasmssa.return
+  }
+
+  wasmssa.func @memory_size_and_growth(%d: !wasmssa<local ref to i32>) -> i32 {
+    %delta = wasmssa.local_get %d : !wasmssa<local ref to i32>
+    %previous = wami.memory_grow %delta : i32
+    %size = wami.memory_size : i32
+    wasmssa.return %size : i32
   }
 
   wasmssa.func @trap_then_continue(%c: !wasmssa<local ref to i32>) -> i32 {
