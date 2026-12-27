@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import shlex
 import shutil
 import tempfile
 from collections import Counter, defaultdict
@@ -28,7 +29,7 @@ from .cc import (
 from .dejagnu import ParsedDirectives, flags_for_clang, parse_directives, tcl_words
 from .env import ProjectEnv
 from .errors import ConfigError
-from .runner import Captured
+from .runner import Captured, run_captured
 from .wasi import executor_report, run_wasi_module
 
 logger = logging.getLogger(__name__)
@@ -300,6 +301,7 @@ class BaselineComparison:
     expected_to_pass: int
     passing: int
     regressions: tuple[CaseResult, ...]
+    absent: tuple[str, ...]
 
 
 def compare_with_baseline(
@@ -313,6 +315,7 @@ def compare_with_baseline(
         expected_to_pass=len(expected),
         passing=len(expected) - len(regressions),
         regressions=regressions,
+        absent=tuple(sorted(baseline_statuses.keys() - {r.name for r in results})),
     )
 
 
@@ -346,6 +349,11 @@ def failure_groups(results: Iterable[CaseResult]) -> tuple[FailureGroup, ...]:
 _EXAMPLES_PER_GROUP = 4
 
 
+def _examples(tests: Sequence[str]) -> str:
+    more = "" if len(tests) <= _EXAMPLES_PER_GROUP else ", ..."
+    return ", ".join(tests[:_EXAMPLES_PER_GROUP]) + more
+
+
 def _stage_order(frontend: Frontend) -> tuple[str, ...]:
     return (*COMPILE_STAGES[frontend], LINK_STAGE, RUN_STAGE)
 
@@ -367,10 +375,8 @@ def render_summary(
         total = sum(len(group.tests) for group in of_stage)
         lines += ["", f"{stage}: {total} failing"]
         for group in of_stage:
-            examples = ", ".join(group.tests[:_EXAMPLES_PER_GROUP])
-            more = "" if len(group.tests) <= _EXAMPLES_PER_GROUP else ", ..."
             lines.append(f"  {len(group.tests):>5}  {group.diagnostic}")
-            lines.append(f"         {examples}{more}")
+            lines.append(f"         {_examples(group.tests)}")
 
     if comparison is not None:
         lines += [
@@ -383,18 +389,45 @@ def render_summary(
             f"[{result.stage}] {result.diagnostic}"
             for result in comparison.regressions
         ]
+        if comparison.absent:
+            lines.append(
+                f"  {len(comparison.absent)} baseline tests not in this run: "
+                f"{_examples(comparison.absent)}"
+            )
     return "\n".join(lines) + "\n"
+
+
+_GIT_TIMEOUT_SECONDS = 30.0
+
+
+def suite_commit(suite_dir: Path) -> str | None:
+    """The commit of the git checkout that ``suite_dir`` is part of, if any."""
+    if shutil.which("git") is None:
+        return None
+    # HEAD:./ fails for a suite that merely lies in some other repository.
+    found = run_captured(
+        ["git", "-C", suite_dir, "rev-parse", "HEAD", "HEAD:./"],
+        step_name="git",
+        timeout=_GIT_TIMEOUT_SECONDS,
+    )
+    return found.stdout.split()[0] if found.succeeded else None
+
+
+def _all_cflags(opts: TortureOptions) -> list[str]:
+    return [*BASE_CFLAGS, *opts.cflags]
 
 
 def report_document(
     opts: TortureOptions,
+    commit: str | None,
     results: Sequence[CaseResult],
     comparison: BaselineComparison | None,
 ) -> dict[str, object]:
     document: dict[str, object] = {
         "suite": str(opts.suite_dir),
+        "suite_commit": commit,
         "frontend": opts.frontend,
-        "cflags": [*BASE_CFLAGS, *opts.cflags],
+        "cflags": _all_cflags(opts),
         "libraries": list(opts.libraries),
         "run_timeout": opts.run_timeout,
         "summary": status_counts(results),
@@ -406,6 +439,7 @@ def report_document(
             "expected_to_pass": comparison.expected_to_pass,
             "passing": comparison.passing,
             "regressions": [result.name for result in comparison.regressions],
+            "absent": list(comparison.absent),
         }
     return document
 
@@ -416,6 +450,61 @@ def statuses_in_report(report: Path) -> dict[str, str]:
         return {test["name"]: test["status"] for test in tests}
     except (json.JSONDecodeError, KeyError, TypeError) as exc:
         raise ConfigError(f"{report} is not a wami torture report") from exc
+
+
+@dataclass(frozen=True)
+class Baseline:
+    """An earlier report and how its suite was built."""
+
+    report: Path
+    suite: str
+    suite_commit: str | None
+    cflags: list[str]
+    libraries: list[str]
+    statuses: Mapping[str, str]
+
+
+def read_baseline(report: Path) -> Baseline:
+    statuses = statuses_in_report(report)
+    document = json.loads(report.read_text())
+    try:
+        return Baseline(
+            report=report,
+            suite=document["suite"],
+            suite_commit=document.get("suite_commit"),
+            cflags=document["cflags"],
+            libraries=document["libraries"],
+            statuses=statuses,
+        )
+    except KeyError as exc:
+        raise ConfigError(f"{report} does not say how its tests were built") from exc
+
+
+def require_comparable(
+    baseline: Baseline, opts: TortureOptions, commit: str | None
+) -> None:
+    """Refuse a baseline of other programs, where a failure is no regression."""
+
+    def require_same(what: str, theirs: object, ours: object) -> None:
+        if theirs != ours:
+            raise ConfigError(
+                f"baseline {baseline.report} was produced with another {what}: "
+                f"{theirs}, not {ours}"
+            )
+
+    require_same("--cflags", shlex.join(baseline.cflags), shlex.join(_all_cflags(opts)))
+    require_same(
+        "--libraries", shlex.join(baseline.libraries), shlex.join(opts.libraries)
+    )
+    if baseline.suite_commit is not None and commit is not None:
+        require_same("suite commit", baseline.suite_commit, commit)
+    elif baseline.suite != str(opts.suite_dir):
+        logger.warning(
+            "baseline %s was produced from %s, which may hold other tests than %s",
+            baseline.report,
+            baseline.suite,
+            opts.suite_dir,
+        )
 
 
 def failures_in_report(report: Path) -> frozenset[str]:
@@ -469,9 +558,10 @@ def torture(env: ProjectEnv, opts: TortureOptions) -> int:
     env.require_wasi_sdk()
     _require_tools(env, opts.frontend)
     only = None if opts.only_from is None else failures_in_report(opts.only_from)
-    baseline_statuses = (
-        None if opts.baseline is None else statuses_in_report(opts.baseline)
-    )
+    commit = suite_commit(opts.suite_dir)
+    baseline = None if opts.baseline is None else read_baseline(opts.baseline)
+    if baseline is not None:
+        require_comparable(baseline, opts, commit)
     cases = select(discover(opts.suite_dir), opts.filters, only)
     if not cases:
         raise ConfigError(f"no tests selected in {opts.suite_dir}")
@@ -494,13 +584,15 @@ def torture(env: ProjectEnv, opts: TortureOptions) -> int:
             shutil.rmtree(work_root, ignore_errors=True)
 
     comparison = (
-        None
-        if baseline_statuses is None
-        else compare_with_baseline(results, baseline_statuses)
+        None if baseline is None else compare_with_baseline(results, baseline.statuses)
     )
+    if comparison is not None and comparison.absent:
+        logger.warning(
+            "%d tests of the baseline are not in this run", len(comparison.absent)
+        )
     summary = render_summary(results, opts.frontend, comparison)
     opts.report.write_text(
-        json.dumps(report_document(opts, results, comparison), indent=1) + "\n"
+        json.dumps(report_document(opts, commit, results, comparison), indent=1) + "\n"
     )
     summary_path(opts.report).write_text(summary)
     print(summary, end="")
