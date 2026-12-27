@@ -30,6 +30,26 @@ static LogicalResult setLinkage(cir::FuncOp op, func::FuncOp function,
   return success();
 }
 
+/// Tells the linker under which names the host provides or sees the function.
+static void setHostNames(cir::FuncOp op, func::FuncOp function,
+                         bool isDefinition) {
+  auto copyName = [&](StringRef sourceName, StringRef targetName) {
+    if (Attribute name = op->getAttr(sourceName))
+      function->setAttr(targetName, name);
+  };
+  if (!isDefinition) {
+    copyName(cir::CIRDialect::getWasmImportModuleAttrName(),
+             wami::WAMIDialect::getImportModuleAttrName());
+    copyName(cir::CIRDialect::getWasmImportNameAttrName(),
+             wami::WAMIDialect::getImportNameAttrName());
+    return;
+  }
+  // The linker exports no `static` function, whatever its attributes say.
+  if (!function.isPrivate())
+    copyName(cir::CIRDialect::getWasmExportNameAttrName(),
+             wami::WAMIDialect::getExportNameAttrName());
+}
+
 /// Programs may rely on an always_inline function being inlined and provide no
 /// external definition. Calling a local copy of the body has the same effect.
 static bool mustBeInlined(cir::FuncOp op) {
@@ -60,6 +80,8 @@ FuncOpLowering::convertAlias(cir::FuncOp op, const LoweredSignature &signature,
                              ConversionPatternRewriter &rewriter) const {
   Location loc = op.getLoc();
   StringRef name = op.getSymName();
+  if (op->hasAttr(cir::CIRDialect::getWasmExportNameAttrName()))
+    return unsupported(loc, "export name of function alias @" + name);
   FailureOr<StringRef> target = context.resolveAlias(name, loc);
   FailureOr<SymbolBinding> binding = convertLinkage(op.getLinkage(), loc);
   if (failed(target) || failed(binding))
@@ -150,6 +172,7 @@ FuncOpLowering::matchAndRewrite(cir::FuncOp op, OpAdaptor adaptor,
     function.setPrivate();
   else if (failed(setLinkage(op, function, isDefinition)))
     return failure();
+  setHostNames(op, function, isDefinition);
   if (context.isRetained(op.getSymName()))
     function->setAttr(wami::WAMIDialect::getRetainAttrName(),
                       rewriter.getUnitAttr());

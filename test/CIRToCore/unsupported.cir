@@ -325,3 +325,23 @@ module attributes {dlti.dl_spec = #dlti.dl_spec<!cir.ptr<!cir.void> = #cir.ptr_s
 // expected-error@+1 {{failed to legalize operation 'cir.global'}}
 cir.global external target_address_space(1) @wasm_global = #cir.int<0> : !s32i align(4)
 }
+
+// -----
+
+!s32i = !cir.int<s, 32>
+module attributes {dlti.dl_spec = #dlti.dl_spec<!cir.ptr<!cir.void> = #cir.ptr_spec<size = 32, abi = 32, preferred = 32, index = 32>>} {
+// expected-error@+2 {{convert-cir-to-core: unsupported export name "entry" of variable @exported_variable}}
+// expected-error@+1 {{failed to legalize operation 'cir.global'}}
+cir.global external @exported_variable = #cir.int<0> : !s32i align(4) {"cir.wasm-export-name" = "entry"}
+}
+
+// -----
+
+module attributes {dlti.dl_spec = #dlti.dl_spec<!cir.ptr<!cir.void> = #cir.ptr_spec<size = 32, abi = 32, preferred = 32, index = 32>>} {
+cir.func @original() {
+  cir.return
+}
+// expected-error@+2 {{convert-cir-to-core: unsupported export name of function alias @alias}}
+// expected-error@+1 {{failed to legalize operation 'cir.func'}}
+cir.func @alias() alias(@original) attributes {"cir.wasm-export-name" = "entry"}
+}

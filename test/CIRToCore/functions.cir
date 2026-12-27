@@ -13,7 +13,15 @@ cir.func private @declaration(!s32i) -> !s32i
 
 // CHECK-LABEL: func.func private @unprototyped_declaration(
 // CHECK-SAME:    ) -> i32
-cir.func no_proto private @unprototyped_declaration(...) -> !s32i
+cir.func no_proto private @unprototyped_declaration(...) -> !s32i attributes {"no-prototype"}
+
+// CHECK-LABEL: func.func private @host_import(
+// CHECK-SAME:    i32) -> i32 attributes {wasm.import_module = "host", wasm.import_name = "log"}
+cir.func private @host_import(!s32i) -> !s32i attributes {"cir.wasm-import-module" = "host", "cir.wasm-import-name" = "log"}
+
+// CHECK-LABEL: func.func private @renamed_import(
+// CHECK-SAME:    ) attributes {wasm.import_name = "other name"}
+cir.func private @renamed_import() attributes {"cir.wasm-import-name" = "other name"}
 
 // CHECK-LABEL: func.func private @static_function(
 // CHECK-SAME:    ) {
@@ -22,6 +30,40 @@ cir.func no_proto private @unprototyped_declaration(...) -> !s32i
 // CHECK-NEXT:    return
 // CHECK-NEXT:  }
 cir.func internal private @static_function() {
+  cir.return
+}
+
+// CHECK-LABEL: func.func @exported_function(
+// CHECK-SAME:    ) attributes {wasm.export_name = "entry"} {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]
+// CHECK-NEXT:    [[BB1]]:
+// CHECK-NEXT:    return
+// CHECK-NEXT:  }
+cir.func @exported_function() attributes {"cir.wasm-export-name" = "entry"} {
+  cir.return
+}
+
+// The linker ignores the export name of a function it cannot see.
+
+// CHECK-LABEL: func.func private @static_export(
+// CHECK-SAME:    ) {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]
+// CHECK-NEXT:    [[BB1]]:
+// CHECK-NEXT:    return
+// CHECK-NEXT:  }
+cir.func internal private @static_export() attributes {"cir.wasm-export-name" = "static entry"} {
+  cir.return
+}
+
+// Import attributes of an earlier declaration do not concern the definition.
+
+// CHECK-LABEL: func.func @defined_after_import_declaration(
+// CHECK-SAME:    ) {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]
+// CHECK-NEXT:    [[BB1]]:
+// CHECK-NEXT:    return
+// CHECK-NEXT:  }
+cir.func @defined_after_import_declaration() attributes {"cir.wasm-import-module" = "host"} {
   cir.return
 }
 

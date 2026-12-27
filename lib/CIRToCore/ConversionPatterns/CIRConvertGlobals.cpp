@@ -48,6 +48,17 @@ static LogicalResult requireLinearMemory(cir::GlobalOp op) {
                                       " of @" + op.getSymName());
 }
 
+/// The linker exports the address of a variable, but only under the name of its
+/// symbol.
+static LogicalResult rejectExportName(cir::GlobalOp op) {
+  auto name = op->getAttrOfType<StringAttr>(
+      cir::CIRDialect::getWasmExportNameAttrName());
+  if (!name)
+    return success();
+  return unsupported(op.getLoc(), "export name \"" + name.getValue() +
+                                      "\" of variable @" + op.getSymName());
+}
+
 namespace {
 
 struct GlobalOpLowering : CIRToCorePattern<cir::GlobalOp> {
@@ -61,7 +72,7 @@ struct GlobalOpLowering : CIRToCorePattern<cir::GlobalOp> {
       return eraseSymbolList(op, rewriter);
     if (!op.getCtorRegion().empty() || !op.getDtorRegion().empty())
       return unsupported(loc, "dynamic initializer of @" + op.getSymName());
-    if (failed(requireLinearMemory(op)))
+    if (failed(requireLinearMemory(op)) || failed(rejectExportName(op)))
       return failure();
     if (op.getLinkage() == cir::GlobalLinkageKind::AvailableExternallyLinkage) {
       createDeclaration(op, SymbolBinding::Global, rewriter);
