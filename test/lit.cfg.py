@@ -235,6 +235,7 @@ if (
 # tests run exactly the pass sequence `wami cc` runs.
 sys.path.insert(0, os.path.join(config.wasm_src_root, "scripts"))
 from wami import pipelines  # noqa: E402
+from wami.cc import WASI_TRIPLE  # noqa: E402
 
 config.substitutions.append(
     (
@@ -250,3 +251,29 @@ config.substitutions.append(
         + "'",
     )
 )
+config.substitutions.append(
+    (
+        "%cir_to_wasmstack_pipeline",
+        "--pass-pipeline='"
+        + pipelines.builtin_module(pipelines.CIR_TO_WASMSTACK)
+        + "'",
+    )
+)
+
+# Tests that start from C: %cir_clang writes ClangIR, and %wasi_clang is the
+# compiler whose objects and calling convention the ClangIR frontend has to match.
+wasi_target_flags = f"--target={WASI_TRIPLE} --sysroot=" + os.path.join(
+    wasi_sdk_path, "share", "wasi-sysroot"
+)
+if "wasi_exec" in config.available_features and os.path.isfile(config.cir_clang):
+    config.available_features.add("cir_clang")
+    config.substitutions.append(
+        ("%cir_clang", f"{config.cir_clang} {wasi_target_flags} -fclangir -emit-cir")
+    )
+    config.substitutions.append(
+        (
+            "%wasi_clang",
+            os.path.join(wasi_sdk_path, "bin", "clang") + f" {wasi_target_flags}",
+        )
+    )
+    config.substitutions.append(("%node", wasi_node))
