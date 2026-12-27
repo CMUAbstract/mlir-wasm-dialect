@@ -365,6 +365,21 @@ groupConsecutiveLocals(FuncOp func) {
   return groups;
 }
 
+/// Fails if engines would reject `func` because of its number of locals. The
+/// limit counts parameters and is the one the WebAssembly JavaScript Interface
+/// specifies; other engines have adopted it.
+static LogicalResult checkNumLocals(FuncOp func) {
+  constexpr size_t maxLocals = 50000;
+  size_t numLocals = func.getFuncType().getNumInputs() +
+                     llvm::range_size(func.getBody().front().getOps<LocalOp>());
+  if (numLocals <= maxLocals)
+    return success();
+  // An error on the operation would print the whole function.
+  return emitError(func.getLoc())
+         << "function '" << func.getSymName() << "' has " << numLocals
+         << " locals, but WebAssembly engines accept at most " << maxLocals;
+}
+
 /// Returns the index of the code section. A null `tracker` selects
 /// non-relocatable encoding.
 static FailureOr<uint32_t> emitCodeSection(SectionSink &sink,
@@ -375,6 +390,8 @@ static FailureOr<uint32_t> emitCodeSection(SectionSink &sink,
   auto funcs = moduleOps<FuncOp>(module);
   section.writeULEB128(llvm::range_size(funcs));
   for (FuncOp func : funcs) {
+    if (failed(checkNumLocals(func)))
+      return failure();
     BinaryWriter funcBody;
     auto localGroups = groupConsecutiveLocals(func);
     funcBody.writeULEB128(localGroups.size());
