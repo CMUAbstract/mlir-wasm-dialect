@@ -141,6 +141,11 @@ build/bin/wasm-opt input.mlir \
 build/bin/wasm-emit out.wasmstack.mlir --mlir-to-wasm -o out.wasm
 ```
 
+Integers narrower than 32 bits are passed zero-extended across function
+boundaries. Clang's WebAssembly C ABI sign-extends `signed char` and `short`, so
+imported or exported functions called from C must use unsigned narrow types, or
+`int`.
+
 ### The `wami` Command
 
 The compile, run and benchmark tooling is a Python package (`scripts/wami`)
