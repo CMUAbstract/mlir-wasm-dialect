@@ -137,6 +137,8 @@ struct LLVMIntrinsicCallOpLowering
     constexpr uint64_t roundToNearest = 1;
 
     StringRef name = op.getIntrinsicName();
+    if (name.starts_with("wasm."))
+      return rewriter.notifyMatchFailure(op, "converted by another pattern");
     if (name == "powi")
       return callPower(op, adaptor, rewriter);
     if (name == "get.rounding")

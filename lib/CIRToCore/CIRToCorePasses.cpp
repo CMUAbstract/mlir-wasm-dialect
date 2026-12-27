@@ -53,6 +53,7 @@ static void populateCIRToCorePatterns(ConversionContext &context,
   populateCIRConvertIntegerBuiltinsPatterns(context, patterns);
   populateCIRConvertFloatBuiltinsPatterns(context, patterns);
   populateCIRConvertBuiltinsPatterns(context, patterns);
+  populateCIRConvertWasmIntrinsicsPatterns(context, patterns);
   populateCIRConvertComplexPatterns(context, patterns);
   populateCIRConvertVectorsPatterns(context, patterns);
 }

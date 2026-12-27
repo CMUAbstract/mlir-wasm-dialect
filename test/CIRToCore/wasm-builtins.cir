@@ -1,0 +1,116 @@
+// RUN: wasm-opt %s --convert-cir-to-core | FileCheck %s
+
+!s32i = !cir.int<s, 32>
+!u32i = !cir.int<u, 32>
+!s64i = !cir.int<s, 64>
+!void = !cir.void
+!v2f = !cir.vector<2 x !cir.float>
+!v2s = !cir.vector<2 x !s32i>
+
+module attributes {dlti.dl_spec = #dlti.dl_spec<!cir.ptr<!cir.void> = #cir.ptr_spec<size = 32, abi = 32, preferred = 32, index = 32>>} {
+
+// CHECK-LABEL: func.func @memory_size(
+// CHECK-SAME:    ) -> i32 {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]
+// CHECK-NEXT:    [[BB1]]:
+// CHECK-NEXT:    [[V0:%[^ ,:)]+]] = arith.constant 0 : i32
+// CHECK-NEXT:    [[V1:%[^ ,:)]+]] = wami.memory_size : i32
+// CHECK-NEXT:    return [[V1]] : i32
+// CHECK-NEXT:  }
+cir.func @memory_size() -> !u32i {
+  %0 = cir.const #cir.int<0> : !s32i
+  %1 = cir.call_llvm_intrinsic "wasm.memory.size" %0 : (!s32i) -> !u32i
+  cir.return %1 : !u32i
+}
+
+// CHECK-LABEL: func.func @memory_grow(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: i32) -> i32 {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[ARG0]] : i32)
+// CHECK-NEXT:    [[BB1]]([[V0:%[^ ,:)]+]]: i32):
+// CHECK-NEXT:    [[V1:%[^ ,:)]+]] = arith.constant 0 : i32
+// CHECK-NEXT:    [[V2:%[^ ,:)]+]] = wami.memory_grow [[V0]] : i32
+// CHECK-NEXT:    return [[V2]] : i32
+// CHECK-NEXT:  }
+cir.func @memory_grow(%n: !u32i) -> !u32i {
+  %0 = cir.const #cir.int<0> : !s32i
+  %1 = cir.call_llvm_intrinsic "wasm.memory.grow" %0, %n : (!s32i, !u32i) -> !u32i
+  cir.return %1 : !u32i
+}
+
+// CHECK-LABEL: func.func @bulk_memory(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: i32, [[ARG1:%[^ ,:)]+]]: i32, [[ARG2:%[^ ,:)]+]]: i32, [[ARG3:%[^ ,:)]+]]: i32) {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[ARG0]], [[ARG1]], [[ARG2]], [[ARG3]] : i32, i32, i32, i32)
+// CHECK-NEXT:    [[BB1]]([[V0:%[^ ,:)]+]]: i32, [[V1:%[^ ,:)]+]]: i32, [[V2:%[^ ,:)]+]]: i32, [[V3:%[^ ,:)]+]]: i32):
+// CHECK-NEXT:    [[V4:%[^ ,:)]+]] = arith.constant 0 : i32
+// CHECK-NEXT:    wami.memory_copy [[V0]], [[V1]], [[V3]]
+// CHECK-NEXT:    wami.memory_fill [[V0]], [[V2]], [[V3]]
+// CHECK-NEXT:    return
+// CHECK-NEXT:  }
+cir.func @bulk_memory(%d: !cir.ptr<!void>, %s: !cir.ptr<!void>, %c: !s32i, %n: !u32i) {
+  %0 = cir.const #cir.int<0> : !s32i
+  %1 = cir.call_llvm_intrinsic "wasm.memory.copy" %0, %0, %d, %s, %n : (!s32i, !s32i, !cir.ptr<!void>, !cir.ptr<!void>, !u32i) -> !void
+  %2 = cir.call_llvm_intrinsic "wasm.memory.fill" %0, %d, %c, %n : (!s32i, !cir.ptr<!void>, !s32i, !u32i) -> !void
+  cir.return
+}
+
+// The result is signed even if the conversion is not.
+
+// CHECK-LABEL: func.func @trapping_truncation(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: f32, [[ARG1:%[^ ,:)]+]]: f64) -> i64 {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[ARG0]], [[ARG1]] : f32, f64)
+// CHECK-NEXT:    [[BB1]]([[V0:%[^ ,:)]+]]: f32, [[V1:%[^ ,:)]+]]: f64):
+// CHECK-NEXT:    [[V2:%[^ ,:)]+]] = wasmssa.trunc_si [[V0]] : f32 to i32
+// CHECK-NEXT:    [[V3:%[^ ,:)]+]] = wasmssa.trunc_ui [[V1]] : f64 to i64
+// CHECK-NEXT:    return [[V3]] : i64
+// CHECK-NEXT:  }
+cir.func @trapping_truncation(%f: !cir.float, %d: !cir.double) -> !s64i {
+  %0 = cir.call_llvm_intrinsic "wasm.trunc.signed" %f : (!cir.float) -> !s32i
+  %1 = cir.call_llvm_intrinsic "wasm.trunc.unsigned" %d : (!cir.double) -> !s64i
+  cir.return %1 : !s64i
+}
+
+// CHECK-LABEL: func.func @saturating_truncation(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: f32, [[ARG1:%[^ ,:)]+]]: f64) -> i32 {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[ARG0]], [[ARG1]] : f32, f64)
+// CHECK-NEXT:    [[BB1]]([[V0:%[^ ,:)]+]]: f32, [[V1:%[^ ,:)]+]]: f64):
+// CHECK-NEXT:    [[V2:%[^ ,:)]+]] = wami.trunc_s [[V0]] : f32 to i64
+// CHECK-NEXT:    [[V3:%[^ ,:)]+]] = wami.trunc_u [[V1]] : f64 to i32
+// CHECK-NEXT:    return [[V3]] : i32
+// CHECK-NEXT:  }
+cir.func @saturating_truncation(%f: !cir.float, %d: !cir.double) -> !s32i {
+  %0 = cir.call_llvm_intrinsic "fptosi.sat" %f : (!cir.float) -> !s64i
+  %1 = cir.call_llvm_intrinsic "fptoui.sat" %d : (!cir.double) -> !s32i
+  cir.return %1 : !s32i
+}
+
+// CHECK-LABEL: func.func @pseudo_minimum_and_maximum(
+// CHECK-SAME:    [[ARG0:%[^ ,:)]+]]: f32, [[ARG1:%[^ ,:)]+]]: f32) -> f32 {
+// CHECK-NEXT:    cf.br [[BB1:\^bb[0-9]+]]([[ARG0]], [[ARG1]] : f32, f32)
+// CHECK-NEXT:    [[BB1]]([[V0:%[^ ,:)]+]]: f32, [[V1:%[^ ,:)]+]]: f32):
+// CHECK-NEXT:    [[V2:%[^ ,:)]+]] = arith.cmpf olt, [[V1]], [[V0]] : f32
+// CHECK-NEXT:    [[V3:%[^ ,:)]+]] = arith.select [[V2]], [[V1]], [[V0]] : f32
+// CHECK-NEXT:    [[V4:%[^ ,:)]+]] = arith.cmpf ogt, [[V1]], [[V0]] : f32
+// CHECK-NEXT:    [[V5:%[^ ,:)]+]] = arith.select [[V4]], [[V1]], [[V0]] : f32
+// CHECK-NEXT:    return [[V5]] : f32
+// CHECK-NEXT:  }
+cir.func @pseudo_minimum_and_maximum(%a: !cir.float, %b: !cir.float) -> !cir.float {
+  %0 = cir.call_llvm_intrinsic "wasm.pmin" %a, %b : (!cir.float, !cir.float) -> !cir.float
+  %1 = cir.call_llvm_intrinsic "wasm.pmax" %a, %b : (!cir.float, !cir.float) -> !cir.float
+  cir.return %1 : !cir.float
+}
+
+// CHECK-LABEL: func.func @lanes(
+// CHECK:         wami.trunc_s
+// CHECK:         wami.trunc_s
+// CHECK:         arith.cmpf olt
+// CHECK:         arith.cmpf olt
+cir.func @lanes(%p: !cir.ptr<!v2f>, %q: !cir.ptr<!v2s>) {
+  %0 = cir.load %p : !cir.ptr<!v2f>, !v2f
+  %1 = cir.call_llvm_intrinsic "fptosi.sat" %0 : (!v2f) -> !v2s
+  cir.store %1, %q : !v2s, !cir.ptr<!v2s>
+  %2 = cir.call_llvm_intrinsic "wasm.pmin" %0, %0 : (!v2f, !v2f) -> !v2f
+  cir.store %2, %p : !v2f, !cir.ptr<!v2f>
+  cir.return
+}
+
+}
