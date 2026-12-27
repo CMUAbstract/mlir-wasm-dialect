@@ -21,16 +21,6 @@ wasmstack.module {
     wasmstack.return
   }
 
-  // CHECK-LABEL: wasmstack.func @resume_throw_ok
-  // CHECK: wasmstack.resume_throw @c (@yield -> switch)
-  wasmstack.func @resume_throw_ok : () -> () {
-    wasmstack.i32.const 9
-    wasmstack.ref.func @worker
-    wasmstack.cont.new @c
-    wasmstack.resume_throw @c (@yield -> switch)
-    wasmstack.return
-  }
-
   // CHECK-LABEL: wasmstack.func @barrier_ok
   // CHECK: wasmstack.barrier : (i32) -> i32
   wasmstack.func @barrier_ok : (i32) -> i32 {

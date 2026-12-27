@@ -609,14 +609,6 @@ OpcodeEmitter::tryEmitStackSwitchingOp(Operation *op) {
       return failure();
     return emitHandlerTable(op, resumeOp.getHandlers());
   }
-  if (auto resumeThrowOp = dyn_cast<ResumeThrowOp>(op)) {
-    // Current wasmstack.resume_throw IR shape has handler table but no explicit
-    // throw-tag immediate; emit the handler-only form.
-    writer.writeByte(wc::Opcode::ResumeThrowRef);
-    if (failed(emitContTypeIndex(op, resumeThrowOp.getContTypeAttr())))
-      return failure();
-    return emitHandlerTable(op, resumeThrowOp.getHandlers());
-  }
   if (auto switchOp = dyn_cast<SwitchOp>(op)) {
     writer.writeByte(wc::Opcode::Switch);
     if (failed(emitContTypeIndex(op, switchOp.getContTypeAttr())))

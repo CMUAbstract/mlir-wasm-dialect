@@ -172,31 +172,3 @@ wasmstack.module @spec_scheduler2_switch {
     wasmstack.return
   }
 }
-
-// CHECK-LABEL: wasmstack.module @spec_scheduler2_throw
-wasmstack.module @spec_scheduler2_throw {
-  wasmstack.type.func @task_ft = (i32) -> ()
-  wasmstack.type.cont @task_ct = cont @task_ft
-  wasmstack.tag @yield : () -> ()
-  wasmstack.import_func "puti" from "wizeng" as @print_i32 : (i32) -> ()
-
-  wasmstack.func @task : (i32) -> () {
-    wasmstack.local.get 0 : i32
-    wasmstack.call @print_i32 : (i32) -> ()
-    wasmstack.return
-  }
-
-  // From: examples/scheduler2-throw.wast
-  // CHECK: wasmstack.resume_throw @task_ct (@yield -> switch)
-  wasmstack.func @cancel_one : () -> () {
-    wasmstack.i32.const 0
-    wasmstack.ref.func @task
-    wasmstack.cont.new @task_ct
-    wasmstack.i32.const 1501
-    wasmstack.call @print_i32 : (i32) -> ()
-    wasmstack.resume_throw @task_ct (@yield -> switch)
-    wasmstack.i32.const 1502
-    wasmstack.call @print_i32 : (i32) -> ()
-    wasmstack.return
-  }
-}

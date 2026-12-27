@@ -105,29 +105,7 @@ def WasmStack_ContBindOp : WasmStack_Op<"cont.bind"> {
   let assemblyFormat = "$src_cont_type `->` $dst_cont_type attr-dict";
 }
 
-class WasmStack_ResumeLikeOp<string mnemonic> : WasmStack_Op<mnemonic> {
-  let arguments = (ins
-    FlatSymbolRefAttr:$cont_type,
-    ArrayAttr:$handlers
-  );
-
-  let hasCustomAssemblyFormat = 1;
-  let hasVerifier = 1;
-  let extraClassDefinition = [{
-    ::mlir::ParseResult $cppClass::parse(::mlir::OpAsmParser &parser,
-                                         ::mlir::OperationState &result) {
-      return parseResumeLike(parser, result);
-    }
-    void $cppClass::print(::mlir::OpAsmPrinter &p) {
-      printResumeLike(p, *this, getContTypeAttr(), getHandlers());
-    }
-    ::llvm::LogicalResult $cppClass::verify() {
-      return verifyResumeHandlers(*this, getHandlers());
-    }
-  }];
-}
-
-def WasmStack_ResumeOp : WasmStack_ResumeLikeOp<"resume"> {
+def WasmStack_ResumeOp : WasmStack_Op<"resume"> {
   let summary = "Resume a continuation";
   let description = [{
     Resumes a continuation with the given arguments. Handlers specify how
@@ -137,14 +115,14 @@ def WasmStack_ResumeOp : WasmStack_ResumeLikeOp<"resume"> {
     attributes. For assembly syntax these print as `@tag -> @label` and
     `@tag -> switch`.
   }];
-}
 
-def WasmStack_ResumeThrowOp : WasmStack_ResumeLikeOp<"resume_throw"> {
-  let summary = "Resume a continuation and throw on suspension";
-  let description = [{
-    Like `resume`, but handles suspension as an exceptional transfer. The
-    operation does not produce normal continuation results.
-  }];
+  let arguments = (ins
+    FlatSymbolRefAttr:$cont_type,
+    ArrayAttr:$handlers
+  );
+
+  let hasCustomAssemblyFormat = 1;
+  let hasVerifier = 1;
 }
 
 def WasmStack_SuspendOp : WasmStack_Op<"suspend"> {
@@ -185,8 +163,6 @@ def WasmStack_SwitchOp : WasmStack_Op<"switch"> {
     target receives the current continuation as its last argument; the values
     the current continuation is resumed with are pushed onto the stack.
     More efficient than suspend+resume for symmetric coroutines.
-    This operation is kept for compatibility; prefer resume_throw + barrier
-    in new IR.
   }];
 
   let arguments = (ins

@@ -81,8 +81,7 @@ private:
   LogicalResult verifyReturn();
   LogicalResult verifyContNew(ContNewOp op);
   LogicalResult verifyContBind(ContBindOp op);
-  LogicalResult verifyResumeLike(Operation *op, FlatSymbolRefAttr contType,
-                                 ArrayAttr handlers);
+  LogicalResult verifyResume(ResumeOp op);
   LogicalResult verifyLabelHandler(Operation *op, FlatSymbolRefAttr label,
                                    FunctionType tagSig, FunctionType contSig);
   LogicalResult verifySuspend(SuspendOp op);
@@ -251,10 +250,7 @@ LogicalResult StackVerifier::verifyStackOp(Operation *op) {
       })
       .Case([&](ContNewOp contNew) { return verifyContNew(contNew); })
       .Case([&](ContBindOp contBind) { return verifyContBind(contBind); })
-      .Case<ResumeOp, ResumeThrowOp>([&](auto resume) {
-        return verifyResumeLike(resume, resume.getContTypeAttr(),
-                                resume.getHandlers());
-      })
+      .Case([&](ResumeOp resume) { return verifyResume(resume); })
       .Case([&](SuspendOp suspend) { return verifySuspend(suspend); })
       .Case([&](SwitchOp switchOp) { return verifySwitch(switchOp); })
       .Case([&](StackEffectOpInterface fixedEffect) {
@@ -436,12 +432,9 @@ LogicalResult StackVerifier::verifyContBind(ContBindOp op) {
   return success();
 }
 
-/// Verifies resume and resume_throw; only resume pushes the continuation's
-/// results.
-LogicalResult StackVerifier::verifyResumeLike(Operation *op,
-                                              FlatSymbolRefAttr contType,
-                                              ArrayAttr handlers) {
-  StringRef name = op->getName().stripDialect();
+LogicalResult StackVerifier::verifyResume(ResumeOp op) {
+  FlatSymbolRefAttr contType = op.getContTypeAttr();
+  StringRef name = "resume";
   FailureOr<FunctionType> contSig = resolveContSig(op, contType, name);
   if (failed(contSig))
     return failure();
@@ -451,7 +444,7 @@ LogicalResult StackVerifier::verifyResumeLike(Operation *op,
   if (failed(popValues(expected)))
     return failure();
 
-  for (Attribute handler : handlers) {
+  for (Attribute handler : op.getHandlers()) {
     auto onLabel = dyn_cast<OnLabelHandlerAttr>(handler);
     FlatSymbolRefAttr tag = onLabel
                                 ? onLabel.getTag()
@@ -472,8 +465,7 @@ LogicalResult StackVerifier::verifyResumeLike(Operation *op,
       return failure();
   }
 
-  if (isa<ResumeOp>(op))
-    llvm::append_range(valueStack, contSig->getResults());
+  llvm::append_range(valueStack, contSig->getResults());
   return success();
 }
 
