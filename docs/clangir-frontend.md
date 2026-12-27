@@ -188,8 +188,18 @@ wasi-sdk's clang.
 
 ## Run the GCC Torture Tests
 
-`wami torture` compiles and runs GCC's `gcc.c-torture/execute` suite. A run of
-the LLVM frontend serves as the baseline of the ClangIR run:
+`wami torture` compiles and runs GCC's `gcc.c-torture/execute` suite. A sparse
+checkout of GCC has to include `gcc/testsuite/gcc.dg` too: `pr105777`,
+`pr109938`, `pr109986`, `pr30314` and `pr98304-2` include files from it.
+
+```sh
+git clone --filter=blob:none --no-checkout https://github.com/gcc-mirror/gcc
+git -C gcc sparse-checkout set \
+  gcc/testsuite/gcc.c-torture/execute gcc/testsuite/gcc.dg
+git -C gcc checkout cf12239e7a30b8818cc1a067ac26d6396f8b20df
+```
+
+A run of the LLVM frontend serves as the baseline of the ClangIR run:
 
 ```sh
 SUITE=/path/to/gcc/gcc/testsuite/gcc.c-torture/execute
@@ -201,7 +211,9 @@ uv run wami torture "$SUITE" --frontend=cir -j4 \
 Each run writes `results/torture/<frontend>.json` and
 `results/torture/<frontend>.summary.txt`, which groups the failures by stage and
 diagnostic. With `--baseline`, the command lists the tests that pass in the
-baseline but not in this run, and exits with 1 if there are any. Useful options:
+baseline but not in this run, and exits with 1 if there are any. It refuses a
+baseline made with other `--cflags`, `--libraries` or, if both suites are git
+checkouts, another commit of the suite. Useful options:
 
 - `--filter '2000*'`: run only the tests whose names match. Repeatable.
 - `--only-from <report>`: rerun only the tests that failed in an earlier report.
@@ -210,12 +222,36 @@ baseline but not in this run, and exits with 1 if there are any. Useful options:
 ### Results
 
 At `-O0`, with GCC commit `cf12239e7a30` (1840 tests) and wasi-sdk 25,
-wasi-sdk's clang passes 1717 tests. The ClangIR frontend passes all of these and
-8 more, 1725 in total. The remaining tests use features that Clang or
-WebAssembly lacks, or trap in the output of both compilers.
+wasi-sdk's clang passes 1720 tests. Without the files from `gcc.dg` it passes
+1717; in that setup, the ClangIR frontend passes the same tests and 8 more, 1725
+in total. CI runs the comparison with `gcc.dg`.
+
+Clang rejects 97 of the tests in the baseline. About a quarter of these, 25,
+use `__builtin_setjmp`, `__builtin_longjmp` or `__builtin_return_address`, which
+Clang supports on other targets but not on WebAssembly. Most of the others
+use GCC extensions that Clang does not implement, such as nested functions,
+variable-length arrays in structures and some builtins. Of the remaining tests,
+6 do not link, 16 fail at run time and one is for x86 only.
 
 ## Limitations
 
+- Only C is supported. `wami cc` does not link a C++ standard library, and
+  `convert-cir-to-core` rejects variables with dynamic initializers.
+- There is no debug information: `-g` has no effect on the object, because
+  `wasm-emit` writes no DWARF sections.
+- No SIMD or threads instructions are generated, whatever `-m` flags are given.
+  The `target_features` section of an object always lists `bulk-memory`,
+  `mutable-globals`, `nontrapping-fptoint` and `sign-ext`, and
+  `exception-handling` if the object catches exceptions.
+- `_Thread_local` variables become ordinary globals. Like the lowering of
+  atomics below, this is only valid in a single-threaded module. wasi-sdk's
+  clang does the same unless threads are enabled.
+- Half-precision numbers are not supported: Clang rejects `_Float16` for this
+  target, and `convert-cir-to-core` rejects `__fp16`, which Clang accepts.
+- A direct call whose arguments or result cannot be adapted to the signature of
+  the callee, which C allows for functions without a prototype, compiles to a
+  trap without a diagnostic. Missing arguments are zero, and surplus ones are
+  dropped.
 - Only `-O0` is exercised. Other flags are passed to Clang, but neither the
   torture runs nor the lit tests cover them.
 - `setjmp` and `longjmp` need wasi-libc's `libsetjmp`: pass `-l setjmp` and
