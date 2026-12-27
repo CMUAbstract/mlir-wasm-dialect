@@ -266,3 +266,27 @@ func.func @remsi_of_wrapping_sum(%a_i32: i32, %b_i32: i32) -> index {
   %r = arith.remsi %sum, %c7 : index
   return %r : index
 }
+
+//===----------------------------------------------------------------------===//
+// The unsigned remainder of a negative index depends on the index width: -5 is
+// 2^32 - 5 in WebAssembly, whose remainder by 7 is 6, but upstream range
+// inference computes 4 from 2^64 - 5.
+//===----------------------------------------------------------------------===//
+
+// CHECK-LABEL: func.func @remui_of_negative_index_has_unknown_range
+// CHECK:         %[[REMUI:.*]] = arith.remui
+// CHECK:         arith.remsi %[[REMUI]]
+func.func @remui_of_negative_index_has_unknown_range() {
+  %lb = arith.constant -5 : index
+  %ub = arith.constant -3 : index
+  %c1 = arith.constant 1 : index
+  %c6 = arith.constant 6 : index
+  %c7 = arith.constant 7 : index
+  scf.for %i = %lb to %ub step %c1 {
+    %wrapped = arith.remui %i, %c7 : index
+    %rem = arith.remsi %wrapped, %c6 : index
+    %rem_i32 = arith.index_cast %rem : index to i32
+    func.call @use_i32(%rem_i32) : (i32) -> ()
+  }
+  return
+}
