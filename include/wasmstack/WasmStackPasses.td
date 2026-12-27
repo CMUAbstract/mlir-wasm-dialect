@@ -47,6 +47,33 @@ def ConvertToWasmStack : Pass<"convert-to-wasmstack", "::mlir::ModuleOp"> {
   ];
 }
 
+def FoldWasmStackLocals : Pass<"fold-wasmstack-locals", "::mlir::ModuleOp"> {
+  let summary = "Remove redundant locals from stackified functions";
+  let description = [{
+    Shortens the local traffic convert-to-wasmstack leaves behind. The pass
+    works on the instruction sequence, where the final position of every value
+    is known:
+
+    1. A local that only ever holds one constant is replaced by that constant
+       at each read.
+    2. `local.set` followed by `local.get` of the same local becomes
+       `local.tee`.
+    3. A `local.tee` whose local is never read is erased.
+    4. Locals without accesses are erased and the others renumbered.
+
+    ```mlir
+    wasmstack.i32.const 16
+    wasmstack.local.set 0 : i32
+    wasmstack.local.get 0 : i32
+    wasmstack.sub : i32
+    // becomes
+    wasmstack.i32.const 16
+    wasmstack.sub : i32
+    ```
+  }];
+  let dependentDialects = ["wasmstack::WasmStackDialect"];
+}
+
 def VerifyWasmStack : Pass<"verify-wasmstack", "::mlir::ModuleOp"> {
   let summary = "Verify WasmStack dialect operations have valid stack semantics";
   let description = [{
