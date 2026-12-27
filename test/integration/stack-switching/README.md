@@ -45,7 +45,7 @@ with `wizeng.x86-64-darwin`. The runner auto-detects Java from:
 ```bash
 RUN_WIZARD_STACK_SWITCHING=1 \
 WIZARD_ENGINE_DIR=/path/to/wizard-engine \
-llvm-lit build/test/integration/stack-switching
+llvm-lit build/test/integration/stack-switching build/test/integration/coro
 ```
 
 Notes:
@@ -105,11 +105,11 @@ Reference test:
 - `test/integration/stack-switching/spec-example-corpus-runtime.mlir`
 - `test/integration/stack-switching/wami-stack-switching-runtime.mlir` (result-oriented)
 - `test/integration/stack-switching/wami-stack-switching-trace.mlir` (trace-oriented)
-- `test/integration/stack-switching/coro-oneshot-runtime.mlir` (coro core one-shot coroutine, dual lowering)
-- `test/integration/stack-switching/coro-generator-loop-runtime.mlir` (coro looped generator with repeated yield/resume, WAMI runtime path)
-- `test/integration/stack-switching/coro-oneshot-trace-runtime.mlir` (coro core one-shot coroutine with print_i32 trace)
-- `test/integration/stack-switching/coro-scheduler-runtime.mlir` (cooperative multi-step scheduler loop with is_done checks, WAMI runtime path)
-- `test/integration/stack-switching/coro-interruptible-search-runtime.mlir` (coro core interruptible-search, dual lowering)
+- `test/integration/coro/coro-oneshot-runtime.mlir` (coro core one-shot coroutine, dual lowering)
+- `test/integration/coro/coro-generator-loop-runtime.mlir` (coro looped generator with repeated yield/resume, WAMI runtime path)
+- `test/integration/coro/coro-oneshot-trace-runtime.mlir` (coro core one-shot coroutine with print_i32 trace)
+- `test/integration/coro/coro-scheduler-runtime.mlir` (cooperative multi-step scheduler loop with is_done checks, WAMI runtime path)
+- `test/integration/coro/coro-interruptible-search-runtime.mlir` (coro core interruptible-search, dual lowering)
 
 ## Viewing Trace Output
 
