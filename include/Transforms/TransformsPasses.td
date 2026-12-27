@@ -365,4 +365,32 @@ def EraseUnreachableBlocks : Pass<"erase-unreachable-blocks"> {
   }];
 }
 
+def FlattenEarlyReturns : Pass<"flatten-early-returns", "func::FuncOp"> {
+  let summary = "Keep the code behind early returns from being nested";
+  let description = [{
+    lift-cf-to-scf gives a function a single exit, for which it nests the code
+    behind each early return in one more scf.if. The nesting depth, and with it
+    the compile time per operation, grows with the number of early returns.
+
+    This pass replaces func.return at the end of an early return by wami.return,
+    which exits from any depth, and a branch to the code behind the early
+    return. The lift then builds
+      scf.if %c { ... wami.return %x : i32 }
+      rest
+    An early return of a single block is put into this form directly.
+
+    A return stays as it is if it ends every path of the function, if the other
+    side of the branch returns right away too, or if it is the only way out of a
+    loop.
+
+    Run before lift-cf-to-scf.
+  }];
+  let dependentDialects = [
+    "arith::ArithDialect",
+    "cf::ControlFlowDialect",
+    "scf::SCFDialect",
+    "wami::WAMIDialect"
+  ];
+}
+
 #endif // TRANSFORMS_PASSES

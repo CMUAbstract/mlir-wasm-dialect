@@ -78,10 +78,14 @@ def test_cir_allocas_are_hoisted_before_gotos_can_jump_past_them():
     assert passes.index("cir-hoist-allocas") < passes.index("cir-flatten-cfg")
 
 
-def test_unreachable_blocks_are_erased_right_before_the_lift():
+def test_only_flattening_separates_erasing_unreachable_blocks_from_the_lift():
     passes = pipelines.CIR_TO_WASMSTACK
 
-    assert passes[passes.index("lift-cf-to-scf") - 1] == "erase-unreachable-blocks"
+    lift = passes.index("lift-cf-to-scf")
+    assert passes[lift - 2 : lift] == (
+        "erase-unreachable-blocks",
+        "func.func(flatten-early-returns)",
+    )
 
 
 def test_blocks_survive_until_the_conversion_has_lowered_label_addresses():
@@ -147,7 +151,8 @@ def test_core_contract_pipeline_is_the_backend_half_of_the_cir_pipeline():
     assert pipelines.CIR_TO_WASMSTACK == (*pipelines.CIR_TO_CORE, *backend)
     assert pipelines.builtin_module(backend) == (
         "builtin.module(lower-setjmp, "
-        "erase-unreachable-blocks, lift-cf-to-scf, canonicalize, "
+        "erase-unreachable-blocks, func.func(flatten-early-returns), "
+        "lift-cf-to-scf, canonicalize, "
         "ub-poison-to-zero, expand-f128, expand-wide-ints, legalize-int-widths, "
         "scf-index-switch-to-if, func.func(wami-lower-frame), wami-lower-libm-math, "
         "wami-convert-scf, wami-convert-arith, wami-convert-math, "
@@ -170,7 +175,8 @@ def test_cir_pipeline_is_the_documented_pass_sequence():
         "cir-hoist-allocas, cir-flatten-cfg, cir-goto-solver, "
         "cir-fold-empty-branches, convert-cir-to-core, "
         "lower-setjmp, "
-        "erase-unreachable-blocks, lift-cf-to-scf, canonicalize, "
+        "erase-unreachable-blocks, func.func(flatten-early-returns), "
+        "lift-cf-to-scf, canonicalize, "
         "ub-poison-to-zero, expand-f128, expand-wide-ints, legalize-int-widths, "
         "scf-index-switch-to-if, func.func(wami-lower-frame), wami-lower-libm-math, "
         "wami-convert-scf, wami-convert-arith, wami-convert-math, "

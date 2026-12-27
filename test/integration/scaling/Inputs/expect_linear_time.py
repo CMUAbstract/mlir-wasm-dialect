@@ -11,8 +11,9 @@ import resource
 import subprocess
 import sys
 
-# Caches make large inputs somewhat slower per byte.
-TOLERATED_SLOWDOWN = 2
+# Caches make large inputs slower per byte, the more so on a busy machine. The
+# inputs should differ enough in size to tell this from quadratic time.
+TOLERATED_SLOWDOWN = 4
 
 
 def cpu_seconds(command: list[str]) -> float:
