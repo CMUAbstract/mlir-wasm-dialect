@@ -40,32 +40,34 @@ Structured control flow:
 6. `lower-setjmp`: lowers `setjmp` and `longjmp` to WebAssembly exceptions and
    calls to wasi-libc's `libsetjmp`.
 7. `erase-unreachable-blocks`: `lift-cf-to-scf` rejects unreachable blocks.
-8. `lift-cf-to-scf`: lifts the control-flow graph to `scf`.
-9. `canonicalize`: removes most of the values the lift introduces.
+8. `flatten-early-returns`: returns from inside the nested code, so that
+   `lift-cf-to-scf` does not nest everything behind an early return.
+9. `lift-cf-to-scf`: lifts the control-flow graph to `scf`.
+10. `canonicalize`: removes most of the values the lift introduces.
 
 Legalization to what WebAssembly supports (`lib/Transforms`, `lib/WAMI`):
 
-10. `ub-poison-to-zero`: replaces poison by zero.
-11. `expand-f128`: expands `long double` to two `i64` and soft-float calls.
-12. `expand-wide-ints`: expands integers of 65 to 128 bits to two `i64`.
-13. `legalize-int-widths`: rewrites the remaining integers of unusual widths to
+11. `ub-poison-to-zero`: replaces poison by zero.
+12. `expand-f128`: expands `long double` to two `i64` and soft-float calls.
+13. `expand-wide-ints`: expands integers of 65 to 128 bits to two `i64`.
+14. `legalize-int-widths`: rewrites the remaining integers of unusual widths to
     `i32` or `i64`.
-14. `scf-index-switch-to-if`: lowers `scf.index_switch` to nested `scf.if`,
+15. `scf-index-switch-to-if`: lowers `scf.index_switch` to nested `scf.if`,
     as a binary search if it has many cases.
-15. `wami-lower-frame`: lowers stack allocations to stack pointer arithmetic.
-16. `wami-lower-libm-math`: replaces math operations that have no WebAssembly
+16. `wami-lower-frame`: lowers stack allocations to stack pointer arithmetic.
+17. `wami-lower-libm-math`: replaces math operations that have no WebAssembly
     instruction by calls to the C library.
 
 WAMI backend:
 
-17. `wami-convert-scf`, `wami-convert-arith`, `wami-convert-math`,
+18. `wami-convert-scf`, `wami-convert-arith`, `wami-convert-math`,
     `wami-convert-func`: convert each dialect to WasmSSA and `wami`.
-18. `reconcile-unrealized-casts`: removes the casts the conversions leave.
-19. `convert-to-wasmstack`: stackifies WasmSSA into the `wasmstack` dialect.
-20. `verify-wasmstack`: checks stack balance and types.
-21. `fold-wasmstack-locals`: removes locals that hold one constant or a value
+19. `reconcile-unrealized-casts`: removes the casts the conversions leave.
+20. `convert-to-wasmstack`: stackifies WasmSSA into the `wasmstack` dialect.
+21. `verify-wasmstack`: checks stack balance and types.
+22. `fold-wasmstack-locals`: removes locals that hold one constant or a value
     that is read right away.
-22. `share-wasmstack-locals`, followed by a second `verify-wasmstack`: gives
+23. `share-wasmstack-locals`, followed by a second `verify-wasmstack`: gives
     locals that are never live together the same index.
 
 ## Source Layout
@@ -78,7 +80,7 @@ WAMI backend:
 | `lib/CIRToCore/ConversionPatterns` | One file of patterns per group of operations; `Builtins` holds atomics, builtins and inline assembly |
 | `lib/CIRToCore/ConversionSupport` | Helpers the patterns share: memory accesses, vector lanes, library calls, values passed to functions |
 | `lib/CIRToCore/Finalization` | Constructors, destructors and the entry point wasi-libc expects |
-| `lib/Transforms/ControlFlow` | `erase-unreachable-blocks`, `lower-setjmp`, `scf-index-switch-to-if` |
+| `lib/Transforms/ControlFlow` | `erase-unreachable-blocks`, `flatten-early-returns`, `lower-setjmp`, `scf-index-switch-to-if` |
 | `lib/Transforms/TypeLegalization` | `ub-poison-to-zero`, `expand-f128`, `expand-wide-ints`, `legalize-int-widths` |
 | `lib/WAMI` | `wami-lower-frame`, `wami-lower-libm-math` and the conversion of the linear-memory operations |
 | `lib/wasmstack`, `lib/Target/WasmStack` | Linking operations of the `wasmstack` dialect and the relocatable object writer |
@@ -247,7 +249,8 @@ WebAssembly lacks, or trap in the output of both compilers.
   errors.
 - `__attribute__((section))` is ignored on functions, as in LLVM, and rejected
   on variables for `.init_array` and `.fini_array`.
-- Long sequences of `if (...) return` nest as deeply as they are long, which
-  makes compile time quadratic: 4000 of them take about 40 seconds.
+- A sequence of forward jumps to one label (`if (...) goto out;`, `continue`)
+  nests as deeply as it is long, which makes compile time quadratic: 4000 of
+  them in one function take about a minute. Early returns do not nest.
 - Other unsupported constructs stop `convert-cir-to-core` with an error that
   names them.

@@ -11,6 +11,7 @@ add_mlir_library(
   StrengthReduce.cpp
   StrengthReduceAccumulatorOffsets.cpp
   ControlFlow/EraseUnreachableBlocks.cpp
+  ControlFlow/FlattenEarlyReturns.cpp
   ControlFlow/LowerSetjmp.cpp
   ControlFlow/ScfIndexSwitchToIf.cpp
   TypeLegalization/ExpandF128.cpp
