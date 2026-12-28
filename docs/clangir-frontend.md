@@ -223,16 +223,51 @@ checkouts, another commit of the suite. Useful options:
 
 ### Results
 
-At `-O0`, with GCC commit `cf12239e7a30` (1840 tests) and wasi-sdk 25,
-wasi-sdk's clang passes 1720 tests. The ClangIR frontend passes the same tests
-and 8 more, 1728 in total.
+The numbers are for GCC commit `cf12239e7a30` (1840 tests) and wasi-sdk 25.
+"Baseline" is wasi-sdk's clang.
 
-Clang rejects 97 of the tests in the baseline. About a quarter of these, 25,
-use `__builtin_setjmp`, `__builtin_longjmp` or `__builtin_return_address`, which
-Clang supports on other targets but not on WebAssembly. Most of the others
-use GCC extensions that Clang does not implement, such as nested functions,
-variable-length arrays in structures and some builtins. Of the remaining tests,
-6 do not link, 16 fail at run time and one is for x86 only.
+| Flags | Baseline | ClangIR | Passed by ClangIR only | Regressions |
+|---|---|---|---|---|
+| `-O0` (default) | 1720 | 1728 | 8 | 0 |
+| `-O2` | 1706 | 1692 | 12 | 26 |
+| `-O2 -U__OPTIMIZE__` | 1718 | 1728 | 13 | 3 |
+
+At `-O0`, Clang rejects 97 of the tests in the baseline. About a quarter of
+these, 25, use `__builtin_setjmp`, `__builtin_longjmp` or
+`__builtin_return_address`, which Clang supports on other targets but not on
+WebAssembly. Most of the others use GCC extensions that Clang does not
+implement, such as nested functions, variable-length arrays in structures and
+some builtins. Of the remaining tests, 6 do not link, 16 fail at run time and
+one is for x86 only.
+
+For `-O2`, pass the default flags of `--cflags` along, and give the reports
+other names:
+
+```sh
+O2="-O2 -D_WASI_EMULATED_MMAN -mllvm -wasm-enable-sjlj"
+uv run wami torture "$SUITE" --frontend=llvm -j4 --cflags "$O2" \
+  --report results/torture/llvm-O2.json
+uv run wami torture "$SUITE" --frontend=cir -j4 --cflags "$O2" \
+  --report results/torture/cir-O2.json --baseline results/torture/llvm-O2.json
+```
+
+None of the regressions at `-O2` is a miscompilation:
+
+- 25 tests check that the compiler performs an optimization, which this frontend
+  does not do. Most compile these checks only if `__OPTIMIZE__` is defined, and
+  call an undefined function or `abort` if a comparison was not folded, a call
+  of the C library not replaced or a function not inlined. Without the macro, 24
+  of them pass. `ieee/fp-cmp-7` checks unconditionally and fails at `-O0` too,
+  in both frontends.
+- `eeprof-1` uses `-finstrument-functions`, which is an error (see below). At
+  `-O2`, LLVM drops the return address, because the hooks of this test ignore
+  it.
+
+`-U__OPTIMIZE__` therefore tests the code of `-O2` better. The tests that pass
+are then those that pass at `-O0`. The third regression in that row is
+`builtins/strstr-asm`, which passes in the baseline only because LLVM folds the
+calls of `strstr`; it fails at `-O0` in both frontends. The results at `-O3` are
+the same as in that row.
 
 ## Limitations
 
@@ -253,8 +288,10 @@ variable-length arrays in structures and some builtins. Of the remaining tests,
   the callee, which C allows for functions without a prototype, compiles to a
   trap without a diagnostic. Missing arguments are zero, and surplus ones are
   dropped.
-- Only `-O0` is exercised. Other flags are passed to Clang, but neither the
-  torture runs nor the lit tests cover them.
+- An optimization level does not make the program faster. It is passed to Clang,
+  but no LLVM optimization runs, and the WAMI passes are the same at every
+  level. CI runs the torture tests at `-O0`, and two programs of
+  `test/integration/c-frontend` at `-O2` too.
 - `setjmp` and `longjmp` need wasi-libc's `libsetjmp`: pass `-l setjmp` and
   `--cflags "-O0 -mllvm -wasm-enable-sjlj"`. `__builtin_setjmp` and
   `__builtin_longjmp` are rejected by Clang for this target.
