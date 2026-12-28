@@ -18,9 +18,10 @@ Most tests go through
 with wasi-sdk's clang (`%wasi_clang`), and each object calls the functions of the
 other with every type listed in `Inputs/abi-cases.def`.
 
-`abi.c` and `optimized-scopes.c` also compile with `%cir_clang -O2`, the others
-only at `-O0`. WAMI does not optimize this code; the level changes the ClangIR
-that Clang writes, for example by marking the lifetime of locals.
+`abi.c`, `code-after-trap.c` and `optimized-scopes.c` also compile with
+`%cir_clang -O2`, the others only at `-O0`. WAMI does not optimize this code; the
+level changes the ClangIR that Clang writes, for example by marking the lifetime
+of locals.
 
 ## Environment
 
