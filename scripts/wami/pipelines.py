@@ -119,10 +119,10 @@ CIR_TO_CORE = (
 
 # cf -> scf. The lift fails on unreachable blocks and leaves the function
 # half-transformed. It nests the code behind each early return one level deeper,
-# unless they are flattened before. The canonicalization after it removes most of the flag
-# and poison traffic the lift introduces; control-flow-sink and
-# remove-dead-values are left out on purpose: on the deep nests the lift
-# builds from sequential early exits they take minutes or blow the IR up.
+# unless they are flattened before. The canonicalization after it removes most of
+# the flag and poison traffic the lift introduces; control-flow-sink and
+# remove-dead-values are left out on purpose: on the deep nests the lift builds
+# from sequential early exits they take minutes or blow the IR up.
 CORE_LIFT_TO_SCF = (
     _ERASE_UNREACHABLE_BLOCKS,
     _on_functions(("flatten-early-returns",)),

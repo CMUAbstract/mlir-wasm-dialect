@@ -1,0 +1,3 @@
+BasedOnStyle: InheritParentConfig
+# Lines for lit and FileCheck, which must not be wrapped.
+CommentPragmas: '^ [A-Z][A-Z0-9-]*:'
