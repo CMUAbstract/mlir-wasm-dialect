@@ -1,0 +1,31 @@
+\documentclass[10pt]{article}
+\usepackage[T1]{fontenc}
+\renewcommand{\sfdefault}{LinuxBiolinumT-TLF}
+\usepackage[noupquote]{zi4}
+\usepackage{tikz}
+\pagestyle{empty}
+\usetikzlibrary{positioning,arrows.meta,calc,fit,backgrounds}
+\definecolor{wamiblue}{HTML}{1F5FA8}
+\definecolor{wamifill}{HTML}{DCE9F7}
+\definecolor{wamigray}{HTML}{5A5F66}
+\tikzset{
+  wami/.style={font=\sffamily\footnotesize, >={Stealth[length=1.8mm]}},
+  ir/.style={draw=wamigray, line width=.6pt, rounded corners=2.5pt, fill=white,
+             align=center, inner sep=3pt},
+  own/.style={draw=wamiblue, fill=wamifill},
+  process/.style={draw=wamiblue, line width=.6pt, fill=wamifill, align=center, inner sep=3pt},
+  flow/.style={->, line width=.7pt, draw=black!75},
+  lab/.style={font=\sffamily\scriptsize, align=center, inner sep=1.5pt},
+  group/.style={fill=black!5, rounded corners=4pt, inner sep=0pt},
+  head/.style={font=\sffamily\scriptsize\bfseries, text=wamigray, inner sep=1pt},
+}
+\newcommand{\irname}[1]{\textbf{#1}}
+\newcommand{\irsub}[1]{{\scriptsize #1\par}}
+\newcommand{\pass}[1]{{\ttfamily\scriptsize #1}}
+
+\newsavebox{\figurebox}
+\newcommand{\shipfigure}[1]{%
+  \savebox{\figurebox}{\setlength{\fboxsep}{6pt}\colorbox{white}{#1}}%
+  \pdfpagewidth=\wd\figurebox
+  \pdfpageheight=\dimexpr\ht\figurebox+\dp\figurebox\relax
+  \shipout\vbox{\kern-1in\hbox{\kern-1in\usebox{\figurebox}}}}
