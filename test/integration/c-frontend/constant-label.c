@@ -21,14 +21,13 @@ done:
 static int leave_scope(int length) {
   int round = 0;
   long long total = 0;
-again:
-  {
-    int numbers[length];
-    numbers[length - 1] = ++round;
-    total += numbers[length - 1];
-    if (round < 100000)
-      goto *&&again;
-  }
+again: {
+  int numbers[length];
+  numbers[length - 1] = ++round;
+  total += numbers[length - 1];
+  if (round < 100000)
+    goto *&&again;
+}
   return total == 50000LL * 100001 ? round : -1;
 }
 

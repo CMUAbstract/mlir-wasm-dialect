@@ -1,6 +1,6 @@
 llvm_canonicalize_cmake_booleans(MLIR_ENABLE_BINDINGS_PYTHON WAMI_ENABLE_CIR)
 
-# The clang of the install WAMI is built against, for the tests that start from C.
+# The clang of the install WAMI is built against, for tests that start from C.
 set(WAMI_CIR_CLANG "")
 if(WAMI_ENABLE_CIR AND TARGET clang)
   get_target_property(WAMI_CIR_CLANG clang LOCATION)
