@@ -6,29 +6,35 @@
 // RUN: wasm-ld --no-entry --export=caller %t/host.o -o %t/host.wasm
 // RUN: wasm-objdump -x %t/host.wasm | FileCheck %s --check-prefix=HOST
 
-// A function imported from "env" under its own name is one that another object
-// defines, so the link fails when none does. Any other import, and one marked
-// `host`, names a function of the host.
+// A function imported under its own name is one that another object defines, so
+// the link fails when none does, whatever its module is. An import under another
+// name, and one marked `host`, names a function of the host.
 
-// MISSING: undefined symbol: absent
-// HOST-DAG: <- host.absent
+// MISSING-DAG: undefined symbol: absent
+// MISSING-DAG: undefined symbol: other_module
+// HOST-DAG: <- host.renamed
+// HOST-DAG: <- host.log
 // HOST-DAG: <- env.present
 
 //--- missing.mlir
 wasmstack.module {
   wasmstack.import_func "absent" from "env" as @absent : () -> ()
+  wasmstack.import_func "other_module" from "host" as @other_module : () -> ()
   wasmstack.func @caller : () -> () {
     wasmstack.call @absent : () -> ()
+    wasmstack.call @other_module : () -> ()
     wasmstack.return
   }
 }
 
 //--- host.mlir
 wasmstack.module {
-  wasmstack.import_func "absent" from "host" as @absent : () -> ()
+  wasmstack.import_func "renamed" from "host" as @function : () -> ()
+  wasmstack.import_func "log" from "host" as @log : () -> () host
   wasmstack.import_func "present" from "env" as @present : () -> () host
   wasmstack.func @caller : () -> () {
-    wasmstack.call @absent : () -> ()
+    wasmstack.call @function : () -> ()
+    wasmstack.call @log : () -> ()
     wasmstack.call @present : () -> ()
     wasmstack.return
   }

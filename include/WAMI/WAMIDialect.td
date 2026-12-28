@@ -43,7 +43,8 @@ def WAMI_Dialect : Dialect {
         }
         /// Where the host finds an undefined function, instead of `env` and
         /// the name of its symbol. A function with an import name is always one
-        /// of the host, not of another object.
+        /// of the host. One with only an import module is of another object, as
+        /// in LLVM.
         static constexpr StringLiteral getImportModuleAttrName() {
             return "wasm.import_module";
         }
