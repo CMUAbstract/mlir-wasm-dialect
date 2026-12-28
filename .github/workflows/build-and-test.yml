@@ -16,7 +16,7 @@ concurrency:
 env:
   # Tip of byeongjee/llvm-project@wami: upstream llvm/llvm-project@4587c4f81f6c
   # with WAMI's changes to WasmSSA and ClangIR.
-  LLVM_COMMIT: 458bdffae4feb4c097575a285639e66da005c982
+  LLVM_COMMIT: 4cb2f5db526cb82fc78016ab775fc0038d774498
   LLVM_INSTALL_DIR: /home/runner/llvm-install
   LLVM_ARCHIVE: llvm-install-ubuntu-24.04-x86_64.tar.xz
 
@@ -85,6 +85,7 @@ jobs:
             -DLLVM_ENABLE_ASSERTIONS=ON \
             -DLLVM_ENABLE_ZLIB=OFF \
             -DLLVM_ENABLE_ZSTD=OFF \
+            -DLLVM_ENABLE_LZMA=OFF \
             -DLLVM_INSTALL_UTILS=ON \
             -DLLVM_BUILD_EXAMPLES=OFF \
             -DLLVM_BUILD_TESTS=OFF \

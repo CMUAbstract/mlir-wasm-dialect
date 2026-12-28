@@ -131,6 +131,7 @@ cmake -G Ninja -S llvm -B build \
   -DLLVM_ENABLE_ASSERTIONS=ON \
   -DLLVM_ENABLE_ZLIB=OFF \
   -DLLVM_ENABLE_ZSTD=OFF \
+  -DLLVM_ENABLE_LZMA=OFF \
   -DLLVM_INSTALL_UTILS=ON
 cmake --build build --target install
 ```
