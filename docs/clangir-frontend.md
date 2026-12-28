@@ -10,6 +10,12 @@ It is an optional part of this project, built with `-DWAMI_ENABLE_CIR=ON`.
 
 ## Pipeline
 
+<img src="figures/clangir-frontend.svg" width="500" alt="The ClangIR frontend: Clang, flatten, convert, restructure, legalize, WAMI backend, link">
+
+Boxes are program representations, with the steps between them on the right.
+Shaded steps prepare C for the shared WAMI backend. Their passes are part of
+this project, except for the upstream `lift-cf-to-scf` and `canonicalize`.
+
 `wami cc --frontend=cir` runs these tools, the first three once per source
 file:
 

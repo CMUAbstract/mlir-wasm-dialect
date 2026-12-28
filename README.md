@@ -4,6 +4,30 @@ WAMI is an MLIR-based compilation pipeline for WebAssembly. It is the artifact
 of [WAMI: Compilation to WebAssembly through MLIR without Losing
 Abstraction](https://arxiv.org/abs/2506.16048).
 
+## Architecture
+
+<img src="docs/figures/compiler-overview.svg" width="100%" alt="C, core MLIR and coroutine programs reach the same core dialects, which the WAMI backend lowers through WasmSSA + WAMI and WasmStack to WebAssembly">
+
+Every input reaches the same core dialects and shares the backend from there.
+Blue marks the parts of this project; WasmSSA is an upstream MLIR dialect that
+the `wami` dialect extends.
+
+- **WasmSSA + WAMI** keeps SSA values, so it can still be transformed like other
+  MLIR, but its operations and control flow are those of WebAssembly.
+- **WasmStack** is the stack machine itself: operands are implicit, and
+  `verify-wasmstack` checks stack balance and types before emission.
+
+The pass sequences are defined in `scripts/wami/pipelines.py` and
+`scripts/wami/coro.py`. The ClangIR frontend has
+[its own diagram](docs/clangir-frontend.md#pipeline).
+
+The figures are drawn in TikZ. After editing one, rebuild its SVG:
+
+```sh
+cd docs/figures
+pdflatex compiler-overview.tex && pdftocairo -svg compiler-overview.pdf compiler-overview.svg
+```
+
 ## Project Layout
 
 `include/` holds only the public dialect, pass, and emitter entry-point headers;

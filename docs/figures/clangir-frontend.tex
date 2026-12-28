@@ -1,0 +1,44 @@
+\input{figure-preamble}
+\begin{document}
+\shipfigure{%
+\begin{tikzpicture}[wami,
+    state/.style={ir, text width=2.55cm, minimum height=.5cm},
+    stage/.style={anchor=west, align=left, text width=5.2cm, inner sep=0pt, font=\sffamily\scriptsize}]
+  \newcommand{\stage}[3]{\textbf{\footnotesize #1}\enspace\textcolor{wamigray}{\itshape #2}\\[1pt]#3}
+  \def\x{1.65}
+  \node[state] (c)    at (0,0)     {\irname{C}};
+  \node[state] (cir)  at (0,-1.2) {\irname{ClangIR}\\\irsub{structured regions}};
+  \node[state] (flat) at (0,-2.6)  {\irname{Flat ClangIR}\\\irsub{one CFG per function}};
+  \node[state] (cf)   at (0,-4.25) {\irname{Core dialects, cf}\\\irsub{+ wami memory}};
+  \node[state] (scf)  at (0,-5.95) {\irname{Core dialects, scf}\\\irsub{+ wami memory}};
+  \node[state] (legal)at (0,-7.85) {\irname{Core dialects, scf}\\\irsub{i1, i32, i64, f32, f64}};
+  \node[state] (obj)  at (0,-9.3) {\irname{Object}\\\irsub{one per source file}};
+  \node[state] (mod)  at (0,-10.45) {\irname{WASI module}};
+
+  \foreach \a/\b in {c/cir,cir/flat,flat/cf,cf/scf,scf/legal,legal/obj,obj/mod}
+    \draw[flow] (\a) -- coordinate (m-\a) (\b);
+
+  \node[stage] at (\x,0 |- m-c) {\stage{Clang}{}{%
+    parsing, semantic analysis, ClangIR generation}};
+  \node[stage] at (\x,0 |- m-cir) {\stage{Flatten}{goto and switch cross regions}{%
+    \pass{cir-hoist-allocas, cir-flatten-cfg,\\cir-goto-solver, cir-fold-empty-branches}}};
+  \node[stage] (conv) at (\x,0 |- m-flat) {\stage{Convert}{C semantics become explicit}{%
+    \pass{convert-cir-to-core}\\
+    record layout and wasm32 C ABI, linear memory,\\builtins, constructors, program entry}};
+  \node[stage] (lift) at (\x,0 |- m-cf) {\stage{Restructure}{Wasm has no goto}{%
+    \pass{lower-setjmp, erase-unreachable-blocks,\\flatten-early-returns, lift-cf-to-scf,\\canonicalize}}};
+  \node[stage] (leg) at (\x,0 |- m-scf) {\stage{Legalize}{Wasm has few types and no frames}{%
+    \pass{ub-poison-to-zero, expand-f128,\\expand-wide-ints, legalize-int-widths,\\scf-index-switch-to-if, wami-lower-frame,\\wami-lower-libm-math}}};
+  \node[stage] at (\x,0 |- m-legal) {\stage{WAMI backend}{shared with the other inputs}{%
+    WasmSSA + WAMI $\to$ WasmStack $\to$ emit}};
+  \node[stage] at (\x,0 |- m-obj) {\stage{Link}{}{%
+    \pass{wasm-ld} with crt1, wasi-libc, compiler-rt}};
+
+  \begin{scope}[on background layer]
+    \foreach \n in {conv,lift,leg}
+      \fill[wamifill, rounded corners=3pt]
+        ($(\n.north west)+(-.12,.1)$) rectangle ($(\n.south east)+(.05,-.1)$);
+  \end{scope}
+\end{tikzpicture}%
+}
+\end{document}

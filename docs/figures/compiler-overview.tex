@@ -1,0 +1,56 @@
+\input{figure-preamble}
+\begin{document}
+\shipfigure{%
+\begin{tikzpicture}[wami]
+  \begin{scope}[on background layer]
+    \fill[group] (-.85,-2.75) rectangle (4.98,2.95);
+    \fill[group] (5.15,-2.75) rectangle (14.35,2.95);
+    \fill[group] (14.55,-2.75) rectangle (16.75,2.95);
+  \end{scope}
+  \node[head] at (1.98,2.72) {Frontends and optimization};
+  \node[head] at (9.8,2.72) {WAMI backend};
+  \node[head] at (15.65,2.72) {Output};
+
+  \node[ir, text width=1.6cm] (c) at (.15,1.75) {\irname{C}};
+  \node[ir, text width=1.6cm] (mlir) at (.15,0)
+    {\irname{Core MLIR}\\\irsub{affine, scf,\\memref, \dots}};
+  \node[ir, text width=1.6cm] (coro) at (.15,-1.75)
+    {\irname{Core MLIR}\\\irsub{+ coroutine\\intrinsics}};
+
+  \node[process, text width=2.6cm] (cir) at (3.35,1.75)
+    {\irname{ClangIR frontend}\\\irsub{optional}};
+  \node[process, text width=2.6cm] (opt) at (3.35,0)
+    {\irname{Optimization}\\\irsub{loops, memref lowering,\\address arithmetic}};
+  \node[process, text width=2.6cm] (norm) at (3.35,-1.75)
+    {\irname{Normalization}\\\irsub{of coroutine intrinsics}};
+
+  \node[ir, text width=1.75cm] (core) at (6.35,0)
+    {\irname{Core dialects}\\\irsub{scf, arith,\\math, func\\+ wami memory}};
+  \node[ir, own, text width=2.1cm] (ssa) at (9.98,0)
+    {\irname{WasmSSA\\+ WAMI}\\\irsub{SSA values,\\structured control,\\continuations}};
+  \node[ir, own, text width=1.65cm] (stack) at (13.05,0)
+    {\irname{WasmStack}\\\irsub{implicit stack,\\locals, labels}};
+
+  \node[ir, text width=1.4cm] (obj) at (15.65,0) {\irname{Object}\\\irsub{\ttfamily .o}};
+  \node[ir, text width=1.4cm] (mod) at (15.65,-1.95) {\irname{Module}\\\irsub{\ttfamily .wasm}};
+
+  \draw[flow] (c) -- (cir);
+  \draw[flow] (mlir) -- (opt);
+  \draw[flow] (coro) -- (norm);
+  \draw[flow] (cir.east) -| (core.north);
+  \draw[flow] (opt) -- (core);
+  \draw[flow] (norm.east) -| (core.south);
+  \draw[flow] (core) -- node[lab, above] {dialect\\conversion} (ssa);
+  \draw[flow] (ssa) -- node[lab, above] {stackify} (stack);
+  \draw[flow] (stack) -- node[lab, above, pos=.42] {emit} (obj);
+  \draw[flow] (obj) -- node[lab, left, align=right] {link with\\wasi-libc} (mod);
+  \draw[flow, dashed] (stack.south) |- (mod.west);
+  \node[lab, below, anchor=north] at (13.2,-2.02) {emit standalone};
+
+  \draw[flow] ($(ssa.north)+(.45,0)$) .. controls +(0,.75) and +(0,.75) ..
+    node[lab, above] {coroutine calls $\to$\\stack switching} ($(ssa.north)+(-.45,0)$);
+  \draw[flow] ($(stack.north)+(.4,0)$) .. controls +(0,.75) and +(0,.75) ..
+    node[lab, above] {verify,\\reduce locals} ($(stack.north)+(-.4,0)$);
+\end{tikzpicture}%
+}
+\end{document}
