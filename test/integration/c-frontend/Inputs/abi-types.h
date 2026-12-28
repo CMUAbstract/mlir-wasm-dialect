@@ -271,6 +271,11 @@ typedef struct {
 typedef struct {
   _Atomic(ThreeBytes) value;
 } WithAtomicRecord;
+typedef _Atomic(_Bool) AtomicBool;
+typedef _Atomic(signed char) AtomicChar;
+typedef _Atomic(long long) AtomicLongLong;
+typedef _Atomic(float) AtomicFloat;
+typedef _Atomic(long double) AtomicLongDouble;
 typedef _Atomic(ThreeBytes) AtomicThreeBytes;
 typedef _Atomic(SingleInt) AtomicSingleInt;
 typedef _Atomic(TwoInts) AtomicTwoInts;
