@@ -14,6 +14,8 @@
 !rec_Union = !cir.union<"Union" {data !s32i, data !cir.double}>
 !rec_Links = !cir.struct<"Links" {data !s8i, data !cir.ptr<!s32i>, data !cir.ptr<!cir.func<()>>}>
 !rec_Flexible = !cir.struct<"Flexible" {data !s32i, data !cir.array<!s8i x 0>}>
+!rec_Triple = !cir.struct<"Triple" {data !cir.array<!s8i x 3>}>
+!rec_AtomicTriple = !cir.struct<{data !rec_Triple, pad !cir.array<!s8i x 1>}>
 !rec_FlexibleInit = !cir.struct<{data !s32i, data !cir.array<!s8i x 3>}>
 
 module attributes {dlti.dl_spec = #dlti.dl_spec<!cir.ptr<!cir.void> = #cir.ptr_spec<size = 32, abi = 32, preferred = 32, index = 32>>} {
@@ -66,6 +68,10 @@ cir.global external @nested = #cir.const_record<{#cir.const_record<{#cir.int<1> 
 
 // CHECK: wami.global @partly_zero size 16 align 4 initializer "\00\00\00\00\00\00\00\00\00\00\00\00\04\00\05\00"
 cir.global external @partly_zero = #cir.const_record<{#cir.zero : !rec_Padded, #cir.const_array<[#cir.int<4> : !s16i, #cir.int<5> : !s16i]> : !cir.array<!s16i x 2>}> : !rec_Nested
+
+// The elements of an array of _Atomic records.
+// CHECK: wami.global @padded_elements size 12 align 4 initializer "\01\02\03\00\00\00\00\00\00\00\00\00"
+cir.global external @padded_elements = #cir.const_array<[#cir.const_record<{#cir.const_record<{#cir.const_array<[#cir.int<1> : !s8i, #cir.int<2> : !s8i, #cir.int<3> : !s8i]> : !cir.array<!s8i x 3>}> : !rec_Triple, #cir.zero : !cir.array<!s8i x 1>}> : !rec_AtomicTriple], trailing_zeros> : !cir.array<!rec_AtomicTriple x 3> align(4)
 
 // CHECK: wami.global @union_first size 8 align 8 initializer "\07\00\00\00\00\00\00\00"
 cir.global external @union_first = #cir.const_record<{#cir.int<7> : !s32i}> : !rec_Union

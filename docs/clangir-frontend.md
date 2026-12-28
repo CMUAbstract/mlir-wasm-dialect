@@ -290,7 +290,7 @@ the same as in that row.
   dropped.
 - An optimization level does not make the program faster. It is passed to Clang,
   but no LLVM optimization runs, and the WAMI passes are the same at every
-  level. CI runs the torture tests at `-O0`, and two programs of
+  level. CI runs the torture tests at `-O0`, and three programs of
   `test/integration/c-frontend` at `-O2` too.
 - `setjmp` and `longjmp` need wasi-libc's `libsetjmp`: pass `-l setjmp` and
   `--cflags "-O0 -mllvm -wasm-enable-sjlj"`. `__builtin_setjmp` and
