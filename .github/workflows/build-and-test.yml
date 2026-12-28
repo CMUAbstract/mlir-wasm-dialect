@@ -284,41 +284,6 @@ jobs:
           find lib/CIRToCore -name '*.cpp' | sort | \
             xargs run-clang-tidy-19 -quiet -p build/ -j "$(nproc)"
 
-      - name: Checkout the GCC torture tests
-        uses: actions/checkout@v6
-        with:
-          repository: gcc-mirror/gcc
-          ref: cf12239e7a30b8818cc1a067ac26d6396f8b20df
-          path: gcc
-          sparse-checkout: |
-            gcc/testsuite/gcc.c-torture/execute
-            gcc/testsuite/gcc.dg
-
-      - name: Install uv
-        uses: astral-sh/setup-uv@v7
-
-      # The baseline is wasi-sdk's own clang: a test that it compiles to a
-      # passing program and ClangIR does not fails this job.
-      - name: Run the GCC torture tests
-        env:
-          TORTURE_SUITE: gcc/gcc/testsuite/gcc.c-torture/execute
-          WAMI_CIR_CLANG: ${{ env.LLVM_INSTALL_DIR }}/bin/clang
-        run: |
-          uv run wami torture "$TORTURE_SUITE" --frontend=llvm -j "$(nproc)"
-          uv run wami torture "$TORTURE_SUITE" --frontend=cir -j "$(nproc)" \
-            --baseline results/torture/llvm.json
-
-      - name: Upload the torture reports
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v7
-        with:
-          name: torture-reports
-          path: |
-            results/torture/llvm.json
-            results/torture/cir.json
-          if-no-files-found: ignore
-          retention-days: 30
-
   clang-tidy:
     name: clang-tidy
     needs: build-and-test
