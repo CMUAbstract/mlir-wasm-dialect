@@ -7,6 +7,9 @@
 // RUN: %wasi_clang -DSELF=wasi -DPEER=cir -DDEFINES_MAIN -O2 -c %s -o %t.wasi-o2.o
 // RUN: %wasi_link %t.cir.o %t.wasi-o2.o -o %t.wasm
 // RUN: %run_wasi %t.wasm | FileCheck %s
+// RUN: %cir_clang -DSELF=cir -DPEER=wasi -O2 %s -o - | wasm-opt %cir_to_wasmstack_pipeline | wasm-emit --mlir-to-wasm --relocatable -o %t.cir-o2.o
+// RUN: %wasi_link %t.cir-o2.o %t.wasi-o2.o -o %t.wasm
+// RUN: %run_wasi %t.wasm | FileCheck %s
 
 // CHECK: {{^}}0 failures{{$}}
 
