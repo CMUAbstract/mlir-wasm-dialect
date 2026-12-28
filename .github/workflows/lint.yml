@@ -78,7 +78,8 @@ jobs:
 
       - name: Install deslop-please
         run: |
-          curl -fsSL https://raw.githubusercontent.com/deterministic-machines/deslop-please/v${DESLOP_PLEASE_VERSION}/install.sh | sh
+          set -o pipefail
+          curl -fsSL --retry 5 https://raw.githubusercontent.com/deterministic-machines/deslop-please/v${DESLOP_PLEASE_VERSION}/install.sh | sh
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
       - name: Check C++
