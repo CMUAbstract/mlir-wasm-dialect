@@ -334,14 +334,16 @@ the same as in that row.
   have to be tied to the same output. File-scope assembly with any other
   contents is an error.
 - `export_name` has no effect on a `static` function, as with wasi-sdk's clang,
-  because the linker does not see it, and is an error on a variable and on a
-  function alias.
+  because the linker does not see it, or on a function alias, because Clang
+  drops it there. It is an error on a variable.
 - Variables of address space 1, which LLVM places in WebAssembly globals, are
   errors.
 - `__attribute__((section))` is ignored on functions, as in LLVM, and rejected
   on variables for `.init_array` and `.fini_array`.
 - A sequence of forward jumps to one label (`if (...) goto out;`, `continue`)
   nests as deeply as it is long, which makes compile time quadratic: 4000 of
-  them in one function take about a minute. Early returns do not nest.
+  them in one function take about a minute. Early returns do not nest, except
+  at `-O2` in the scope of a local variable: Clang then ends its lifetime before
+  each of them, in code that they share.
 - Other unsupported constructs stop `convert-cir-to-core` with an error that
   names them.
