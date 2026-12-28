@@ -75,11 +75,11 @@ def WasmStack_FuncImportOp : WasmStack_Op<"import_func", [SymbolName, Symbol]> {
     functions participate in the function index space before defined
     functions, following the WebAssembly binary format.
 
-    In a relocatable object, an import from "env" under its own name is a
-    symbol that another object has to define: the linker reports it as
-    undefined otherwise, unless it is told to allow undefined symbols. Any other
-    import names a function of the host, which the linker keeps as an import. So
-    does one marked `host`, whatever its names are.
+    In a relocatable object, an import under its own name is a symbol that
+    another object has to define, whatever the module is: the linker reports it
+    as undefined otherwise, unless it is told to allow undefined symbols. An
+    import under another name, or one marked `host`, is a function of the host,
+    which the linker keeps as an import.
   }];
 
   let arguments = (ins

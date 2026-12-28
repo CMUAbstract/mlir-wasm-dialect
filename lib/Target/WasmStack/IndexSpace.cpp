@@ -171,15 +171,23 @@ std::optional<uint32_t> IndexSpace::tryGetTypeIndex(const FuncSig &sig) const {
   return it - types.begin();
 }
 
+template <typename ImportOpT> static bool isOfHost(ImportOpT import) {
+  return import.getModuleName() != "env" ||
+         import.getImportName() != import.getSymName();
+}
+
+/// The module alone does not make a function one of the host, as in LLVM.
+static bool isOfHost(FuncImportOp import) {
+  return import.getHost() || import.getImportName() != import.getSymName();
+}
+
 /// An import has the name of its entry in the import section, and linkers
 /// report an error when nothing defines it. With an explicit name, linkers
 /// instead leave an undefined symbol to the host.
 template <typename ImportOpT>
 static uint32_t undefinedSymbolFlags(ImportOpT import) {
-  bool isNamedByImportEntry = import.getModuleName() == "env" &&
-                              import.getImportName() == import.getSymName();
   uint32_t flags = wasm::WASM_SYMBOL_UNDEFINED;
-  if (!isNamedByImportEntry)
+  if (isOfHost(import))
     flags |= wasm::WASM_SYMBOL_EXPLICIT_NAME;
   return flags;
 }
@@ -190,10 +198,6 @@ template <typename OpT> static uint32_t bindingFlags(OpT op) {
   if (op.getWeak())
     return wasm::WASM_SYMBOL_BINDING_WEAK;
   return 0;
-}
-
-static uint32_t hostFlag(FuncImportOp import) {
-  return import.getHost() ? uint32_t(wasm::WASM_SYMBOL_EXPLICIT_NAME) : 0;
 }
 
 template <typename OpT> static uint32_t weakFlag(OpT import) {
@@ -237,10 +241,9 @@ void IndexSpace::addSymbol(SymbolInfo symbol) {
 
 void IndexSpace::addIndexedElementSymbols(Block &body) {
   for (FuncImportOp import : body.getOps<FuncImportOp>())
-    addSymbol(
-        {wasm::SymtabKind::Function, import.getSymName().str(),
-         getFuncIndex(import.getSymName()),
-         undefinedSymbolFlags(import) | hostFlag(import) | weakFlag(import)});
+    addSymbol({wasm::SymtabKind::Function, import.getSymName().str(),
+               getFuncIndex(import.getSymName()),
+               undefinedSymbolFlags(import) | weakFlag(import)});
   for (FuncOp func : body.getOps<FuncOp>())
     addSymbol({wasm::SymtabKind::Function, func.getSymName().str(),
                getFuncIndex(func.getSymName()),
